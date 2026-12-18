@@ -71,7 +71,8 @@ pub enum TextInputEvent {
     Changed(String),
     /// Enter, or focus left with an edit: the owner saves this text.
     Commit(String),
-    /// Enter with nothing edited. Lets a form submit on Enter.
+    /// Enter, edited or not, after any `Commit`. Lets a form act on Enter
+    /// without acting when focus merely leaves.
     Submit(String),
 }
 
@@ -149,14 +150,13 @@ impl TextInput {
     }
 
     fn commit(&mut self, submit: bool, cx: &mut Context<Self>) {
-        if self.content == self.committed {
-            if submit {
-                cx.emit(TextInputEvent::Submit(self.content.to_string()));
-            }
-            return;
+        if self.content != self.committed {
+            self.committed = self.content.clone();
+            cx.emit(TextInputEvent::Commit(self.content.to_string()));
         }
-        self.committed = self.content.clone();
-        cx.emit(TextInputEvent::Commit(self.content.to_string()));
+        if submit {
+            cx.emit(TextInputEvent::Submit(self.content.to_string()));
+        }
     }
 
     fn on_commit(&mut self, _: &Commit, _: &mut Window, cx: &mut Context<Self>) {

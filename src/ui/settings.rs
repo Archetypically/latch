@@ -297,8 +297,10 @@ impl SettingsView {
                         this.add_filter.clone_from(text);
                         cx.notify();
                     }
-                    TextInputEvent::Submit(text) => this.add_game(text, window, cx),
-                    TextInputEvent::Commit(_) => {}
+                    TextInputEvent::Submit(text) if !text.trim().is_empty() => {
+                        this.add_game(text, window, cx);
+                    }
+                    TextInputEvent::Commit(_) | TextInputEvent::Submit(_) => {}
                 },
             ),
             cx.subscribe_in(&sonar_input, window, |this, _, event, window, cx| {
