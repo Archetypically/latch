@@ -22,7 +22,7 @@ use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
 use super::text_input::{TextInput, TextInputEvent};
 use super::theme::{
-    Fonts, RAIL_WIDTH, TITLEBAR, Theme, glyph, motion, size as type_size, space, standard_curve,
+    Fonts, RAIL_WIDTH, TITLEBAR, Theme, enter_curve, glyph, motion, size as type_size, space,
 };
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::config::{self, Config, Game};
@@ -173,6 +173,9 @@ pub struct SettingsView {
     /// The open dropdown came from the pointer; one opened from the keyboard
     /// shows at once, since keys repeat and the fade would only slow them.
     picker_fade: bool,
+    /// The throw generation when the window opened; the status mark slides
+    /// only for later changes.
+    opened_throw: u64,
 
     /// The game waiting for its second click on Remove, and since when.
     confirm_remove: Option<(String, Instant)>,
@@ -376,6 +379,7 @@ impl SettingsView {
             picker_closed: None,
             picker_generation: 0,
             picker_fade: false,
+            opened_throw: Live::get(cx).throw.generation,
             confirm_remove: None,
             _subscriptions: subscriptions,
         };
@@ -1134,17 +1138,24 @@ impl SettingsView {
             })
     }
 
-    /// The open dropdown, fading in over 120 ms when the pointer opened it.
-    /// Closing is instant. With "Animation effects" off, gpui draws the end
-    /// state at once.
+    /// The open dropdown, arriving over 120 ms when the pointer opened it:
+    /// it fades in while settling 4 px down from its trigger, so it reads as
+    /// coming out of the field above it (gpui cannot scale a div, which is
+    /// how Emil anchors a popover to its trigger). Ease-out, so it moves on
+    /// the first frame. Closing is instant: the user has already moved on.
+    /// With "Animation effects" off, gpui draws the end state at once.
     fn fade_in(&self, menu: gpui::Stateful<Div>) -> AnyElement {
         if !self.picker_fade {
             return menu.into_any_element();
         }
         menu.with_animation(
             ElementId::NamedInteger("picker-fade".into(), self.picker_generation),
-            Animation::new(motion::MICRO).with_easing(standard_curve()),
-            Styled::opacity,
+            Animation::new(motion::MICRO).with_easing(enter_curve()),
+            |menu, t| {
+                menu.opacity(t)
+                    .relative()
+                    .top(px(-motion::MENU_DROP * (1. - t)))
+            },
         )
         .into_any_element()
     }
@@ -1340,6 +1351,7 @@ impl SettingsView {
                     compat_disabled,
                     "Compatibility restart",
                     theme,
+                    cx,
                 )
                 .when(!compat_disabled, |d| {
                     d.on_click(cx.listener(|this, _, window, cx| {
@@ -1654,7 +1666,7 @@ impl SettingsView {
                 "Show toasts",
                 Some("A notification when a game engages or releases.".into()),
                 !editable,
-                controls::switch("toasts", toasts, !editable, "Show toasts", theme).when(
+                controls::switch("toasts", toasts, !editable, "Show toasts", theme, cx).when(
                     editable,
                     |d| {
                         d.on_click(cx.listener(|this, _, _, cx| {
@@ -1668,7 +1680,7 @@ impl SettingsView {
                 "Start with Windows",
                 Some("Latch starts in the tray when you sign in.".into()),
                 false,
-                controls::switch("autostart", autostart, false, "Start with Windows", theme)
+                controls::switch("autostart", autostart, false, "Start with Windows", theme, cx)
                     .on_click(cx.listener(move |_, _, _, cx| {
                         Live::get(cx).services.set_autostart(!autostart);
                     })),
@@ -1684,6 +1696,7 @@ impl SettingsView {
                     !editable,
                     "Check for updates daily",
                     theme,
+                    cx,
                 )
                 .when(editable, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
@@ -1799,7 +1812,12 @@ impl SettingsView {
             ))
     }
 
-    fn render_status(snapshot: &Snapshot, theme: &Theme, cx: &App) -> impl IntoElement {
+    fn render_status(
+        snapshot: &Snapshot,
+        opened: u64,
+        theme: &Theme,
+        cx: &App,
+    ) -> impl IntoElement {
         let state = MarkState {
             engaged: snapshot.active.is_some() && !snapshot.paused,
             attention: snapshot.icon_state() == IconState::Attention,
@@ -1842,7 +1860,7 @@ impl SettingsView {
             .py(px(8.))
             .border_t_1()
             .border_color(theme.hairline)
-            .child(mark("status-mark", state, 16., theme, cx))
+            .child(mark("status-mark", state, opened, 16., theme, cx))
             .child(
                 div()
                     .flex_shrink_0()
@@ -1919,6 +1937,11 @@ impl Render for SettingsView {
                             ),
                     ),
             )
-            .child(Self::render_status(&snapshot, &theme, cx))
+            .child(Self::render_status(
+                &snapshot,
+                self.opened_throw,
+                &theme,
+                cx,
+            ))
     }
 }

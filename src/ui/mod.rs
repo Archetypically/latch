@@ -15,7 +15,7 @@ mod theme;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Global, KeyBinding, Window, actions};
 
@@ -69,11 +69,54 @@ impl Live {
 /// The last change between idle and engaged, so the mark can animate it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Throw {
+    /// Where the bolt is going.
     pub engaged: bool,
     /// Bumped on every change; part of the animation's element id, so each
-    /// change plays once.
+    /// change plays once. A window records it when it opens and animates
+    /// only later changes.
     pub generation: u64,
     pub at: Option<Instant>,
+    /// Where the bolt was when this change began: 0 idle, 1 engaged. A
+    /// change that interrupts a slide starts from the bolt's spot, not from
+    /// the far end.
+    pub from: f32,
+}
+
+impl Throw {
+    const fn target(&self) -> f32 {
+        if self.engaged { 1. } else { 0. }
+    }
+
+    /// The full slide's duration (DESIGN.md), shortened in proportion when
+    /// an interrupted slide has less distance left to cover.
+    pub fn duration(&self) -> Duration {
+        let full = if self.engaged {
+            theme::motion::THROW
+        } else {
+            theme::motion::RELEASE
+        };
+        full.mul_f32((self.target() - self.from).abs().clamp(0., 1.))
+    }
+
+    /// The bolt's position at `now`: 0 idle, 1 engaged.
+    pub fn position(&self, now: Instant) -> f32 {
+        let Some(at) = self.at else {
+            return self.target();
+        };
+        let duration = self.duration();
+        if duration.is_zero() {
+            return self.target();
+        }
+        let t = now.saturating_duration_since(at).as_secs_f32() / duration.as_secs_f32();
+        let eased = theme::standard_curve()(t.min(1.));
+        self.from + (self.target() - self.from) * eased
+    }
+
+    /// The bolt is still sliding at `now`.
+    pub fn moving(&self, now: Instant) -> bool {
+        self.at
+            .is_some_and(|at| now.saturating_duration_since(at) < self.duration())
+    }
 }
 
 /// Open windows. Kept apart from [`Live`] so storing a handle does not
@@ -115,6 +158,7 @@ pub fn init(cx: &mut App, services: Arc<dyn Services>) {
             engaged: false,
             generation: 0,
             at: None,
+            from: 0.,
         },
     });
     cx.set_global(Windows::default());
@@ -131,10 +175,12 @@ pub fn update_state(cx: &mut App, snapshot: Option<Snapshot>, status: Option<App
     if let Some(snapshot) = snapshot {
         let engaged = snapshot.active.is_some();
         if engaged != live.throw.engaged {
+            let now = Instant::now();
             live.throw = Throw {
                 engaged,
                 generation: live.throw.generation.wrapping_add(1),
-                at: Some(Instant::now()),
+                at: Some(now),
+                from: live.throw.position(now),
             };
         }
         live.snapshot = snapshot;

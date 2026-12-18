@@ -6,13 +6,14 @@
 //! that is transparent until the control has keyboard focus.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FocusHandle, FontWeight, Hsla, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    AnimationExt as _, AnyElement, App, Div, ElementId, FocusHandle, FontWeight, Global, Hsla,
+    SharedString, SpringAnimation, SpringPlayback, Stateful, Window, div, prelude::*, px,
 };
 
-use super::theme::{Fonts, Theme, glyph, size, space};
+use super::theme::{Fonts, Theme, glyph, motion, size, space};
 
 /// A click handler that several elements share.
 pub type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -79,29 +80,59 @@ pub fn button(
         .focus_visible(move |s| s.border_color(focus))
 }
 
+/// The switch the user last clicked, the value the click asked for, and
+/// when. A switch slides its knob only for the change its own click caused.
+struct SwitchIntent {
+    id: ElementId,
+    on: bool,
+    at: Instant,
+}
+
+impl Global for SwitchIntent {}
+
+/// Knob travel inside the track: 40 wide, less a 1 px border and 4 px of
+/// padding each side, less the 12 px knob.
+const KNOB_TRAVEL: f32 = 18.;
+
 /// An on/off switch. The visible label sits beside it; `label` names it
-/// for screen readers.
+/// for screen readers. Add `.on_click` to change the value.
+///
+/// The knob slides when a click (or Enter or Space on the focused switch)
+/// changes the value, and turns around from where it is if clicked again
+/// mid-slide. A change with no click behind it, a window opening, a config
+/// reload, another game's page, draws the new state at once. Track and
+/// knob colors follow the knob, so the switch is one object in motion.
 pub fn switch(
     id: impl Into<ElementId>,
     on: bool,
     disabled: bool,
     label: impl Into<SharedString>,
     theme: &Theme,
+    cx: &App,
 ) -> Stateful<Div> {
-    let (track, edge, knob) = match (on, disabled) {
-        (true, false) => (theme.text, theme.text, theme.background),
-        (true, true) => (theme.text_disabled, theme.text_disabled, theme.background),
-        (false, false) => (
-            gpui::transparent_black(),
-            theme.text_secondary,
-            theme.text_secondary,
-        ),
-        (false, true) => (
-            gpui::transparent_black(),
-            theme.text_disabled,
-            theme.text_disabled,
-        ),
+    let id = id.into();
+    let (on_ink, off_ink) = if disabled {
+        (theme.text_disabled, theme.text_disabled)
+    } else {
+        (theme.text, theme.text_secondary)
     };
+    // Off, the track is the on color at zero alpha, so the fill fades in
+    // place instead of passing through another color.
+    let (track_off, track_on) = (on_ink.opacity(0.), on_ink);
+    let (edge_off, edge_on) = (off_ink, on_ink);
+    let (knob_off, knob_on) = (off_ink, theme.background);
+
+    let caused_by_click = cx.try_global::<SwitchIntent>().is_some_and(|intent| {
+        intent.id == id && intent.on == on && intent.at.elapsed() < motion::INTENT
+    });
+    let spring = SpringAnimation::new(motion::SWITCH)
+        .to(on)
+        .with_epsilon(motion::SWITCH_EPSILON)
+        .playback(if caused_by_click {
+            SpringPlayback::Running
+        } else {
+            SpringPlayback::Completed
+        });
     let toggle = div()
         .flex()
         .items_center()
@@ -110,12 +141,22 @@ pub fn switch(
         .px(px(4.))
         .rounded_full()
         .border_1()
-        .border_color(edge)
-        .bg(track)
-        .when(on, Styled::justify_end)
-        .child(div().size(px(12.)).rounded_full().bg(knob));
+        .with_spring("switch-knob", spring, move |track, phase| {
+            let at = phase.clamp(0.0..=1.0);
+            track
+                .border_color(at.interpolate(edge_off, edge_on))
+                .bg(at.interpolate(track_off, track_on))
+                .child(
+                    div()
+                        .relative()
+                        .left(px(KNOB_TRAVEL * at.0))
+                        .size(px(12.))
+                        .rounded_full()
+                        .bg(at.interpolate(knob_off, knob_on)),
+                )
+        });
     let wrapper = div()
-        .id(id)
+        .id(id.clone())
         .aria_label(label.into())
         .role(gpui::Role::Switch)
         .aria_toggled(if on {
@@ -139,6 +180,14 @@ pub fn switch(
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         .focus_visible(move |s| s.border_color(focus))
+        // Runs beside the caller's own click handler, which flips the value.
+        .on_click(move |_, _, cx| {
+            cx.set_global(SwitchIntent {
+                id: id.clone(),
+                on: !on,
+                at: Instant::now(),
+            });
+        })
 }
 
 /// One choice among a few short options, like Leave alone / On / Off.

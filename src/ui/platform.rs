@@ -1,6 +1,7 @@
 //! The few Win32 calls the windows need that gpui does not offer: reduced
 //! motion, whether Mica is available, round corners on the flyout, and
-//! placing the flyout by the tray icon in physical pixels.
+//! placing the flyout by the tray icon in physical pixels (and knowing which
+//! edge it sits against, so it arrives from there).
 
 use gpui::{App, Bounds, DisplayId, Pixels, Point, Size, Window, point, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -111,6 +112,29 @@ pub fn bring_to_front(window: &Window) {
 struct Placement {
     rect: RECT,
     scale: f32,
+    edge: Edge,
+}
+
+/// The screen edge the flyout sits against: where the taskbar is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+impl Edge {
+    /// The unit offset, in logical px, that points from the flyout's resting
+    /// place back toward this edge: it arrives from there.
+    pub const fn toward(self) -> (f32, f32) {
+        match self {
+            Self::Bottom => (0., 1.),
+            Self::Top => (0., -1.),
+            Self::Left => (-1., 0.),
+            Self::Right => (1., 0.),
+        }
+    }
 }
 
 /// Gap between the flyout and the taskbar or screen edge, in logical px.
@@ -155,18 +179,27 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
     let clamp_x = |x: i32| x.clamp(work.left + gap, (work.right - w - gap).max(work.left + gap));
     let clamp_y = |y: i32| y.clamp(work.top + gap, (work.bottom - h - gap).max(work.top + gap));
 
-    let (x, y) = if top >= work.bottom {
+    let (x, y, edge) = if top >= work.bottom {
         // Taskbar at the bottom (the usual case).
-        (clamp_x(center.x - w / 2), work.bottom - h - gap)
+        (
+            clamp_x(center.x - w / 2),
+            work.bottom - h - gap,
+            Edge::Bottom,
+        )
     } else if bottom <= work.top {
-        (clamp_x(center.x - w / 2), work.top + gap)
+        (clamp_x(center.x - w / 2), work.top + gap, Edge::Top)
     } else if right <= work.left {
-        (work.left + gap, clamp_y(center.y - h / 2))
+        (work.left + gap, clamp_y(center.y - h / 2), Edge::Left)
     } else if left >= work.right {
-        (work.right - w - gap, clamp_y(center.y - h / 2))
+        (work.right - w - gap, clamp_y(center.y - h / 2), Edge::Right)
     } else {
-        // The icon sits inside the work area (the overflow menu): go above it.
-        (clamp_x(center.x - w / 2), clamp_y(top - h - gap))
+        // The icon sits inside the work area (the overflow menu): go above
+        // it, arriving from the icon below.
+        (
+            clamp_x(center.x - w / 2),
+            clamp_y(top - h - gap),
+            Edge::Bottom,
+        )
     };
     Placement {
         rect: RECT {
@@ -176,7 +209,13 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
             bottom: y + h,
         },
         scale,
+        edge,
     }
+}
+
+/// The edge the flyout by `anchor` sits against, so it can arrive from it.
+pub fn flyout_edge(anchor: Option<Anchor>) -> Edge {
+    placement(anchor, 1., 1.).edge
 }
 
 /// Initial window bounds for the flyout, in gpui's per-display logical
@@ -187,7 +226,7 @@ pub fn flyout_bounds(
     height: Pixels,
     cx: &App,
 ) -> (Bounds<Pixels>, Option<DisplayId>) {
-    let Placement { rect, scale } = placement(anchor, f32::from(width), f32::from(height));
+    let Placement { rect, scale, .. } = placement(anchor, f32::from(width), f32::from(height));
     #[allow(clippy::cast_precision_loss)] // screen coordinates are small
     let origin: Point<Pixels> = point(px(rect.left as f32 / scale), px(rect.top as f32 / scale));
     let display = cx
