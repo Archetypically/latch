@@ -2472,6 +2472,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "log",
+ "raw-window-handle",
  "resvg",
  "serde",
  "serde_json",

@@ -1,0 +1,199 @@
+//! The few Win32 calls the windows need that gpui does not offer: reduced
+//! motion, whether Mica is available, round corners on the flyout, and
+//! placing the flyout by the tray icon in physical pixels.
+
+use gpui::{App, Bounds, DisplayId, Pixels, Point, Size, Window, point, px, size};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::Wdk::System::SystemServices::RtlGetVersion;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+};
+use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOZORDER,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, SystemParametersInfoW,
+};
+use windows::core::BOOL;
+
+/// Windows 11 22H2: the first build where gpui applies the Mica backdrop.
+const MICA_BUILD: u32 = 22_621;
+
+/// True when "Animation effects" is off in Windows settings.
+pub fn reduced_motion() -> bool {
+    let mut enabled = BOOL(1);
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL through the pointer,
+    // which points at a live local.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_ok() && !enabled.as_bool()
+}
+
+/// Whether gpui can put Mica behind a window on this build of Windows.
+pub fn mica_supported() -> bool {
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: u32::try_from(size_of::<OSVERSIONINFOW>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: `info` is a live OSVERSIONINFOW with its size field set, as
+    // RtlGetVersion requires.
+    let status = unsafe { RtlGetVersion(&raw mut info) };
+    status.is_ok() && info.dwBuildNumber >= MICA_BUILD
+}
+
+fn hwnd(window: &Window) -> Option<HWND> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
+        _ => None,
+    }
+}
+
+/// Ask DWM for Windows 11 round corners and the system's 1 px border, which
+/// gpui turns off for pop-up windows.
+pub fn round_corners(window: &Window) {
+    let Some(hwnd) = hwnd(window) else { return };
+    let corner = DWMWCP_ROUND;
+    let border = DWMWA_COLOR_DEFAULT;
+    // SAFETY: both attributes read a value of exactly the size passed, from a
+    // live local, for a window this thread owns.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const corner).cast(),
+            u32::try_from(size_of_val(&corner)).unwrap_or(0),
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&raw const border).cast(),
+            u32::try_from(size_of_val(&border)).unwrap_or(0),
+        );
+    }
+}
+
+/// The tray icon's rectangle in physical pixels: left, top, right, bottom.
+pub type Anchor = (i32, i32, i32, i32);
+
+/// Where the flyout goes, in physical pixels, and the monitor's scale.
+#[derive(Debug, Clone, Copy)]
+struct Placement {
+    rect: RECT,
+    scale: f32,
+}
+
+/// Gap between the flyout and the taskbar or screen edge, in logical px.
+const EDGE_GAP: f32 = 12.;
+
+/// Place a `width` by `height` (logical) flyout by `anchor`, inside the
+/// work area of the anchor's monitor. Without an anchor, use the cursor.
+fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
+    let anchor = anchor.unwrap_or_else(|| {
+        let mut cursor = POINT::default();
+        // SAFETY: GetCursorPos writes one POINT into a live local.
+        let _ = unsafe { GetCursorPos(&raw mut cursor) };
+        (cursor.x, cursor.y, cursor.x, cursor.y)
+    });
+    let (left, top, right, bottom) = anchor;
+    let center = POINT {
+        x: i32::midpoint(left, right),
+        y: i32::midpoint(top, bottom),
+    };
+    // SAFETY: MonitorFromPoint takes a point by value; NEAREST always returns
+    // a monitor.
+    let monitor = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: `info` is a live MONITORINFO with cbSize set.
+    let _ = unsafe { GetMonitorInfoW(monitor, &raw mut info) };
+    let (mut dpi_x, mut dpi_y) = (96_u32, 96_u32);
+    // SAFETY: both pointers are live locals.
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) };
+    #[allow(clippy::cast_precision_loss)] // a DPI is a small integer
+    let scale = dpi_x.max(96) as f32 / 96.;
+
+    let work = info.rcWork;
+    let to_px = |logical: f32| {
+        #[allow(clippy::cast_possible_truncation)] // window sizes fit in i32
+        let physical = (logical * scale).round() as i32;
+        physical
+    };
+    let (w, h, gap) = (to_px(width), to_px(height), to_px(EDGE_GAP));
+    let clamp_x = |x: i32| x.clamp(work.left + gap, (work.right - w - gap).max(work.left + gap));
+    let clamp_y = |y: i32| y.clamp(work.top + gap, (work.bottom - h - gap).max(work.top + gap));
+
+    let (x, y) = if top >= work.bottom {
+        // Taskbar at the bottom (the usual case).
+        (clamp_x(center.x - w / 2), work.bottom - h - gap)
+    } else if bottom <= work.top {
+        (clamp_x(center.x - w / 2), work.top + gap)
+    } else if right <= work.left {
+        (work.left + gap, clamp_y(center.y - h / 2))
+    } else if left >= work.right {
+        (work.right - w - gap, clamp_y(center.y - h / 2))
+    } else {
+        // The icon sits inside the work area (the overflow menu): go above it.
+        (clamp_x(center.x - w / 2), clamp_y(top - h - gap))
+    };
+    Placement {
+        rect: RECT {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        },
+        scale,
+    }
+}
+
+/// Initial window bounds for the flyout, in gpui's per-display logical
+/// coordinates (physical divided by that display's scale), and the display.
+pub fn flyout_bounds(
+    anchor: Option<Anchor>,
+    width: Pixels,
+    height: Pixels,
+    cx: &App,
+) -> (Bounds<Pixels>, Option<DisplayId>) {
+    let Placement { rect, scale } = placement(anchor, f32::from(width), f32::from(height));
+    #[allow(clippy::cast_precision_loss)] // screen coordinates are small
+    let origin: Point<Pixels> = point(px(rect.left as f32 / scale), px(rect.top as f32 / scale));
+    let display = cx
+        .displays()
+        .into_iter()
+        .find(|d| d.bounds().contains(&origin))
+        .map(|d| d.id());
+    (Bounds::new(origin, size(width, height)), display)
+}
+
+/// Move and resize the flyout so it is `content` tall, still by the anchor.
+pub fn fit_flyout(window: &Window, anchor: Option<Anchor>, content: Size<Pixels>) {
+    let Some(hwnd) = hwnd(window) else { return };
+    let Placement { rect, .. } =
+        placement(anchor, f32::from(content.width), f32::from(content.height));
+    // SAFETY: the window belongs to this thread; the flags keep z-order and
+    // activation as they are.
+    let _ = unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+}

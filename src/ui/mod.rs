@@ -1,14 +1,28 @@
 //! gpui windows: the settings window and the tray flyout.
-//! STUB: replaced by the UI worker. The public functions below are the
-//! contract `app.rs` calls; keep their signatures.
+//!
+//! The latest [`Snapshot`] and [`AppStatus`] live in the [`Live`] global.
+//! [`update_state`] replaces them, and every open view observes the global
+//! and re-renders. The public functions below are the contract `app.rs`
+//! calls; keep their signatures.
+
+mod controls;
+mod flyout;
+mod mark;
+mod platform;
+mod settings;
+mod text_input;
+mod theme;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
-use gpui::App;
+use gpui::{App, Global, KeyBinding, Window, actions};
 
 use crate::core::state::{AppStatus, Command, Snapshot};
 use crate::win::hdr::DisplayInfo;
+
+use self::theme::{Fonts, Theme};
 
 /// What the windows need from the rest of the app. Every method may block
 /// briefly (HTTP to GG, display queries): call the slow ones from
@@ -32,15 +46,125 @@ pub trait Services: Send + Sync + 'static {
     fn quit(&self);
 }
 
+actions!(latch_ui, [FocusNext, FocusPrevious]);
+
+/// The state every window shows. Views observe this global.
+pub(crate) struct Live {
+    pub services: Arc<dyn Services>,
+    pub snapshot: Snapshot,
+    pub status: AppStatus,
+    /// Mica can sit behind our windows on this build of Windows.
+    pub mica: bool,
+    pub throw: Throw,
+}
+
+impl Global for Live {}
+
+impl Live {
+    pub fn get(cx: &App) -> &Self {
+        cx.global::<Self>()
+    }
+}
+
+/// The last change between idle and engaged, so the mark can animate it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Throw {
+    pub engaged: bool,
+    /// Bumped on every change; part of the animation's element id, so each
+    /// change plays once.
+    pub generation: u64,
+    pub at: Option<Instant>,
+}
+
+/// Open windows. Kept apart from [`Live`] so storing a handle does not
+/// re-render anything.
+#[derive(Default)]
+struct Windows {
+    settings: Option<gpui::WindowHandle<settings::SettingsView>>,
+    flyout: Option<gpui::WindowHandle<flyout::FlyoutView>>,
+    /// When the flyout last closed itself. A tray click that arrives right
+    /// after is the click that closed it, not a request to reopen.
+    flyout_closed: Option<Instant>,
+}
+
+impl Global for Windows {}
+
+/// The palette for `window`, following the system light or dark mode.
+pub(crate) fn theme(window: &Window, cx: &App) -> Theme {
+    Theme::new(window.appearance(), Live::get(cx).mica)
+}
+
 /// Install the UI's globals. Call once, inside `Application::run`.
-pub fn init(_cx: &mut App, _services: Arc<dyn Services>) {}
+pub fn init(cx: &mut App, services: Arc<dyn Services>) {
+    cx.set_global(Fonts::resolve(cx));
+    cx.set_reduce_motion(platform::reduced_motion());
+    cx.set_global(Live {
+        services,
+        snapshot: Snapshot::default(),
+        status: AppStatus::default(),
+        mica: platform::mica_supported(),
+        throw: Throw {
+            engaged: false,
+            generation: 0,
+            at: None,
+        },
+    });
+    cx.set_global(Windows::default());
+    text_input::bind_keys(cx);
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
+    ]);
+}
 
 /// New runtime snapshot and/or app status; open windows re-render.
-pub fn update_state(_cx: &mut App, _snapshot: Option<Snapshot>, _status: Option<AppStatus>) {}
+pub fn update_state(cx: &mut App, snapshot: Option<Snapshot>, status: Option<AppStatus>) {
+    let live = cx.global_mut::<Live>();
+    if let Some(snapshot) = snapshot {
+        let engaged = snapshot.active.is_some();
+        if engaged != live.throw.engaged {
+            live.throw = Throw {
+                engaged,
+                generation: live.throw.generation.wrapping_add(1),
+                at: Some(Instant::now()),
+            };
+        }
+        live.snapshot = snapshot;
+    }
+    if let Some(status) = status {
+        live.status = status;
+    }
+}
 
 /// Open the settings window, or bring it forward if open.
-pub fn open_settings(_cx: &mut App) {}
+pub fn open_settings(cx: &mut App) {
+    if let Some(handle) = cx.global::<Windows>().settings
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        return;
+    }
+    // Pick up a change to "Animation effects" since the last window.
+    cx.set_reduce_motion(platform::reduced_motion());
+    settings::open(cx);
+}
 
 /// Show the flyout by the tray icon, or close it if open. `anchor` is the
 /// tray icon's rectangle in physical screen pixels (left, top, right, bottom).
-pub fn toggle_flyout(_cx: &mut App, _anchor: Option<(i32, i32, i32, i32)>) {}
+pub fn toggle_flyout(cx: &mut App, anchor: Option<(i32, i32, i32, i32)>) {
+    let windows = cx.global::<Windows>();
+    if windows.flyout.is_some() {
+        flyout::close(cx);
+        return;
+    }
+    if windows
+        .flyout_closed
+        .is_some_and(|at| at.elapsed() < flyout::REOPEN_GUARD)
+    {
+        cx.global_mut::<Windows>().flyout_closed = None;
+        return;
+    }
+    cx.set_reduce_motion(platform::reduced_motion());
+    flyout::open(cx, anchor);
+}
