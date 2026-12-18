@@ -12,16 +12,18 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
-    SharedString, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px,
-    size,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId, Entity,
+    FocusHandle, FontWeight, KeyDownEvent, SharedString, Subscription, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions,
+    anchored, deferred, div, point, prelude::*, px, size,
 };
 
 use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
 use super::text_input::{TextInput, TextInputEvent};
-use super::theme::{Fonts, RAIL_WIDTH, TITLEBAR, Theme, glyph, size as type_size, space};
+use super::theme::{
+    Fonts, RAIL_WIDTH, TITLEBAR, Theme, glyph, motion, size as type_size, space, standard_curve,
+};
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::config::{self, Config, Game};
 use crate::core::state::{Command, IconState, Snapshot, UpdateStatus};
@@ -166,6 +168,11 @@ pub struct SettingsView {
     menu_focus: FocusHandle,
     triggers: [FocusHandle; 3],
     picker_closed: Option<(Picker, Instant)>,
+    /// Counts dropdown openings, so each one fades in once.
+    picker_generation: u64,
+    /// The open dropdown came from the pointer; one opened from the keyboard
+    /// shows at once, since keys repeat and the fade would only slow them.
+    picker_fade: bool,
 
     /// The game waiting for its second click on Remove, and since when.
     confirm_remove: Option<(String, Instant)>,
@@ -184,6 +191,13 @@ fn sentence(text: &str) -> String {
         out.push('.');
     }
     out
+}
+
+/// The config file's error as one line: a TOML parse error runs to several,
+/// with the offending line quoted under the first.
+pub(super) fn config_error_line(error: &str) -> String {
+    let first = error.lines().next().unwrap_or_default().trim();
+    format!("Config file error: {first}")
 }
 
 /// `None` for blank text, else the trimmed text.
@@ -305,10 +319,8 @@ impl SettingsView {
                         this.add_filter.clone_from(text);
                         cx.notify();
                     }
-                    TextInputEvent::Submit(text) if !text.trim().is_empty() => {
-                        this.add_game(text, window, cx);
-                    }
-                    TextInputEvent::Commit(_) | TextInputEvent::Submit(_) => {}
+                    TextInputEvent::Submit(text) => this.add_game(text, window, cx),
+                    TextInputEvent::Commit(_) => {}
                 },
             ),
             cx.subscribe_in(&sonar_input, window, |this, _, event, window, cx| {
@@ -362,6 +374,8 @@ impl SettingsView {
                 cx.focus_handle().tab_stop(true),
             ],
             picker_closed: None,
+            picker_generation: 0,
+            picker_fade: false,
             confirm_remove: None,
             _subscriptions: subscriptions,
         };
@@ -389,7 +403,7 @@ impl SettingsView {
                     Ok(list) => Load::Ready(list),
                     Err(e) => {
                         log::debug!("settings: displays unavailable: {e}");
-                        Load::Failed(format!("Couldn't list displays. {}", sentence(&e)))
+                        Load::Failed(sentence(&e))
                     }
                 };
                 cx.notify();
@@ -411,7 +425,7 @@ impl SettingsView {
                     Ok(list) => Load::Ready(list),
                     Err(e) => {
                         log::debug!("settings: presets unavailable: {e}");
-                        Load::Failed(format!("Couldn't reach SteelSeries GG. {}", sentence(&e)))
+                        Load::Failed(sentence(&e))
                     }
                 };
                 cx.notify();
@@ -996,6 +1010,8 @@ impl SettingsView {
         }
         let (_, selected) = self.picker_items(picker);
         self.picker = Some(picker);
+        self.picker_generation = self.picker_generation.wrapping_add(1);
+        self.picker_fade = !window.last_input_was_keyboard();
         self.highlight = selected.unwrap_or(0);
         window.focus(&self.menu_focus, cx);
         cx.notify();
@@ -1102,7 +1118,7 @@ impl SettingsView {
                                             cx.notify();
                                         }
                                     }))
-                                    .child(controls::picker_menu(
+                                    .child(self.fade_in(controls::picker_menu(
                                         "picker-menu",
                                         &items,
                                         selected,
@@ -1110,12 +1126,35 @@ impl SettingsView {
                                         theme,
                                         cx,
                                         &on_pick,
-                                    )),
+                                    ))),
                             ),
                     )
                     .with_priority(1),
                 )
             })
+    }
+
+    /// The open dropdown, fading in over 120 ms when the pointer opened it.
+    /// Closing is instant. With "Animation effects" off, gpui draws the end
+    /// state at once.
+    fn fade_in(&self, menu: gpui::Stateful<Div>) -> AnyElement {
+        if !self.picker_fade {
+            return menu.into_any_element();
+        }
+        menu.with_animation(
+            ElementId::NamedInteger("picker-fade".into(), self.picker_generation),
+            Animation::new(motion::MICRO).with_easing(standard_curve()),
+            Styled::opacity,
+        )
+        .into_any_element()
+    }
+
+    /// Escape anywhere in the window takes back a pending Remove.
+    fn on_root_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" && self.confirm_remove.take().is_some() {
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     // Pages ---------------------------------------------------------------
@@ -1435,7 +1474,7 @@ impl SettingsView {
             .child(Self::page_title("Add a game", &theme))
             .child(controls::secondary(
                 if empty {
-                    "No games yet. Add the first one: type its file name, or pick it from the apps running now."
+                    "No games yet. Type a game's file name, or pick it from the apps running now."
                 } else {
                     "Type the game's file name, or pick it from the apps running now."
                 },
@@ -1458,16 +1497,13 @@ impl SettingsView {
                             .children(self.problem_at(Field::Add, &theme)),
                     )
                     .child(
-                        controls::button(
-                            "add",
-                            "Add game",
-                            Tone::Primary,
-                            typed.trim().is_empty(),
-                            &theme,
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.add_game(&typed, window, cx);
-                        })),
+                        // Enabled even when empty: a click then says what to
+                        // type, where a dimmed button would say nothing.
+                        controls::button("add", "Add game", Tone::Primary, false, &theme).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.add_game(&typed, window, cx);
+                            }),
+                        ),
                     ),
             )
             .child(controls::section("Running now", &theme))
@@ -1540,10 +1576,7 @@ impl SettingsView {
                 format!("Latch {version} installs when the game closes.").into(),
                 false,
             ),
-            UpdateStatus::Failed(message) => (
-                format!("Update check failed. {}", sentence(message)).into(),
-                true,
-            ),
+            UpdateStatus::Failed(message) => (sentence(message).into(), true),
         };
         let busy = matches!(
             status.update,
@@ -1795,10 +1828,7 @@ impl SettingsView {
             }
         }
         if let Some(error) = &snapshot.config_error {
-            facts.push(controls::attention(
-                format!("The config file has a problem: {error}"),
-                theme,
-            ));
+            facts.push(controls::attention(config_error_line(error), theme));
         }
         div()
             .id("status")
@@ -1855,6 +1885,7 @@ impl Render for SettingsView {
             .id("settings")
             .track_focus(&self.root_focus)
             .key_context("LatchSettings")
+            .on_key_down(cx.listener(Self::on_root_key))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
             .flex()

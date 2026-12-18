@@ -63,7 +63,7 @@ impl Snapshot {
             (None, false) => "Latch: no game running".to_owned(),
         };
         if self.icon_state() == IconState::Attention {
-            format!("{head}. Something needs a look.")
+            format!("{head}. Click for details.")
         } else {
             head
         }
@@ -93,7 +93,7 @@ pub enum Command {
 /// Something the user should hear about once, as a toast.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
-    /// "Overwatch"
+    /// "Overwatch engaged" or "Overwatch released"
     pub title: String,
     /// "HDR on. Sonar: Overwatch."
     pub body: String,
