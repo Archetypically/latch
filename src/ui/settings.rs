@@ -1498,6 +1498,10 @@ impl SettingsView {
                 format!("Installing {version}. Latch restarts when it is done.").into(),
                 false,
             ),
+            UpdateStatus::Deferred { version } => (
+                format!("Latch {version} installs when the game closes.").into(),
+                false,
+            ),
             UpdateStatus::Failed(message) => (
                 format!("Update check failed. {}", sentence(message)).into(),
                 true,
@@ -1505,7 +1509,9 @@ impl SettingsView {
         };
         let busy = matches!(
             status.update,
-            UpdateStatus::Checking | UpdateStatus::Installing { .. }
+            UpdateStatus::Checking
+                | UpdateStatus::Installing { .. }
+                | UpdateStatus::Deferred { .. }
         );
         let autostart = status.autostart;
         let path_note = |path: &Path| -> SharedString { path.display().to_string().into() };

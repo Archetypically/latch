@@ -1,8 +1,11 @@
 name: Release
 
-# Every merge to main builds latch.exe and publishes it as a GitHub Release
-# tagged with the version in Cargo.toml. A version that already has a tag is
-# skipped, so bump Cargo.toml to ship. The running app updates itself from
+# Every merge to main builds latch.exe and publishes it as a GitHub Release.
+# The version is Cargo.toml's when that has no tag yet (a hand bump);
+# otherwise it is the highest v-tag with the patch number raised by one. The
+# bump is written into Cargo.toml in the runner only, so the binary reports
+# it; nothing is committed back to main. A commit that already carries a
+# release tag is not published twice. The running app updates itself from
 # the newest release within a day.
 on:
   push:
@@ -18,6 +21,8 @@ concurrency:
 
 jobs:
   release:
+    # workflow_dispatch can run on any branch; only main publishes.
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,15 +36,39 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test
-      - name: Read version
+      - name: Choose version
         id: version
         shell: pwsh
         run: |
-          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $released = git tag --points-at HEAD --list 'v*'
+          if ($released) {
+            Write-Host "HEAD is already released as $released"
+            "exists=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $cargo = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          git rev-parse -q --verify "refs/tags/v$cargo" | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            $version = $cargo
+          } else {
+            # Final releases only: tags like v1.2.3, not v1.2.3-rc.1.
+            $highest = git tag --list 'v*' |
+              Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+              ForEach-Object { [version]$_.Substring(1) } |
+              Sort-Object -Descending |
+              Select-Object -First 1
+            $version = "$($highest.Major).$($highest.Minor).$($highest.Build + 1)"
+          }
+          Write-Host "Cargo.toml says $cargo; releasing $version"
+          if ($version -ne $cargo) {
+            # The first `version = ` line is [package]'s. Cargo.lock follows
+            # on the next build.
+            $toml = Get-Content Cargo.toml -Raw
+            $toml = ([regex]'(?m)^version = "[^"]*"').Replace($toml, "version = `"$version`"", 1)
+            Set-Content Cargo.toml $toml -NoNewline
+          }
           "version=$version" >> $env:GITHUB_OUTPUT
-          $tag = "v$version"
-          git rev-parse -q --verify "refs/tags/$tag" | Out-Null
-          if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT } else { "exists=false" >> $env:GITHUB_OUTPUT }
+          "exists=false" >> $env:GITHUB_OUTPUT
           exit 0
       - name: Build
         if: steps.version.outputs.exists == 'false'

@@ -1,5 +1,6 @@
 //! Stop and launch processes for the compatibility restart.
 
+use std::ffi::{OsStr, OsString};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -41,14 +42,14 @@ impl ProcessControl for WinProcessControl {
         }
     }
 
-    fn launch(&mut self, path: &Path) -> Result<(), String> {
-        launch_detached(path, &[])
+    fn launch(&mut self, path: &Path, args: &[OsString]) -> Result<(), String> {
+        launch_detached(path, args)
     }
 }
 
 /// Start `path` detached from Latch, with its own folder as the working
 /// directory and the user's normal rights.
-pub fn launch_detached(path: &Path, args: &[&str]) -> Result<(), String> {
+pub fn launch_detached<S: AsRef<OsStr>>(path: &Path, args: &[S]) -> Result<(), String> {
     let mut command = Command::new(path);
     command
         .args(args)

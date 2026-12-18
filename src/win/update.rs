@@ -17,8 +17,12 @@
 //!    keeps running.
 //! 4. New: [`mark_started`] (tray up) deletes `pending.json` and
 //!    `latch.old.exe`. That is the "started successfully once" point.
+//!    The new process waits up to [`RESTARTED_WAIT`] for the mutex, because
+//!    the old one releases every dimension before it exits, which can be slow.
 //! 5. If the new version dies after its marker but before [`mark_started`],
-//!    `pending.json` stays behind. The next launch of the new version (say,
+//!    `pending.json` stays behind. The old process has already exited, so
+//!    nothing rolls back right away; Latch is simply not running until the
+//!    next launch. The next launch of the new version (say,
 //!    at logon) sees a stale pending update it never finished, puts the old
 //!    binary back, starts it, and exits. Either way the failed version is
 //!    remembered and not installed again.
@@ -42,6 +46,10 @@ use crate::win::paths;
 
 /// Passed to the new binary after a swap, so it waits for the old one to exit.
 pub const RESTARTED_FLAG: &str = "--restarted-after-update";
+/// How long a just-updated process waits for the old one to free the
+/// instance mutex. Generous: giving up here means the next launch rolls back
+/// a good update.
+pub const RESTARTED_WAIT: Duration = Duration::from_mins(3);
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/Archetypically/latch/releases/latest";
 const ASSET_NAME: &str = "latch.exe";
@@ -144,7 +152,7 @@ pub fn on_startup(args: &[String]) -> bool {
     match restore_old(&pending) {
         Ok(()) => {
             clear_pending(&pending);
-            if let Err(e) = crate::win::process::launch_detached(&pending.exe_path, &[]) {
+            if let Err(e) = crate::win::process::launch_detached::<&str>(&pending.exe_path, &[]) {
                 log::warn!("update: could not start {}: {e}", pending.from);
             }
             false
@@ -187,10 +195,23 @@ pub fn mark_started() {
         });
 }
 
+/// How a [`check_and_install`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The new version is running: exit now.
+    Restart,
+    /// A newer version exists but `may_install` said no: try again later.
+    Deferred,
+    /// Up to date, or failed; the reported status says which.
+    Done,
+}
+
 /// Check for a newer release and, if one exists, download, verify, swap and
 /// restart. Blocking; call from a background thread. `report` receives each
-/// status change. Returns true when the caller should exit for the restart.
-pub fn check_and_install(report: &dyn Fn(UpdateStatus)) -> bool {
+/// status change. `may_install` is asked before the download and again right
+/// before the swap (a game may have started meanwhile); when it says no, the
+/// install waits and the result is [`Outcome::Deferred`].
+pub fn check_and_install(report: &dyn Fn(UpdateStatus), may_install: &dyn Fn() -> bool) -> Outcome {
     report(UpdateStatus::Checking);
     log::info!("update: checking GitHub for a newer release");
     let current = Version::current();
@@ -203,7 +224,7 @@ pub fn check_and_install(report: &dyn Fn(UpdateStatus)) -> bool {
     let Some(version) = newer_version(&release, &current) else {
         log::info!("update: {current} is up to date");
         report(UpdateStatus::UpToDate);
-        return false;
+        return Outcome::Done;
     };
     let version_text = version.to_string();
     if failed_version().as_deref() == Some(version_text.as_str()) {
@@ -211,7 +232,17 @@ pub fn check_and_install(report: &dyn Fn(UpdateStatus)) -> bool {
         report(UpdateStatus::Failed(format!(
             "Latch {version_text} did not start last time, so Latch is staying on {current}."
         )));
-        return false;
+        return Outcome::Done;
+    }
+    let defer = || {
+        log::info!("update: {version_text} waits until no game is engaged");
+        report(UpdateStatus::Deferred {
+            version: version_text.clone(),
+        });
+        Outcome::Deferred
+    };
+    if !may_install() {
+        return defer();
     }
 
     log::info!("update: installing {version_text}");
@@ -222,16 +253,20 @@ pub fn check_and_install(report: &dyn Fn(UpdateStatus)) -> bool {
         Ok(path) => path,
         Err(e) => return fail(report, e),
     };
+    if !may_install() {
+        let _ = fs::remove_file(&staged);
+        return defer();
+    }
     match swap_and_restart(&staged, &current.to_string(), &version_text) {
-        Ok(()) => true,
+        Ok(()) => Outcome::Restart,
         Err(e) => fail(report, e),
     }
 }
 
-fn fail(report: &dyn Fn(UpdateStatus), message: String) -> bool {
+fn fail(report: &dyn Fn(UpdateStatus), message: String) -> Outcome {
     log::warn!("update: {message}");
     report(UpdateStatus::Failed(message));
-    false
+    Outcome::Done
 }
 
 fn agent() -> ureq::Agent {
@@ -412,8 +447,23 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
         old_path.display()
     );
     if let Err(e) = move_file(staged, &exe_path) {
-        let _ = fs::rename(&old_path, &exe_path);
         clear_pending(&pending);
+        if let Err(back) = retry(|| fs::rename(&old_path, &exe_path)) {
+            // Both moves failed: there is no latch.exe any more, only the old copy.
+            log::error!(
+                "update: could not put {} back at {}: {back}",
+                old_path.display(),
+                exe_path.display()
+            );
+            return Err(format!(
+                "Latch could not install the update or put itself back. \
+                 Rename {} to {} to restore it.",
+                old_path.display(),
+                exe_path
+                    .file_name()
+                    .map_or_else(|| "latch.exe".into(), |n| n.to_string_lossy().into_owned())
+            ));
+        }
         return Err(format!("Latch could not put the new version in place: {e}"));
     }
     log::info!("update: {to} is in place; starting it");

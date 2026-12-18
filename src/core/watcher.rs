@@ -1,9 +1,10 @@
 //! Polls the process list for configured games. No WMI, no ETW, no admin.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
 
 /// A configured game seen in the process list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,9 @@ pub struct RunningGame {
     pub started: u64,
     /// Full path, for a compatibility restart. `None` if Windows would not say.
     pub path: Option<PathBuf>,
+    /// The game's arguments (without argv\[0\]), so a compatibility restart
+    /// relaunches it the same way. Empty if Windows would not say.
+    pub args: Vec<OsString>,
 }
 
 /// Reads the process list.
@@ -35,25 +39,49 @@ impl Watcher {
         }
     }
 
-    fn refresh_kind() -> ProcessRefreshKind {
-        ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet)
+    /// Names (and the start times sysinfo reads for new processes) only:
+    /// cheap enough for every poll.
+    fn refresh_names(&mut self) {
+        self.system
+            .refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
     }
 
     /// Every running process whose exe name is in `keys` (lowercased).
     pub fn poll(&mut self, keys: &HashSet<String>) -> Vec<RunningGame> {
-        self.system
-            .refresh_processes_specifics(ProcessesToUpdate::All, Self::refresh_kind());
-        let mut found: Vec<RunningGame> = self
+        self.refresh_names();
+        // Match names first; only matched processes get the costlier exe
+        // path and command-line lookups.
+        let matched: Vec<(Pid, String)> = self
             .system
             .processes()
             .values()
             .filter_map(|process| {
-                let key = process.name().to_string_lossy().to_lowercase();
-                keys.contains(&key).then(|| RunningGame {
+                let name = process.name().to_str()?;
+                keys.iter()
+                    .find(|key| key.eq_ignore_ascii_case(name))
+                    .map(|key| (process.pid(), key.clone()))
+            })
+            .collect();
+        if matched.is_empty() {
+            return Vec::new();
+        }
+        let pids: Vec<Pid> = matched.iter().map(|(pid, _)| *pid).collect();
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            ProcessRefreshKind::new()
+                .with_exe(UpdateKind::OnlyIfNotSet)
+                .with_cmd(UpdateKind::OnlyIfNotSet),
+        );
+        let mut found: Vec<RunningGame> = matched
+            .into_iter()
+            .filter_map(|(pid, key)| {
+                let process = self.system.process(pid)?;
+                Some(RunningGame {
                     key,
-                    pid: process.pid().as_u32(),
+                    pid: pid.as_u32(),
                     started: process.start_time(),
                     path: process.exe().map(PathBuf::from),
+                    args: process.cmd().iter().skip(1).cloned().collect(),
                 })
             })
             .collect();
@@ -64,8 +92,7 @@ impl Watcher {
     /// Every running process with a file name, deduplicated by name, for the
     /// settings window's "pick a running app" list. Sorted by name.
     pub fn running_exes(&mut self) -> Vec<String> {
-        self.system
-            .refresh_processes_specifics(ProcessesToUpdate::All, Self::refresh_kind());
+        self.refresh_names();
         let mut names: Vec<String> = self
             .system
             .processes()
