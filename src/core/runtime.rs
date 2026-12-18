@@ -1,0 +1,449 @@
+//! The loop at Latch's center. It owns the dimensions, polls the process list,
+//! reloads the config, and engages or releases profiles. It runs on its own
+//! thread and talks to the rest of the app through a command channel in and
+//! a [`Sink`] out. Platform-neutral: the Windows pieces come in as trait
+//! objects.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::core::config::{Config, ConfigError};
+use crate::core::dimension::{Dimension, DimensionKind, DimensionState, Profile};
+use crate::core::state::{ActiveGame, Command, DimensionStatus, Notice, Snapshot};
+use crate::core::watcher::{RunningGame, Watcher, winner};
+
+/// At most one compatibility restart per game in this window.
+const RESTART_GUARD: Duration = Duration::from_mins(10);
+/// How long a relaunched game has to show up before Latch releases.
+const RELAUNCH_GRACE: Duration = Duration::from_secs(45);
+/// Re-read dimension state this often, so the tray notices outside changes.
+const REFRESH_EVERY: Duration = Duration::from_secs(30);
+
+/// Where the runtime's output goes.
+pub trait Sink: Send {
+    /// Called whenever the snapshot changes.
+    fn snapshot(&self, snapshot: &Snapshot);
+    /// Called once per engage or release, when toasts are on.
+    fn notice(&self, notice: Notice);
+}
+
+/// Process control for the compatibility restart.
+pub trait ProcessControl: Send {
+    fn kill(&mut self, pid: u32) -> Result<(), String>;
+    fn launch(&mut self, path: &Path) -> Result<(), String>;
+}
+
+/// The config file and its last good contents.
+struct ConfigStore {
+    path: PathBuf,
+    good: Config,
+    error: Option<String>,
+    modified: Option<SystemTime>,
+}
+
+impl ConfigStore {
+    fn modified(path: &Path) -> Option<SystemTime> {
+        std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    }
+
+    /// Re-read the file if its timestamp moved (or `force`). Returns true
+    /// when the good config changed.
+    fn reload(&mut self, force: bool) -> bool {
+        let modified = Self::modified(&self.path);
+        if !force && modified == self.modified {
+            return false;
+        }
+        self.modified = modified;
+        let parsed = std::fs::read_to_string(&self.path)
+            .map_err(|e| ConfigError::Parse(format!("could not read the config: {e}")))
+            .and_then(|text| Config::parse(&text));
+        match parsed {
+            Ok(config) => {
+                if self.error.take().is_some() {
+                    log::info!("config is valid again");
+                }
+                if config == self.good {
+                    return false;
+                }
+                log::info!("config reloaded: {} games", config.games.len());
+                self.good = config;
+                true
+            }
+            Err(e) => {
+                let message = e.to_string();
+                if self.error.as_deref() != Some(message.as_str()) {
+                    log::warn!("config has an error, keeping the last good one: {message}");
+                }
+                self.error = Some(message);
+                false
+            }
+        }
+    }
+}
+
+/// The runtime. Build with [`Runtime::new`], then call [`Runtime::run`].
+pub struct Runtime {
+    config: ConfigStore,
+    dimensions: Vec<Box<dyn Dimension>>,
+    statuses: HashMap<DimensionKind, DimensionStatus>,
+    processes: Box<dyn ProcessControl>,
+    sink: Box<dyn Sink>,
+    watcher: Watcher,
+    /// The game whose profile is engaged, and that profile.
+    active: Option<(String, Profile)>,
+    paused: bool,
+    overridden: bool,
+    /// Pids seen before, so a compatibility restart only fires on first sight.
+    seen: HashSet<u32>,
+    first_poll: bool,
+    restarted_at: HashMap<String, Instant>,
+    relaunching: Option<(String, Instant)>,
+    last_refresh: Instant,
+    published: Option<Snapshot>,
+}
+
+impl Runtime {
+    /// `config` is the result of the first load; on error Latch starts with
+    /// an empty config and shows the error.
+    pub fn new(
+        config_path: PathBuf,
+        config: Result<Config, String>,
+        mut dimensions: Vec<Box<dyn Dimension>>,
+        processes: Box<dyn ProcessControl>,
+        sink: Box<dyn Sink>,
+    ) -> Self {
+        dimensions.sort_by_key(|d| d.kind());
+        let statuses = dimensions
+            .iter()
+            .map(|d| {
+                let kind = d.kind();
+                (
+                    kind,
+                    DimensionStatus {
+                        kind,
+                        state: None,
+                        error: None,
+                    },
+                )
+            })
+            .collect();
+        let (good, error) = match config {
+            Ok(config) => (config, None),
+            Err(error) => (Config::default(), Some(error)),
+        };
+        Self {
+            config: ConfigStore {
+                modified: ConfigStore::modified(&config_path),
+                path: config_path,
+                good,
+                error,
+            },
+            dimensions,
+            statuses,
+            processes,
+            sink,
+            watcher: Watcher::new(),
+            active: None,
+            paused: false,
+            overridden: false,
+            seen: HashSet::new(),
+            first_poll: true,
+            restarted_at: HashMap::new(),
+            relaunching: None,
+            last_refresh: Instant::now(),
+            published: None,
+        }
+    }
+
+    /// Run until [`Command::Shutdown`] or the channel closes. Releases every
+    /// dimension on the way out, so quitting never strands a game's settings.
+    pub fn run(mut self, commands: &Receiver<Command>) {
+        log::info!("watching for {} games", self.config.good.games.len());
+        self.refresh_states();
+        self.tick();
+        loop {
+            let interval = self.config.good.general.poll_interval();
+            match commands.recv_timeout(interval) {
+                Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(command) => self.handle(&command),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            self.tick();
+        }
+        if self.active.is_some() || self.overridden {
+            log::info!("shutting down: releasing to the desktop");
+            self.release_all();
+        }
+    }
+
+    fn handle(&mut self, command: &Command) {
+        log::info!("command: {command:?}");
+        match command {
+            &Command::ForceHdr(on) => {
+                let profile = Profile {
+                    name: "Manual".to_owned(),
+                    hdr: Some(on),
+                    sonar_preset: None,
+                    monitor: self.active.as_ref().and_then(|(_, p)| p.monitor.clone()),
+                };
+                if let Some(index) = self.index_of(DimensionKind::Hdr) {
+                    let result = self.dimensions[index].engage(&profile);
+                    self.record(DimensionKind::Hdr, "force", result);
+                    self.overridden = true;
+                }
+            }
+            Command::Reapply => {
+                self.overridden = false;
+                let active = self.active.take();
+                let desired = active.map(|(key, _)| key);
+                self.transition(desired.as_deref(), false);
+            }
+            Command::ReleaseAll => {
+                self.release_all();
+                self.overridden = self.active.is_some();
+            }
+            &Command::SetPaused(paused) => {
+                self.paused = paused;
+                log::info!("watching {}", if paused { "paused" } else { "resumed" });
+            }
+            Command::ReloadConfig => {
+                self.config.reload(true);
+            }
+            Command::Shutdown => {}
+        }
+    }
+
+    fn index_of(&self, kind: DimensionKind) -> Option<usize> {
+        self.dimensions.iter().position(|d| d.kind() == kind)
+    }
+
+    fn tick(&mut self) {
+        let config_changed = self.config.reload(false);
+        let keys: HashSet<String> = self
+            .config
+            .good
+            .games
+            .iter()
+            .map(crate::core::config::Game::key)
+            .collect();
+        let running = self.watcher.poll(&keys);
+        self.compatibility_restart(&running);
+
+        let mut desired = if self.paused {
+            None
+        } else {
+            winner(&running).map(|g| g.key.clone())
+        };
+        if let Some((key, since)) = &self.relaunching {
+            if running.iter().any(|g| &g.key == key) || since.elapsed() > RELAUNCH_GRACE {
+                self.relaunching = None;
+            } else if desired.is_none() && !self.paused {
+                desired = Some(key.clone());
+            }
+        }
+
+        let current = self.active.as_ref().map(|(key, _)| key.as_str());
+        let profile_changed = config_changed
+            && self.active.as_ref().is_some_and(|(key, profile)| {
+                self.config.good.game(key).map(Profile::for_game).as_ref() != Some(profile)
+            });
+        if desired.as_deref() != current || profile_changed {
+            self.overridden = false;
+            self.transition(desired.as_deref(), true);
+        } else if self.last_refresh.elapsed() > REFRESH_EVERY {
+            self.refresh_states();
+        }
+        self.publish();
+    }
+
+    /// Engage `desired`'s profile, or release to the desktop when `None`.
+    fn transition(&mut self, desired: Option<&str>, toast: bool) {
+        let desktop = Profile::desktop(&self.config.good.desktop);
+        let game = desired.and_then(|key| self.config.good.game(key)).cloned();
+        let mut changes = Vec::new();
+        let title;
+        if let Some(game) = game {
+            let profile = Profile::for_game(&game);
+            log::info!("engage {} ({})", profile.name, game.key());
+            title = profile.name.clone();
+            for index in 0..self.dimensions.len() {
+                let kind = self.dimensions[index].kind();
+                let result = if profile.sets(kind) {
+                    self.dimensions[index].engage(&profile)
+                } else {
+                    self.dimensions[index].release(&desktop)
+                };
+                if profile.sets(kind) {
+                    changes.push(describe(kind, &result));
+                }
+                self.record(kind, "engage", result);
+            }
+            self.active = Some((game.key(), profile));
+        } else {
+            let Some((_, previous)) = self.active.take() else {
+                return;
+            };
+            log::info!("release {}", previous.name);
+            title = format!("{} released", previous.name);
+            for index in 0..self.dimensions.len() {
+                let kind = self.dimensions[index].kind();
+                let result = self.dimensions[index].release(&desktop);
+                if previous.sets(kind) {
+                    changes.push(describe(kind, &result));
+                }
+                self.record(kind, "release", result);
+            }
+        }
+        self.last_refresh = Instant::now();
+        if toast && self.config.good.general.toasts && !changes.is_empty() {
+            self.sink.notice(Notice {
+                title,
+                body: format!("{}.", changes.join(", ")),
+            });
+        }
+    }
+
+    fn release_all(&mut self) {
+        let desktop = Profile::desktop(&self.config.good.desktop);
+        for index in 0..self.dimensions.len() {
+            let kind = self.dimensions[index].kind();
+            let result = self.dimensions[index].release(&desktop);
+            self.record(kind, "release", result);
+        }
+    }
+
+    fn refresh_states(&mut self) {
+        self.last_refresh = Instant::now();
+        for index in 0..self.dimensions.len() {
+            let kind = self.dimensions[index].kind();
+            match self.dimensions[index].current_state() {
+                Ok(state) => {
+                    if let Some(status) = self.statuses.get_mut(&kind) {
+                        status.state = Some(state);
+                    }
+                }
+                Err(e) => log::debug!("{}: could not read state: {e}", kind.label()),
+            }
+        }
+    }
+
+    fn record(
+        &mut self,
+        kind: DimensionKind,
+        verb: &str,
+        result: Result<DimensionState, crate::core::dimension::DimensionError>,
+    ) {
+        let Some(status) = self.statuses.get_mut(&kind) else {
+            return;
+        };
+        match result {
+            Ok(state) => {
+                log::info!(
+                    "{} {verb}: {}{}",
+                    kind.label(),
+                    state.value,
+                    state
+                        .detail
+                        .as_deref()
+                        .map_or_else(String::new, |d| format!(" ({d})"))
+                );
+                status.state = Some(state);
+                status.error = None;
+            }
+            Err(e) => {
+                log::warn!("{} {verb} failed: {e}", kind.label());
+                status.error = Some(e.message);
+            }
+        }
+    }
+
+    /// Kill a just-started game, turn HDR on, and launch it again, when its
+    /// config opts in and HDR was off. At most once per game per 10 minutes.
+    fn compatibility_restart(&mut self, running: &[RunningGame]) {
+        let first_poll = std::mem::take(&mut self.first_poll);
+        for game in running {
+            if !self.seen.insert(game.pid) || first_poll || self.paused {
+                continue;
+            }
+            let Some(entry) = self.config.good.game(&game.key) else {
+                continue;
+            };
+            if !entry.compatibility_restart {
+                continue;
+            }
+            if self
+                .restarted_at
+                .get(&game.key)
+                .is_some_and(|at| at.elapsed() < RESTART_GUARD)
+            {
+                log::info!(
+                    "{}: compatibility restart skipped, one ran recently",
+                    game.key
+                );
+                continue;
+            }
+            let profile = Profile::for_game(entry);
+            let needs = self
+                .dimensions
+                .iter_mut()
+                .any(|d| d.needs_relaunch(&profile));
+            if !needs {
+                continue;
+            }
+            let Some(path) = game.path.clone() else {
+                log::warn!("{}: compatibility restart skipped, no exe path", game.key);
+                continue;
+            };
+            log::info!("{}: compatibility restart (pid {})", game.key, game.pid);
+            self.restarted_at.insert(game.key.clone(), Instant::now());
+            if let Err(e) = self.processes.kill(game.pid) {
+                log::warn!("{}: could not stop the game: {e}", game.key);
+                continue;
+            }
+            self.transition(Some(&game.key), true);
+            if let Err(e) = self.processes.launch(&path) {
+                log::warn!("{}: could not relaunch {}: {e}", game.key, path.display());
+            }
+            self.relaunching = Some((game.key.clone(), Instant::now()));
+        }
+        self.seen
+            .retain(|pid| running.iter().any(|g| g.pid == *pid));
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let mut dimensions: Vec<DimensionStatus> = self.statuses.values().cloned().collect();
+        dimensions.sort_by_key(|d| d.kind);
+        Snapshot {
+            active: self.active.as_ref().map(|(key, profile)| ActiveGame {
+                key: key.clone(),
+                name: profile.name.clone(),
+            }),
+            paused: self.paused,
+            dimensions,
+            config_error: self.config.error.clone(),
+            overridden: self.overridden,
+        }
+    }
+
+    fn publish(&mut self) {
+        let snapshot = self.snapshot();
+        if self.published.as_ref() != Some(&snapshot) {
+            self.sink.snapshot(&snapshot);
+            self.published = Some(snapshot);
+        }
+    }
+}
+
+/// "HDR on", "Sonar: Overwatch", "Sonar failed".
+fn describe(
+    kind: DimensionKind,
+    result: &Result<DimensionState, crate::core::dimension::DimensionError>,
+) -> String {
+    match (kind, result) {
+        (DimensionKind::Hdr, Ok(state)) => format!("HDR {}", state.value.to_lowercase()),
+        (_, Ok(state)) => format!("{}: {}", kind.label(), state.value),
+        (_, Err(_)) => format!("{} failed", kind.label()),
+    }
+}

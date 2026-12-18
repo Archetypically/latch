@@ -1,0 +1,7 @@
+# gpui 0.3 needs a newer compiler than the 1.97 the Linux build host shipped
+# with (gpui-macros uses `str::trim_prefix`). Pinned so CI and local agree.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc"]
