@@ -227,7 +227,7 @@ fn run(
             return;
         }
     };
-    allow_dark_menus(window);
+    allow_dark_menus();
     // SAFETY: a static null-terminated string.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.store(taskbar_created, std::sync::atomic::Ordering::Relaxed);
@@ -313,6 +313,7 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
             with_window(|w| {
                 if color {
                     w.light_taskbar = light_taskbar();
+                    refresh_menu_themes();
                 }
                 w.size = icon_size(window);
                 w.sync(window);
@@ -386,15 +387,23 @@ impl Window {
         fill(&mut data.szTip, &snapshot.tooltip());
 
         if self.added {
+            // A failed modify leaves the icon in place (Explorer was busy):
+            // keep `added` and try again on the next sync. Only
+            // TaskbarCreated means the icon is gone.
             // SAFETY: `data` is fully initialized and names our own icon.
-            self.added = unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) }.as_bool();
-        }
-        if !self.added {
+            if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) }.as_bool() {
+                log::debug!("the taskbar did not take the icon update; retrying on the next");
+            }
+        } else {
             data.uFlags |= NIF_MESSAGE;
             data.uCallbackMessage = WM_TRAY;
             // SAFETY: as above. Fails while Explorer is not running; the
-            // TaskbarCreated broadcast brings us back here when it is.
-            self.added = unsafe { Shell_NotifyIconW(NIM_ADD, &raw const data) }.as_bool();
+            // TaskbarCreated broadcast brings us back here when it is. It
+            // also fails if the icon is somehow still there, so then modify.
+            self.added = unsafe {
+                Shell_NotifyIconW(NIM_ADD, &raw const data).as_bool()
+                    || Shell_NotifyIconW(NIM_MODIFY, &raw const data).as_bool()
+            };
             if self.added {
                 data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 // SAFETY: as above.
@@ -814,41 +823,45 @@ fn create_icon(rgba: &[u8], size: u32) -> Option<OwnedIcon> {
         .map(OwnedIcon)
 }
 
+/// An undocumented uxtheme export, looked up by ordinal. `None` on builds
+/// that lack it (before Windows 10 1903), where menus simply stay light.
+fn uxtheme_ordinal(ordinal: u16) -> Option<unsafe extern "system" fn() -> isize> {
+    // SAFETY: loading a system DLL by name; it stays loaded for the process.
+    let uxtheme = unsafe { LoadLibraryW(w!("uxtheme.dll")) }.ok()?;
+    // SAFETY: an ordinal lookup passes the ordinal in the name pointer's low
+    // word, as GetProcAddress documents.
+    unsafe { GetProcAddress(uxtheme, PCSTR(usize::from(ordinal) as *const u8)) }
+}
+
 /// Lets popup menus follow the system's dark mode.
 ///
-/// Uses uxtheme exports that Microsoft does not document, looked up by
-/// ordinal: 135 `SetPreferredAppMode` (1 = allow dark), 133
-/// `AllowDarkModeForWindow` and 136 `FlushMenuThemes`. Explorer and many
-/// apps rely on them. If any is missing (older Windows), menus stay light.
-fn allow_dark_menus(window: HWND) {
+/// Uses uxtheme exports that Microsoft does not document, by ordinal: 135
+/// `SetPreferredAppMode` (1 = allow dark), then [`refresh_menu_themes`].
+/// Explorer and many apps rely on them.
+fn allow_dark_menus() {
     type SetPreferredAppMode = unsafe extern "system" fn(i32) -> i32;
-    type AllowDarkModeForWindow = unsafe extern "system" fn(HWND, BOOL) -> BOOL;
-    type FlushMenuThemes = unsafe extern "system" fn();
     type Proc = unsafe extern "system" fn() -> isize;
     const ALLOW_DARK: i32 = 1;
 
-    // SAFETY: loading a system DLL by name; it stays loaded for the process.
-    let Ok(uxtheme) = (unsafe { LoadLibraryW(w!("uxtheme.dll")) }) else {
-        return;
-    };
-    // SAFETY: an ordinal lookup passes the ordinal in the name pointer's low
-    // word, as GetProcAddress documents.
-    let by_ordinal =
-        |ordinal: u16| unsafe { GetProcAddress(uxtheme, PCSTR(usize::from(ordinal) as *const u8)) };
+    if let Some(f) = uxtheme_ordinal(135) {
+        // SAFETY: ordinal 135 has taken one int and returned an int since
+        // Windows 10 1903; earlier builds have no such export.
+        unsafe { std::mem::transmute::<Proc, SetPreferredAppMode>(f)(ALLOW_DARK) };
+    }
+    refresh_menu_themes();
+}
 
-    // SAFETY: these ordinals have had these signatures since Windows 10
-    // 1903, and earlier builds that lack them return None. Wrong argument
-    // values only change menu colors.
-    unsafe {
-        if let Some(f) = by_ordinal(135) {
-            std::mem::transmute::<Proc, SetPreferredAppMode>(f)(ALLOW_DARK);
-        }
-        if let Some(f) = by_ordinal(133) {
-            let _ =
-                std::mem::transmute::<Proc, AllowDarkModeForWindow>(f)(window, BOOL::from(true));
-        }
-        if let Some(f) = by_ordinal(136) {
-            std::mem::transmute::<Proc, FlushMenuThemes>(f)();
+/// Re-reads the light/dark choice and redraws menu themes with it: 104
+/// `RefreshImmersiveColorPolicyState` and 136 `FlushMenuThemes`, both
+/// `void(void)`. Called at start and when the theme changes.
+fn refresh_menu_themes() {
+    type VoidFn = unsafe extern "system" fn();
+    type Proc = unsafe extern "system" fn() -> isize;
+    for ordinal in [104, 136] {
+        if let Some(f) = uxtheme_ordinal(ordinal) {
+            // SAFETY: both ordinals take and return nothing, since Windows
+            // 10 1903; earlier builds have no such export.
+            unsafe { std::mem::transmute::<Proc, VoidFn>(f)() };
         }
     }
 }

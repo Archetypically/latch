@@ -17,7 +17,7 @@ use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOZORDER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, SystemParametersInfoW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowPos, SystemParametersInfoW,
 };
 use windows::core::BOOL;
 
@@ -85,6 +85,26 @@ pub fn round_corners(window: &Window) {
 
 /// The tray icon's rectangle in physical pixels: left, top, right, bottom.
 pub type Anchor = (i32, i32, i32, i32);
+
+/// Whether the cursor is over `anchor` right now (both in physical pixels).
+pub fn cursor_in(anchor: Anchor) -> bool {
+    let mut cursor = POINT::default();
+    // SAFETY: GetCursorPos writes one POINT into a live local.
+    if unsafe { GetCursorPos(&raw mut cursor) }.is_err() {
+        return false;
+    }
+    let (left, top, right, bottom) = anchor;
+    (left..right).contains(&cursor.x) && (top..bottom).contains(&cursor.y)
+}
+
+/// Ask Windows to make `window` the foreground window. Windows refuses
+/// unless this process may take the foreground, as it may just after a
+/// click on its tray icon.
+pub fn bring_to_front(window: &Window) {
+    let Some(hwnd) = hwnd(window) else { return };
+    // SAFETY: a plain call on a window this thread owns.
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+}
 
 /// Where the flyout goes, in physical pixels, and the monitor's scale.
 #[derive(Debug, Clone, Copy)]

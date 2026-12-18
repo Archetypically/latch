@@ -68,12 +68,20 @@ pub fn open(cx: &mut App) {
         app_id: Some("Archetypically.Latch".into()),
         ..Default::default()
     };
+    cx.global_mut::<Windows>().settings_opening = true;
     let task = cx.open_window(options, |window, cx| {
+        // Record the handle at once, so a second request brings this
+        // window forward instead of opening another.
+        let windows = cx.global_mut::<Windows>();
+        windows.settings = window.window_handle().downcast();
+        windows.settings_opening = false;
         cx.new(|cx| SettingsView::new(window, cx))
     });
-    cx.spawn(async move |cx| match task.await {
-        Ok(handle) => cx.update(|cx| cx.global_mut::<Windows>().settings = Some(handle)),
-        Err(e) => log::warn!("could not open the settings window: {e}"),
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            log::warn!("could not open the settings window: {e}");
+            cx.update(|cx| cx.global_mut::<Windows>().settings_opening = false);
+        }
     })
     .detach();
 }
@@ -318,6 +326,13 @@ impl SettingsView {
                 },
             ),
         ];
+
+        // Closing the window does not blur the fields: save a pending edit.
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = view.update(cx, |this, cx| this.save_pending_edits(window, cx));
+            true
+        });
 
         let root_focus = cx.focus_handle();
         window.focus(&root_focus, cx);
@@ -670,10 +685,33 @@ impl SettingsView {
         }
     }
 
+    /// Save what is typed but not yet committed, for the page shown now.
+    /// A field commits on blur, but blur arrives after a rail click has
+    /// already changed the page, which would save the text to the wrong game.
+    fn save_pending_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let take = |input: &Entity<TextInput>, cx: &mut Context<Self>| {
+            input.update(cx, |input, _| input.take_edit())
+        };
+        if let Some(text) = take(&self.name_input, cx) {
+            let name = non_empty(&text);
+            self.save_game(Field::Name, window, cx, |game| game.name = name);
+        }
+        if let Some(text) = take(&self.exe_input, cx) {
+            self.commit_exe(&text, window, cx);
+        }
+        if let Some(text) = take(&self.sonar_input, cx) {
+            self.set_game_preset(non_empty(&text), window, cx);
+        }
+        if let Some(text) = take(&self.desktop_sonar_input, cx) {
+            self.set_desktop_preset(non_empty(&text), window, cx);
+        }
+    }
+
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         if self.page == page {
             return;
         }
+        self.save_pending_edits(window, cx);
         if page == Page::Add {
             self.load_running(cx);
         }
