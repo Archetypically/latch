@@ -305,7 +305,7 @@ impl Runtime {
         if let Some(game) = game {
             let profile = Profile::for_game(&game);
             log::info!("engage {} ({})", profile.name, game.key());
-            title = profile.name.clone();
+            title = format!("{} engaged", profile.name);
             for index in 0..self.dimensions.len() {
                 let kind = self.dimensions[index].kind();
                 let result = if profile.sets(kind) {

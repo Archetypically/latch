@@ -585,7 +585,7 @@ impl Menu {
             ));
         }
         if let Some(error) = &snapshot.config_error {
-            menu.info(&format!("Config error: {error}"));
+            menu.info(&format!("Config file error: {error}"));
         }
         menu.separator();
 
@@ -673,13 +673,13 @@ fn update_line(status: &AppStatus) -> (String, bool) {
     match &status.update {
         UpdateStatus::Idle => ("Check for updates".to_owned(), false),
         UpdateStatus::Checking => ("Checking for updates…".to_owned(), true),
-        UpdateStatus::UpToDate => (format!("Up to date ({})", status.version), false),
+        UpdateStatus::UpToDate => (format!("Latch {} is up to date", status.version), false),
         UpdateStatus::Installing { version } => (format!("Installing {version}…"), true),
         UpdateStatus::Deferred { version } => (
             format!("Update {version} waits for the game to close"),
             true,
         ),
-        UpdateStatus::Failed(_) => ("Check for updates (last check failed)".to_owned(), false),
+        UpdateStatus::Failed(_) => ("Retry the update check".to_owned(), false),
     }
 }
 

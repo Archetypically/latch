@@ -272,7 +272,7 @@ fn set_verified(target: &ffi::Target, want: bool) -> Result<(), DimensionError> 
         if read_enabled(target)? != want {
             log::warn!("HDR: {} did not switch {}", target.name, on_off(want));
             return Err(DimensionError::new(format!(
-                "HDR did not turn {} on \"{}\".",
+                "HDR did not turn {} for \"{}\".",
                 on_off(want).to_lowercase(),
                 target.name
             )));
@@ -290,7 +290,7 @@ fn write(target: &ffi::Target, want: bool) -> Result<ffi::WriteOutcome, Dimensio
             on_off(want)
         );
         DimensionError::new(format!(
-            "Windows refused to turn HDR {} on \"{}\" (error {code}).",
+            "Windows refused to turn HDR {} for \"{}\" (error {code}).",
             on_off(want).to_lowercase(),
             target.name
         ))

@@ -15,14 +15,14 @@ pub struct Theme {
     pub background: Hsla,
     /// Raised surfaces that must be opaque: dropdown lists.
     pub surface: Hsla,
-    /// The content pane over Mica: a light wash, or the surface without Mica.
     pub text: Hsla,
     pub text_secondary: Hsla,
     /// Disabled labels: secondary text at reduced opacity.
     pub text_disabled: Hsla,
     pub hairline: Hsla,
-    /// Input and control outlines. Stronger than the hairline so a field's
-    /// edge keeps 3:1 against the pane.
+    /// Input and control outlines, one step stronger than the hairline.
+    /// About 1.6:1 against the pane, short of the 3:1 WCAG asks of a field's
+    /// edge; the label beside each field carries it (see the ledger).
     pub control_border: Hsla,
     pub hover: Hsla,
     pub selected: Hsla,
@@ -155,6 +155,8 @@ pub mod motion {
 
     pub const THROW: Duration = Duration::from_millis(180);
     pub const RELEASE: Duration = Duration::from_millis(220);
+    /// Everything else: a dropdown fading in.
+    pub const MICRO: Duration = Duration::from_millis(120);
 }
 
 /// `cubic-bezier(x1, y1, x2, y2)` as an easing function of normalized time.

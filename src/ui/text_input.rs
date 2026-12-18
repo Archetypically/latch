@@ -784,7 +784,11 @@ impl Render for TextInput {
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
                     .on_mouse_move(cx.listener(Self::on_mouse_move))
-                    .hover(|s| s.border_color(theme.focus.opacity(0.7)))
+                    // Hover hints at the ring; once focused, the ring stays
+                    // at full strength under the pointer.
+                    .when(!focused, |d| {
+                        d.hover(|s| s.border_color(theme.focus.opacity(0.7)))
+                    })
             })
             .h(space::CONTROL)
             .w_full()

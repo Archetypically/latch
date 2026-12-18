@@ -132,11 +132,12 @@ pub fn switch(
     if disabled {
         return wrapper;
     }
-    let (hover, focus) = (theme.hover, theme.focus);
+    let (hover, pressed, focus) = (theme.hover, theme.pressed, theme.focus);
     wrapper
         .tab_index(0)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
         .focus_visible(move |s| s.border_color(focus))
 }
 
@@ -184,9 +185,9 @@ pub fn segmented(
                 .text_size(size::BODY)
                 .whitespace_nowrap()
                 .text_color(ink)
-                .when(is_selected, |d| {
-                    d.bg(theme.selected).font_weight(FontWeight::MEDIUM)
-                })
+                // Selection is fill and ink, not weight: a bolder label is
+                // wider, and the segments would shift as the choice moves.
+                .when(is_selected, |d| d.bg(theme.selected))
                 .child(*option);
             if disabled {
                 return segment;

@@ -283,6 +283,7 @@ impl FlyoutView {
 }
 
 impl Render for FlyoutView {
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = super::theme(window, cx);
         let live = Live::get(cx);
@@ -294,6 +295,11 @@ impl Render for FlyoutView {
             .and_then(|d| d.state.as_ref())
             .is_some_and(|s| s.value.eq_ignore_ascii_case("on"));
         let paused = snapshot.paused;
+        let pause_label = if paused {
+            "Resume watching"
+        } else {
+            "Pause watching"
+        };
         let hairline = || div().h(px(1.)).my(px(8.)).bg(theme.hairline);
 
         let anchor = self.anchor;
@@ -328,7 +334,7 @@ impl Render for FlyoutView {
                     )
                     .when_some(snapshot.config_error.clone(), |d, error| {
                         d.child(div().py(px(8.)).child(controls::attention(
-                            format!("The config file has a problem: {error}"),
+                            super::settings::config_error_line(&error),
                             &theme,
                         )))
                     })
@@ -343,18 +349,20 @@ impl Render for FlyoutView {
                         &theme,
                         move |_, cx| Self::send(Command::ForceHdr(!hdr_on), cx),
                     ))
-                    .child(Self::action("reapply", "Re-apply", &theme, |_, cx| {
-                        Self::send(Command::Reapply, cx);
-                    }))
+                    .child(Self::action(
+                        "reapply",
+                        "Re-apply profile",
+                        &theme,
+                        |_, cx| {
+                            Self::send(Command::Reapply, cx);
+                        },
+                    ))
                     .child(Self::action("release", "Release all", &theme, |_, cx| {
                         Self::send(Command::ReleaseAll, cx);
                     }))
-                    .child(Self::action(
-                        "pause",
-                        if paused { "Resume" } else { "Pause" },
-                        &theme,
-                        move |_, cx| Self::send(Command::SetPaused(!paused), cx),
-                    ))
+                    .child(Self::action("pause", pause_label, &theme, move |_, cx| {
+                        Self::send(Command::SetPaused(!paused), cx);
+                    }))
                     .child(hairline())
                     .child(Self::action("settings", "Settings…", &theme, |_, cx| {
                         cx.defer(|cx| {
