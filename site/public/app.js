@@ -24,14 +24,13 @@
     }
   };
   // Every colour on the page changes at once, so per-element colour
-  // transitions would only make the switch arrive in pieces.
+  // transitions would only make the switch arrive in pieces. The class lives
+  // in styles.css because the CSP blocks injected style elements.
   const withoutTransitions = (change) => {
-    const style = document.createElement("style");
-    style.textContent = "*,*::before,*::after{transition:none!important}";
-    document.head.append(style);
+    root.classList.add("no-transitions");
     change();
     void root.offsetHeight;
-    requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("no-transitions")));
   };
   if (toggle) {
     toggle.addEventListener("click", () => {
@@ -67,28 +66,41 @@
   const copy = document.querySelector(".copy");
   const copyStatus = document.getElementById("copy-status");
   const example = document.getElementById("config-example");
+  // Without the Clipboard API, or when it refuses, select the config so
+  // Ctrl+C copies it.
+  const selectExample = () => {
+    const range = document.createRange();
+    range.selectNodeContents(example);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  };
   if (copy && example) {
     if (!navigator.clipboard) {
       copy.hidden = true;
-      return;
+    } else {
+      let timer;
+      copy.addEventListener("click", async () => {
+        let state = "done";
+        try {
+          await navigator.clipboard.writeText(example.textContent);
+        } catch {
+          state = "failed";
+          selectExample();
+        }
+        copy.dataset.state = state;
+        if (copyStatus) {
+          copyStatus.textContent =
+            state === "done"
+              ? "Config copied"
+              : "Copy failed. The config is selected; press Ctrl+C to copy it.";
+        }
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          copy.dataset.state = "idle";
+          if (copyStatus) copyStatus.textContent = "";
+        }, 2500);
+      });
     }
-    let timer;
-    copy.addEventListener("click", async () => {
-      let state = "done";
-      try {
-        await navigator.clipboard.writeText(example.textContent);
-      } catch {
-        state = "failed";
-      }
-      copy.dataset.state = state;
-      if (copyStatus) {
-        copyStatus.textContent = state === "done" ? "Config copied" : "Copy failed";
-      }
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        copy.dataset.state = "idle";
-        if (copyStatus) copyStatus.textContent = "";
-      }, 2500);
-    });
   }
 })();

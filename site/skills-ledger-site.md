@@ -169,15 +169,14 @@ Read in full, and used through the skills above.
 
 ### better-typography
 
-- **Applied:** Added `-moz-osx-font-smoothing` beside the WebKit property.
+- **Applied:** Added `-moz-osx-font-smoothing` beside the WebKit property. `font-synthesis: none` on body; every font in the stack ships a bold and the page sets no italics, so nothing is lost.
 - **Translated:** N/A.
 - **Not followed:**
-  - `font-synthesis: none` on body. Every font in the stack ships a bold and the page sets no italics, so nothing is lost.
   - Its curly quotes win over unslop's straight quotes in rendered text.
 
 ### better-colors
 
-- **Applied:** Measured every token pair in both themes. Each passes AA, and the lowest is light brass on paper at 4.65:1. No changes.
+- **Applied:** Measured every text and background pair the page uses, in both themes. Each passes AA; the lowest is light brass on paper at 4.65:1. One token pair fails and the page never draws it: light brass on brass-fill is 4.16:1 over paper-2 (3.90:1 over paper), so the light chip sets its text in ink through `--color-chip-text`.
 - **Translated:** N/A.
 - **Not followed:** None.
 

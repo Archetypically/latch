@@ -101,6 +101,15 @@ svg {
   display: none !important;
 }
 
+/* app.js sets this class for the frame a theme changes in: every colour
+   changes at once, so per-element colour transitions would only make the
+   switch arrive in pieces. A class, because the CSP blocks injected styles. */
+:root.no-transitions *,
+:root.no-transitions *::before,
+:root.no-transitions *::after {
+  transition: none !important;
+}
+
 button {
   font: inherit;
   color: inherit;
@@ -345,7 +354,7 @@ h1 {
 
 /* One press for every button: 0.96, on the 120ms curve. */
 .btn:active,
-.copy:not(:disabled):active {
+.copy:active {
   transform: scale(0.96);
 }
 
@@ -367,11 +376,6 @@ h1 {
 
 /* The simulated flyout: the product built at full size, because the app has
    never run and there is nothing to capture yet. */
-.demo {
-  overflow: visible;
-  background: none;
-}
-
 .flyout {
   padding: var(--space-lg);
   border: 1px solid var(--color-rule);
@@ -709,7 +713,13 @@ h3 {
   margin-top: var(--space-lg);
 }
 
+/* The caption holds only the path, so the figure's name is the path; the
+   copy button sits beside it in the same header row, outside the caption. */
 .code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-md);
   min-width: 0;
   border-radius: var(--radius-window);
   background: var(--color-selected);
@@ -718,11 +728,8 @@ h3 {
 .code figcaption {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
   min-height: 48px;
-  padding: var(--space-2xs) var(--space-xs) var(--space-2xs) var(--space-lg);
-  border-bottom: 1px solid var(--color-rule);
+  padding: var(--space-2xs) 0 var(--space-2xs) var(--space-lg);
   color: var(--color-muted);
   font-size: var(--text-sm);
 }
@@ -732,6 +739,7 @@ h3 {
 }
 
 .copy {
+  margin-inline-end: var(--space-xs);
   display: inline-grid;
   place-items: center;
   min-height: var(--control);
@@ -766,7 +774,9 @@ h3 {
 }
 
 .code pre {
+  grid-column: 1 / -1;
   margin: 0;
+  border-top: 1px solid var(--color-rule);
   padding: var(--space-lg);
   overflow-x: auto;
   font-size: 0.875rem;
@@ -954,6 +964,23 @@ h3 {
     height: 64px;
   }
 
+  /* At 320px the flyout's inside is 230px, and a 64px mark leaves the title
+     65px beside the chip: "Overwatch" (about 95px) ran under "Engaged". A
+     40px mark, 16px padding and 12px gaps leave it about 113px. */
+  .flyout {
+    padding: var(--space-md);
+  }
+
+  .flyout-head {
+    gap: var(--space-sm);
+    padding-bottom: var(--space-md);
+  }
+
+  .demo-mark {
+    width: 40px;
+    height: 40px;
+  }
+
   .changes tbody th {
     width: auto;
   }
@@ -1033,7 +1060,7 @@ h3 {
   }
 
   .btn:active,
-  .copy:not(:disabled):active {
+  .copy:active {
     transform: none;
   }
 }

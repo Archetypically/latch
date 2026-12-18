@@ -101,7 +101,7 @@
         </div>
 
         <figure class="demo" data-slot="hero-demo">
-          <div class="flyout" data-keep>
+          <div class="flyout">
             <div class="flyout-head">
               <svg class="mark demo-mark" viewBox="0 0 16 16" aria-hidden="true">
                 <use class="keeper" href="/latch.svg#keeper" />
@@ -249,28 +249,26 @@
           <p>Prefer a form? The settings window edits the same file.</p>
         </div>
         <figure class="code">
-          <figcaption>
-            <code>%APPDATA%\Latch\config.toml</code>
-            <button class="copy" type="button" data-state="idle">
-              <span data-label="idle">Copy</span>
-              <span data-label="done">Copied</span>
-              <span data-label="failed">Copy failed</span>
-            </button>
-            <span class="visually-hidden" role="status" id="copy-status"></span>
-          </figcaption>
+          <figcaption><code>%APPDATA%\Latch\config.toml</code></figcaption>
+          <button class="copy" type="button" data-state="idle">
+            <span data-label="idle">Copy</span>
+            <span data-label="done">Copied</span>
+            <span data-label="failed">Copy failed</span>
+          </button>
+          <span class="visually-hidden" role="status" id="copy-status"></span>
           <!-- [html-validate-disable-next prefer-native-element -- the pre is the scroll container, so it carries the region role and name itself] -->
           <pre
             tabindex="0"
             role="region"
             aria-label="Example config"
           ><code id="config-example"><span class="c-sec">[desktop]</span>
-<span class="c-key">hdr</span> = <span class="c-val">false</span>
-<span class="c-key">sonar_preset</span> = <span class="c-val">"Flat"</span>          <span class="c-com"># preset name to restore</span>
+hdr = false
+sonar_preset = "Flat"          <span class="c-com"># preset name to restore</span>
 
 <span class="c-sec">[[game]]</span>
-<span class="c-key">exe</span> = <span class="c-val">"Overwatch.exe"</span>
-<span class="c-key">hdr</span> = <span class="c-val">true</span>
-<span class="c-key">sonar_preset</span> = <span class="c-val">"Overwatch"</span>
+exe = "Overwatch.exe"
+hdr = true
+sonar_preset = "Overwatch"
 <span class="c-com"># monitor = "AW3225QF"         # optional; default: all HDR-capable</span>
 <span class="c-com"># compatibility_restart = false</span></code></pre>
         </figure>
