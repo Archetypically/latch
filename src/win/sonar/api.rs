@@ -14,7 +14,7 @@
 //!   `AlperenNyKs/Warden` (Core/SteelSeriesClient.cs).
 //! - `PUT /configs/{id}/select` with an empty body: both of the above.
 
-use std::net::IpAddr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -56,7 +56,7 @@ pub struct Selected {
 }
 
 /// Talks to GG. Caches the Sonar web server address; GG moves it on every
-/// restart, so a failed call drops it and resolves fresh once.
+/// restart, so any failed call drops it and resolves fresh once.
 pub struct Client {
     agent: Agent,
     base: Option<String>,
@@ -73,7 +73,7 @@ impl Client {
             .build();
         let config = Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(2)))
-            .timeout_global(Some(Duration::from_secs(3)))
+            .timeout_global(Some(Duration::from_secs(5)))
             .user_agent(concat!("Latch/", env!("CARGO_PKG_VERSION")))
             .proxy(None)
             .max_redirects(0)
@@ -138,25 +138,28 @@ impl Client {
         })
     }
 
-    /// Run one call against the Sonar server. With a cached address, a
-    /// transport failure drops the cache and retries once on a fresh one.
-    /// The outer error is discovery failing; the inner, the call itself.
+    /// Run one call against the Sonar server. With a cached address, any
+    /// failure (transport, HTTP status, or garbled JSON) drops the cache and
+    /// retries once on a fresh one. Only a success is cached. The outer error
+    /// is discovery failing; the inner, the call itself.
     fn call<T>(
         &mut self,
         f: impl Fn(&Agent, &str) -> Result<T, CallError>,
     ) -> Result<Result<T, CallError>, DimensionError> {
-        if let Some(base) = self.base.as_deref() {
-            match f(&self.agent, base) {
-                Err(CallError::Unreachable) => {
-                    log::debug!("Sonar: {base} did not answer; resolving again");
-                    self.base = None;
+        if let Some(base) = self.base.take() {
+            match f(&self.agent, &base) {
+                Ok(value) => {
+                    self.base = Some(base);
+                    return Ok(Ok(value));
                 }
-                other => return Ok(other),
+                Err(error) => {
+                    log::debug!("Sonar: {base} failed ({error:?}); resolving again");
+                }
             }
         }
         let base = self.resolve()?;
         let result = f(&self.agent, &base);
-        if !matches!(result, Err(CallError::Unreachable)) {
+        if result.is_ok() {
             self.base = Some(base);
         }
         Ok(result)
@@ -209,8 +212,8 @@ impl Client {
             format!("http://{address}")
         };
 
-        let authority = base.split_once("://").map_or("", |(_, rest)| rest);
-        if !base.starts_with("http://") || !is_loopback_authority(authority) {
+        let authority = base.strip_prefix("http://");
+        if !authority.is_some_and(is_loopback_authority) {
             log::warn!("Sonar: web server address {base} is not plain-HTTP loopback; refusing it");
             return Err(DimensionError::new(
                 "GG gave a Sonar address outside this computer, so Latch will not use it.",
@@ -298,16 +301,42 @@ fn read_gg_address() -> Result<String, DimensionError> {
         .ok_or_else(|| DimensionError::new("SteelSeries GG is not running."))
 }
 
-/// True for `127.0.0.1:6327`, `localhost:1`, `[::1]:2`, with or without a
-/// trailing path.
+/// True only for a bare loopback `host[:port]`: `127.0.0.1:6327` (any of
+/// 127.0.0.0/8), `[::1]:2`, or `localhost:1`. Anything else is refused,
+/// including userinfo (`[::1]@evil.com`), a path, query or fragment, because
+/// TLS verification is off and a URL parser could read another host out of
+/// it.
 fn is_loopback_authority(authority: &str) -> bool {
-    let authority = authority.split('/').next().unwrap_or_default();
-    let host = match authority.strip_prefix('[') {
-        Some(rest) => rest.split(']').next().unwrap_or_default(),
-        None => authority.split(':').next().unwrap_or_default(),
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let Some((ip, after)) = rest.split_once(']') else {
+                return false;
+            };
+            let port = match after {
+                "" => None,
+                _ => match after.strip_prefix(':') {
+                    Some(port) => Some(port),
+                    None => return false,
+                },
+            };
+            if !ip.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback()) {
+                return false;
+            }
+            (None, port)
+        }
+        None => match authority.split_once(':') {
+            Some((host, port)) => (Some(host), Some(port)),
+            None => (Some(authority), None),
+        },
     };
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    let host_ok = host.is_none_or(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    });
+    let port_ok = port.is_none_or(|port| {
+        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+    });
+    host_ok && port_ok
 }
 
 /// Percent-encode one path segment (ids are UUIDs today; be safe anyway).

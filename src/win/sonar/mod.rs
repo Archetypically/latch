@@ -3,11 +3,17 @@
 
 mod api;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::thread;
+use std::time::Duration;
 
 use api::{Client, Preset};
 
 use crate::core::dimension::{Dimension, DimensionError, DimensionKind, DimensionState, Profile};
+
+/// How long to wait before the one retry when the read-back after a select
+/// disagrees; GG may apply the switch a moment after answering.
+const VERIFY_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 /// The Game channel's preset names, sorted and deduplicated, for the
 /// settings window's picker.
@@ -31,6 +37,9 @@ pub struct Sonar {
     client: Client,
     /// Game preset id → name, from the last `/configs` fetch.
     names: HashMap<String, String>,
+    /// Selected ids missing from `names` that already triggered a refetch,
+    /// so a preset GG never lists is not refetched on every poll.
+    refetched: HashSet<String>,
     /// What the Game channel held before the first engage since a release.
     prior: Option<Preset>,
 }
@@ -55,6 +64,7 @@ impl Sonar {
         Self {
             client: Client::new(),
             names: HashMap::new(),
+            refetched: HashSet::new(),
             prior: None,
         }
     }
@@ -88,8 +98,9 @@ impl Sonar {
         )))
     }
 
-    /// The Game channel's current preset, named from the cache (filled once
-    /// lazily when the answer carries no name and the cache is empty).
+    /// The Game channel's current preset, named from the cache when the
+    /// answer carries no name. An id the cache does not know refetches the
+    /// cache once (a preset created since the last fetch), then never again.
     fn selected(&mut self) -> Result<Preset, DimensionError> {
         let selected = self.client.selected_game()?;
         if let Some(name) = selected.name {
@@ -98,7 +109,7 @@ impl Sonar {
                 name,
             });
         }
-        if self.names.is_empty() {
+        if !self.names.contains_key(&selected.id) && self.refetched.insert(selected.id.clone()) {
             self.fetch_presets()?;
         }
         let name = self.names.get(&selected.id).cloned().unwrap_or_else(|| {
@@ -122,7 +133,12 @@ impl Sonar {
         }
         log::debug!("Sonar: {:?} → {:?}", current.name, target.name);
         self.client.select(target)?;
-        let now = self.client.selected_game()?;
+        let mut now = self.client.selected_game()?;
+        if now.id != target.id {
+            log::debug!("Sonar: {:?} not selected yet; retrying", target.name);
+            thread::sleep(VERIFY_RETRY_DELAY);
+            now = self.client.selected_game()?;
+        }
         if now.id == target.id {
             Ok(())
         } else {
@@ -158,15 +174,16 @@ impl Dimension for Sonar {
     }
 
     fn release(&mut self, desktop: &Profile) -> Result<DimensionState, DimensionError> {
+        // Latch only undoes what it did: with nothing engaged, leave the
+        // preset the user picked, and skip the large `/configs` fetch.
+        let Some(prior) = self.prior.clone() else {
+            return Ok(DimensionState::new(self.selected()?.name));
+        };
         let target = match desktop.sonar_preset.as_deref() {
-            Some(name) => Some(self.resolve(name)?),
-            None => self.prior.clone(),
+            Some(name) => self.resolve(name)?,
+            None => prior,
         };
         let current = self.selected()?;
-        let Some(target) = target else {
-            // Nothing set for the desktop and nothing remembered: leave it.
-            return Ok(DimensionState::new(current.name));
-        };
         self.switch_to(&target, &current)?;
         // Forgotten only once restored, so a failed release can be retried.
         self.prior = None;
