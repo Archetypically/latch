@@ -149,14 +149,41 @@ pub mod space {
     pub const RADIUS_CHIP: Pixels = px(4.);
 }
 
-/// Motion (DESIGN.md): the throw and everything else.
+/// Motion (DESIGN.md "Motion", read with Emil Kowalski's rules): every
+/// duration and curve the windows use. Nothing animates on hover, nothing
+/// animates a size, and with "Animation effects" off every state change
+/// still shows, without the movement.
 pub mod motion {
     use std::time::Duration;
 
+    use gpui::SpringConfig;
+
+    /// The bolt sliding into the keeper.
     pub const THROW: Duration = Duration::from_millis(180);
+    /// The bolt sliding back out.
     pub const RELEASE: Duration = Duration::from_millis(220);
-    /// Everything else: a dropdown fading in.
+    /// Everything else: a dropdown fading in under its trigger.
     pub const MICRO: Duration = Duration::from_millis(120);
+    /// The flyout arriving from the taskbar: a small popover, so 125 to
+    /// 200 ms (Emil), and a touch longer than a dropdown because the whole
+    /// panel moves.
+    pub const ENTER: Duration = Duration::from_millis(160);
+    /// How far the flyout travels as it arrives, in logical px.
+    pub const ENTER_RISE: f32 = 6.;
+    /// How far a dropdown travels down from its trigger as it arrives.
+    pub const MENU_DROP: f32 = 4.;
+    /// A click on a switch counts as the cause of its next change for this
+    /// long; a change with no click behind it (a config reload, another
+    /// game's page) snaps instead of sliding.
+    pub const INTENT: Duration = Duration::from_secs(1);
+    /// The switch knob: a critically damped spring with a 0.15 s response
+    /// (Apple's damping 1.0, no bounce: a click applies no force worth
+    /// overshooting). It reads as about 150 ms and, unlike a fixed tween,
+    /// turns around from where it is when clicked again mid-slide.
+    /// Stiffness is (2π / 0.15)², damping 2 · 2π / 0.15, mass 1.
+    pub const SWITCH: SpringConfig = SpringConfig::new(1754.6, 83.78, 1.);
+    /// Settled once within half a percent of the travel (under 0.1 px).
+    pub const SWITCH_EPSILON: f32 = 0.005;
 }
 
 /// `cubic-bezier(x1, y1, x2, y2)` as an easing function of normalized time.
@@ -184,9 +211,17 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 {
     }
 }
 
-/// The DESIGN.md curve, `cubic-bezier(0.2, 0, 0, 1)`.
+/// The DESIGN.md curve, `cubic-bezier(0.2, 0, 0, 1)`: slow out of rest and
+/// slow into it, for the bolt, which moves on screen from one place to
+/// another (Emil: ease-in-out for movement).
 pub fn standard_curve() -> impl Fn(f32) -> f32 {
     cubic_bezier(0.2, 0., 0., 1.)
+}
+
+/// Emil's strong ease-out, `cubic-bezier(0.23, 1, 0.32, 1)`, for anything
+/// arriving: it moves at once, so the panel answers the click.
+pub fn enter_curve() -> impl Fn(f32) -> f32 {
+    cubic_bezier(0.23, 1., 0.32, 1.)
 }
 
 /// The font families found on this machine, resolved once in `init`.

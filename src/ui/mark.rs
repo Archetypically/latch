@@ -1,12 +1,15 @@
 //! Latch's mark, drawn on its 16-unit pixel grid: a keeper open to the
 //! left and a bolt whose position is the state. The geometry matches the
-//! tray icon in `src/win/icon.rs`, which is the source of truth. The throw animates the bolt
-//! into the keeper (DESIGN.md: 180 ms in, 220 ms back, one curve).
+//! tray icon in `src/win/icon.rs`, which is the source of truth. The throw
+//! animates the bolt into the keeper (DESIGN.md: 180 ms in, 220 ms back, one
+//! curve); see [`super::Throw`] for how an interrupted slide turns around.
+
+use std::time::Instant;
 
 use gpui::{Animation, AnimationExt as _, AnyElement, App, ElementId, Hsla, div, prelude::*, px};
 
 use super::Live;
-use super::theme::{Theme, motion, standard_curve};
+use super::theme::Theme;
 
 /// Bolt left edge, in grid units, when idle and when engaged.
 const BOLT_IDLE: f32 = 1.;
@@ -22,25 +25,30 @@ pub struct MarkState {
 }
 
 /// The mark at `size` logical pixels square. `key` keeps the animation
-/// state of two marks in one window apart.
-pub fn mark(key: &'static str, state: MarkState, size: f32, theme: &Theme, cx: &App) -> AnyElement {
+/// state of two marks in one window apart. `opened` is the throw generation
+/// when the window opened: the bolt slides only for a change the window saw
+/// happen, so a window opened mid-slide draws where the bolt is going.
+pub fn mark(
+    key: &'static str,
+    state: MarkState,
+    opened: u64,
+    size: f32,
+    theme: &Theme,
+    cx: &App,
+) -> AnyElement {
     let unit = size / 16.;
     let u = |units: f32| px(units * unit);
     let keeper = theme.text;
-    let idle_bolt = theme.text_secondary;
-    let engaged_bolt = theme.brass;
+    let (idle_bolt, engaged_bolt) = (theme.text_secondary, theme.brass);
 
     let throw = Live::get(cx).throw;
-    let duration = if throw.engaged {
-        motion::THROW
-    } else {
-        motion::RELEASE
-    };
-    // Animate only the change that just happened, and only for the mark that
-    // shows it; a window opened later draws the settled state.
-    let animating =
-        throw.engaged == state.engaged && throw.at.is_some_and(|at| at.elapsed() < duration);
-
+    // Animate only a real idle/engaged change that happened while this
+    // window was open, and only while the mark agrees with it. With
+    // "Animation effects" off the bolt is simply where it belongs.
+    let animating = throw.generation != opened
+        && throw.engaged == state.engaged
+        && !cx.reduce_motion()
+        && throw.moving(Instant::now());
     let bar = |left: f32, top: f32, width: f32, height: f32| {
         div()
             .absolute()
@@ -56,27 +64,23 @@ pub fn mark(key: &'static str, state: MarkState, size: f32, theme: &Theme, cx: &
         .w(u(7.))
         .h(u(4.))
         .rounded(u(RADIUS));
+    let place = move |bolt: gpui::Div, at: f32| {
+        bolt.left(px((BOLT_IDLE + (BOLT_ENGAGED - BOLT_IDLE) * at) * unit))
+            .bg(mix(idle_bolt, engaged_bolt, at))
+    };
     let bolt: AnyElement = if animating {
-        let (from, to, ink_from, ink_to) = if state.engaged {
-            (BOLT_IDLE, BOLT_ENGAGED, idle_bolt, engaged_bolt)
-        } else {
-            (BOLT_ENGAGED, BOLT_IDLE, engaged_bolt, idle_bolt)
-        };
+        // The bolt's place comes from the clock of the change itself, not
+        // from when this element first drew: both windows agree, and a
+        // change that interrupts a slide carries on from the bolt's spot.
+        // gpui's animation only asks for frames until the slide is over.
         bolt.with_animation(
             ElementId::NamedInteger(key.into(), throw.generation),
-            Animation::new(duration).with_easing(standard_curve()),
-            move |bolt, t| {
-                bolt.left(px((from + (to - from) * t) * unit))
-                    .bg(mix(ink_from, ink_to, t))
-            },
+            Animation::new(throw.duration()),
+            move |bolt, _| place(bolt, throw.position(Instant::now())),
         )
         .into_any_element()
-    } else if state.engaged {
-        bolt.left(u(BOLT_ENGAGED))
-            .bg(engaged_bolt)
-            .into_any_element()
     } else {
-        bolt.left(u(BOLT_IDLE)).bg(idle_bolt).into_any_element()
+        place(bolt, if state.engaged { 1. } else { 0. }).into_any_element()
     };
 
     div()

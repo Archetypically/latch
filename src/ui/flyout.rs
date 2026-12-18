@@ -5,15 +5,15 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Context, FocusHandle, FontWeight, KeyDownEvent, Pixels, SharedString, Size, Subscription,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
-    prelude::*, px, size,
+    Animation, AnimationExt as _, App, Context, FocusHandle, FontWeight, KeyDownEvent, Pixels,
+    SharedString, Size, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, canvas, div, prelude::*, px, size,
 };
 
 use super::controls;
 use super::mark::{MarkState, mark};
-use super::platform::{self, Anchor};
-use super::theme::{FLYOUT_WIDTH, Theme, size as type_size, space};
+use super::platform::{self, Anchor, Edge};
+use super::theme::{FLYOUT_WIDTH, Theme, enter_curve, motion, size as type_size, space};
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::dimension::DimensionKind;
 use crate::core::state::{Command, DimensionStatus, IconState, Snapshot};
@@ -110,6 +110,11 @@ pub struct FlyoutView {
     anchor: Option<Anchor>,
     /// The content size the window was last fitted to.
     fitted: Option<Size<Pixels>>,
+    /// The throw generation when the flyout opened; the mark slides only
+    /// for later changes.
+    opened_throw: u64,
+    /// The taskbar edge the flyout arrives from.
+    edge: Edge,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,6 +141,8 @@ impl FlyoutView {
             focus,
             anchor,
             fitted: None,
+            opened_throw: Live::get(cx).throw.generation,
+            edge: platform::flyout_edge(anchor),
             _subscriptions: subscriptions,
         }
     }
@@ -156,7 +163,7 @@ impl FlyoutView {
         Live::get(cx).services.send(command);
     }
 
-    fn header(snapshot: &Snapshot, theme: &Theme, cx: &App) -> impl IntoElement {
+    fn header(snapshot: &Snapshot, opened: u64, theme: &Theme, cx: &App) -> impl IntoElement {
         let state = MarkState {
             engaged: snapshot.active.is_some(),
             attention: snapshot.icon_state() == IconState::Attention,
@@ -177,7 +184,7 @@ impl FlyoutView {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(mark("flyout-mark", state, 24., theme, cx))
+            .child(mark("flyout-mark", state, opened, 24., theme, cx))
             .child(
                 div()
                     .flex()
@@ -280,6 +287,27 @@ impl FlyoutView {
             .child(label)
             .on_click(move |_, window, cx| on_click(window, cx))
     }
+
+    /// The flyout's one entrance: the content fades in while travelling a
+    /// few px out of the taskbar edge, 160 ms on a strong ease-out, like the
+    /// Windows 11 tray flyouts it sits beside. It plays once, when the
+    /// window opens (the id never changes, and gpui keeps the finished
+    /// state while the flyout stays open). The panel carries its rows and
+    /// actions, so nothing inside staggers. Closing is instant: a dismissed
+    /// popup should get out of the way. With "Animation effects" off the
+    /// content is simply there. gpui animates elements, not windows, so the
+    /// Mica backdrop itself appears at once and the content arrives on it.
+    fn arrive(edge: Edge, content: gpui::Div) -> gpui::AnimationElement<gpui::Div> {
+        let (dx, dy) = edge.toward();
+        content.with_animation(
+            "flyout-arrive",
+            Animation::new(motion::ENTER).with_easing(enter_curve()),
+            move |content, t| {
+                let away = motion::ENTER_RISE * (1. - t);
+                content.opacity(t).left(px(dx * away)).top(px(dy * away))
+            },
+        )
+    }
 }
 
 impl Render for FlyoutView {
@@ -318,83 +346,78 @@ impl Render for FlyoutView {
             .font_family(fonts)
             .text_color(theme.text)
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .p(PAD)
-                    .child(Self::header(&snapshot, &theme, cx))
-                    .child(hairline())
-                    .children(
-                        snapshot
-                            .dimensions
-                            .iter()
-                            .map(|status| Self::dimension_row(status, &theme)),
+                Self::arrive(
+                    self.edge,
+                    div().relative().flex().flex_col().w_full().p(PAD),
+                )
+                .child(Self::header(&snapshot, self.opened_throw, &theme, cx))
+                .child(hairline())
+                .children(
+                    snapshot
+                        .dimensions
+                        .iter()
+                        .map(|status| Self::dimension_row(status, &theme)),
+                )
+                .when_some(snapshot.config_error.clone(), |d, error| {
+                    d.child(div().py(px(8.)).child(controls::attention(
+                        super::settings::config_error_line(&error),
+                        &theme,
+                    )))
+                })
+                .child(hairline())
+                .child(Self::action(
+                    "hdr",
+                    if hdr_on {
+                        "Turn HDR off"
+                    } else {
+                        "Turn HDR on"
+                    },
+                    &theme,
+                    move |_, cx| Self::send(Command::ForceHdr(!hdr_on), cx),
+                ))
+                .child(Self::action(
+                    "reapply",
+                    "Re-apply profile",
+                    &theme,
+                    |_, cx| {
+                        Self::send(Command::Reapply, cx);
+                    },
+                ))
+                .child(Self::action("release", "Release all", &theme, |_, cx| {
+                    Self::send(Command::ReleaseAll, cx);
+                }))
+                .child(Self::action("pause", pause_label, &theme, move |_, cx| {
+                    Self::send(Command::SetPaused(!paused), cx);
+                }))
+                .child(hairline())
+                .child(Self::action("settings", "Settings…", &theme, |_, cx| {
+                    cx.defer(|cx| {
+                        close(cx);
+                        super::open_settings(cx);
+                    });
+                }))
+                .child(Self::action("quit", "Quit Latch", &theme, |_, cx| {
+                    Live::get(cx).services.quit();
+                }))
+                // Fit the window to the content, keeping it by the tray.
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            let content = size(FLYOUT_WIDTH, bounds.size.height.ceil());
+                            if fitted.is_some_and(|f| (f.height - content.height).abs() < px(1.)) {
+                                return;
+                            }
+                            let entity = entity.clone();
+                            window.on_next_frame(move |window, cx| {
+                                platform::fit_flyout(window, anchor, content);
+                                let _ = entity.update(cx, |this, _| this.fitted = Some(content));
+                            });
+                        },
+                        |_, (), _, _| {},
                     )
-                    .when_some(snapshot.config_error.clone(), |d, error| {
-                        d.child(div().py(px(8.)).child(controls::attention(
-                            super::settings::config_error_line(&error),
-                            &theme,
-                        )))
-                    })
-                    .child(hairline())
-                    .child(Self::action(
-                        "hdr",
-                        if hdr_on {
-                            "Turn HDR off"
-                        } else {
-                            "Turn HDR on"
-                        },
-                        &theme,
-                        move |_, cx| Self::send(Command::ForceHdr(!hdr_on), cx),
-                    ))
-                    .child(Self::action(
-                        "reapply",
-                        "Re-apply profile",
-                        &theme,
-                        |_, cx| {
-                            Self::send(Command::Reapply, cx);
-                        },
-                    ))
-                    .child(Self::action("release", "Release all", &theme, |_, cx| {
-                        Self::send(Command::ReleaseAll, cx);
-                    }))
-                    .child(Self::action("pause", pause_label, &theme, move |_, cx| {
-                        Self::send(Command::SetPaused(!paused), cx);
-                    }))
-                    .child(hairline())
-                    .child(Self::action("settings", "Settings…", &theme, |_, cx| {
-                        cx.defer(|cx| {
-                            close(cx);
-                            super::open_settings(cx);
-                        });
-                    }))
-                    .child(Self::action("quit", "Quit Latch", &theme, |_, cx| {
-                        Live::get(cx).services.quit();
-                    }))
-                    // Fit the window to the content, keeping it by the tray.
-                    .child(
-                        canvas(
-                            move |bounds, window, _| {
-                                let content = size(FLYOUT_WIDTH, bounds.size.height.ceil());
-                                if fitted
-                                    .is_some_and(|f| (f.height - content.height).abs() < px(1.))
-                                {
-                                    return;
-                                }
-                                let entity = entity.clone();
-                                window.on_next_frame(move |window, cx| {
-                                    platform::fit_flyout(window, anchor, content);
-                                    let _ =
-                                        entity.update(cx, |this, _| this.fitted = Some(content));
-                                });
-                            },
-                            |_, (), _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    ),
+                    .absolute()
+                    .inset_0(),
+                ),
             )
     }
 }
