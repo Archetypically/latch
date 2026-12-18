@@ -1,24 +1,28 @@
 /* Latch design tokens, copied from docs/DESIGN.md ("Color", "Type", "Space and
    shape", "Motion"). Change DESIGN.md first, then this file. Each colour is
-   light-dark(light, dark); the theme toggle sets color-scheme on <html>. */
+   light-dark(light, dark); the theme toggle sets color-scheme on <html>.
+   Browsers without light-dark() (Safari before 17.5, Chrome before 123) get
+   the light values below and stay light. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
-  /* Colour */
-  --color-paper: light-dark(#f7f7f5, #161616);
-  --color-paper-2: light-dark(#ffffff, #1f1f1e);
-  --color-ink: light-dark(#1a1a19, #ececea);
-  --color-muted: light-dark(#62625e, #9a9a96);
-  --color-rule: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 9%));
-  --color-hover: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 5%));
-  --color-selected: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
-  --color-brass: light-dark(#8c6a2c, #d4ad62);
-  --color-brass-fill: light-dark(rgb(140 106 44 / 14%), rgb(212 173 98 / 16%));
+  /* Colour: light values first, for browsers without light-dark() */
+  --color-paper: #f7f7f5;
+  --color-paper-2: #ffffff;
+  --color-ink: #1a1a19;
+  --color-muted: #62625e;
+  --color-rule: rgb(0 0 0 / 9%);
+  --color-hover: rgb(0 0 0 / 4%);
+  --color-selected: rgb(0 0 0 / 6%);
+  --color-brass: #8c6a2c;
+  --color-brass-fill: rgb(140 106 44 / 14%);
   /* Chip text: brass on its own fill is 4.2:1 in light, so light uses ink. */
-  --color-chip-text: light-dark(#1a1a19, #d4ad62);
-  --color-attention: light-dark(#c2410c, #f07060);
+  --color-chip-text: #1a1a19;
+  --color-attention: #c2410c;
   --color-focus: var(--color-muted);
+  /* The page names no accent of its own; these two are Hallmark's accent
+     contract, which sloplint reads for its contrast and theming checks. */
   --color-accent: var(--color-brass);
   --color-accent-ink: var(--color-ink);
 
@@ -62,10 +66,28 @@
   --throw: 4px;
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
-}
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light dark;
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
+    --color-paper: light-dark(#f7f7f5, #161616);
+    --color-paper-2: light-dark(#ffffff, #1f1f1e);
+    --color-ink: light-dark(#1a1a19, #ececea);
+    --color-muted: light-dark(#62625e, #9a9a96);
+    --color-rule: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 9%));
+    --color-hover: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 5%));
+    --color-selected: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
+    --color-brass: light-dark(#8c6a2c, #d4ad62);
+    --color-brass-fill: light-dark(rgb(140 106 44 / 14%), rgb(212 173 98 / 16%));
+    --color-chip-text: light-dark(#1a1a19, #d4ad62);
+    --color-attention: light-dark(#c2410c, #f07060);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
 }

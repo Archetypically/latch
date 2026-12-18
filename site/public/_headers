@@ -12,5 +12,11 @@
 /*.png
   Cache-Control: public, max-age=604800
 
+# The mark colours itself with an inline <style> (ink and brass, light and
+# dark), which the page's style-src 'self' would block, leaving it black. Drop
+# the page CSP here (a detach must come after the /* rule) and set one that
+# allows inline style and nothing else.
 /latch.svg
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'
   Cache-Control: public, max-age=86400

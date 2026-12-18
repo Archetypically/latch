@@ -40,6 +40,10 @@ node <hallmark>/scripts/sloplint.mjs /tmp/site --genre modern-minimal --scope pa
 
 ## Deploy
 
+Do not point `latch.evanlee.engineer` at the site until the first GitHub
+release exists: the Download links go to `releases/latest`, which 404s until
+`develop` merges to `main` and a release is cut.
+
 Two ways; pick one.
 
 1. **Git integration (hands off).** In the Cloudflare dashboard, create a
