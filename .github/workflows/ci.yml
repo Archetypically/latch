@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: fmt, clippy, test, build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins the version; rustup installs it on first use.
+      - name: Install toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      - name: Build release
+        run: cargo build --release
+      - name: Smoke test --version and --help
+        shell: pwsh
+        run: |
+          $v = & target/release/latch.exe --version | Out-String
+          if (-not $v.StartsWith("latch ")) { throw "unexpected --version output: $v" }
+          & target/release/latch.exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "--help exited with $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+          path: target/release/latch.exe
+          retention-days: 14
