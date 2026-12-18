@@ -5,6 +5,7 @@
 //! objects.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
@@ -20,6 +21,11 @@ const RESTART_GUARD: Duration = Duration::from_mins(10);
 const RELAUNCH_GRACE: Duration = Duration::from_secs(45);
 /// Re-read dimension state this often, so the tray notices outside changes.
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
+/// A compatibility restart only kills a game that started within this many
+/// poll intervals, so it never kills one that has been running for a while
+/// (say, a game added to the config mid-session).
+const RESTART_FRESH_POLLS: u32 = 2;
+const RESTART_SLACK: Duration = Duration::from_secs(2);
 
 /// Where the runtime's output goes.
 pub trait Sink: Send {
@@ -32,7 +38,20 @@ pub trait Sink: Send {
 /// Process control for the compatibility restart.
 pub trait ProcessControl: Send {
     fn kill(&mut self, pid: u32) -> Result<(), String>;
-    fn launch(&mut self, path: &Path) -> Result<(), String>;
+    /// Start `path` with `args` (the original arguments, without argv\[0\]).
+    fn launch(&mut self, path: &Path, args: &[OsString]) -> Result<(), String>;
+}
+
+/// A manual action holding dimensions away from the active profile, until
+/// Reapply or the next transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    None,
+    /// "Force HDR" set HDR outside any profile.
+    Forced,
+    /// "Release all" released the active game's profile. The snapshot shows
+    /// no game while this holds.
+    Released,
 }
 
 /// The config file and its last good contents.
@@ -94,7 +113,9 @@ pub struct Runtime {
     /// The game whose profile is engaged, and that profile.
     active: Option<(String, Profile)>,
     paused: bool,
-    overridden: bool,
+    hold: Hold,
+    /// A forced reload changed the config; the next tick treats it as changed.
+    config_dirty: bool,
     /// Pids seen before, so a compatibility restart only fires on first sight.
     seen: HashSet<u32>,
     first_poll: bool,
@@ -147,7 +168,8 @@ impl Runtime {
             watcher: Watcher::new(),
             active: None,
             paused: false,
-            overridden: false,
+            hold: Hold::None,
+            config_dirty: false,
             seen: HashSet::new(),
             first_poll: true,
             restarted_at: HashMap::new(),
@@ -172,10 +194,11 @@ impl Runtime {
             }
             self.tick();
         }
-        if self.active.is_some() || self.overridden {
-            log::info!("shutting down: releasing to the desktop");
-            self.release_all();
-        }
+        // Always release: a dimension's release is a no-op for anything it
+        // did not engage, and a manual override may be holding HDR on even
+        // with no game active.
+        log::info!("shutting down: releasing to the desktop");
+        self.release_all();
     }
 
     fn handle(&mut self, command: &Command) {
@@ -191,25 +214,36 @@ impl Runtime {
                 if let Some(index) = self.index_of(DimensionKind::Hdr) {
                     let result = self.dimensions[index].engage(&profile);
                     self.record(DimensionKind::Hdr, "force", result);
-                    self.overridden = true;
+                    if self.hold == Hold::None {
+                        self.hold = Hold::Forced;
+                    }
                 }
             }
             Command::Reapply => {
-                self.overridden = false;
-                let active = self.active.take();
-                let desired = active.map(|(key, _)| key);
-                self.transition(desired.as_deref(), false);
+                self.hold = Hold::None;
+                match self.active.take() {
+                    Some((key, _)) => self.transition(Some(&key), false),
+                    // No game: undo any manual override by releasing to the desktop.
+                    None => self.release_all(),
+                }
             }
             Command::ReleaseAll => {
                 self.release_all();
-                self.overridden = self.active.is_some();
+                // With no game there is nothing left to hold off.
+                self.hold = if self.active.is_some() {
+                    Hold::Released
+                } else {
+                    Hold::None
+                };
             }
             &Command::SetPaused(paused) => {
                 self.paused = paused;
                 log::info!("watching {}", if paused { "paused" } else { "resumed" });
             }
             Command::ReloadConfig => {
-                self.config.reload(true);
+                // The tick right after this sees the file as unchanged, so
+                // carry the result over for it to apply a profile edit.
+                self.config_dirty |= self.config.reload(true);
             }
             Command::Shutdown => {}
         }
@@ -220,7 +254,7 @@ impl Runtime {
     }
 
     fn tick(&mut self) {
-        let config_changed = self.config.reload(false);
+        let config_changed = self.config.reload(false) | std::mem::take(&mut self.config_dirty);
         let keys: HashSet<String> = self
             .config
             .good
@@ -250,7 +284,7 @@ impl Runtime {
                 self.config.good.game(key).map(Profile::for_game).as_ref() != Some(profile)
             });
         if desired.as_deref() != current || profile_changed {
-            self.overridden = false;
+            self.hold = Hold::None;
             self.transition(desired.as_deref(), true);
         } else if self.last_refresh.elapsed() > REFRESH_EVERY {
             self.refresh_states();
@@ -322,6 +356,9 @@ impl Runtime {
                 Ok(state) => {
                     if let Some(status) = self.statuses.get_mut(&kind) {
                         status.state = Some(state);
+                        // Reading works again (say, GG came back): clear the
+                        // attention icon.
+                        status.error = None;
                     }
                 }
                 Err(e) => log::debug!("{}: could not read state: {e}", kind.label()),
@@ -363,8 +400,21 @@ impl Runtime {
     /// config opts in and HDR was off. At most once per game per 10 minutes.
     fn compatibility_restart(&mut self, running: &[RunningGame]) {
         let first_poll = std::mem::take(&mut self.first_poll);
+        // Plus a little slack: start times are whole seconds and a tick can
+        // run late behind a slow engage.
+        let fresh_secs = (self.config.good.general.poll_interval() * RESTART_FRESH_POLLS
+            + RESTART_SLACK)
+            .as_secs();
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         for game in running {
             if !self.seen.insert(game.pid) || first_poll || self.paused {
+                continue;
+            }
+            // Only a game that just started; one seen late (added to the
+            // config while running) may have been played for hours.
+            if now.saturating_sub(game.started) > fresh_secs {
                 continue;
             }
             let Some(entry) = self.config.good.game(&game.key) else {
@@ -403,7 +453,7 @@ impl Runtime {
                 continue;
             }
             self.transition(Some(&game.key), true);
-            if let Err(e) = self.processes.launch(&path) {
+            if let Err(e) = self.processes.launch(&path, &game.args) {
                 log::warn!("{}: could not relaunch {}: {e}", game.key, path.display());
             }
             self.relaunching = Some((game.key.clone(), Instant::now()));
@@ -416,14 +466,18 @@ impl Runtime {
         let mut dimensions: Vec<DimensionStatus> = self.statuses.values().cloned().collect();
         dimensions.sort_by_key(|d| d.kind);
         Snapshot {
-            active: self.active.as_ref().map(|(key, profile)| ActiveGame {
-                key: key.clone(),
-                name: profile.name.clone(),
-            }),
+            active: self
+                .active
+                .as_ref()
+                .filter(|_| self.hold != Hold::Released)
+                .map(|(key, profile)| ActiveGame {
+                    key: key.clone(),
+                    name: profile.name.clone(),
+                }),
             paused: self.paused,
             dimensions,
             config_error: self.config.error.clone(),
-            overridden: self.overridden,
+            overridden: self.hold != Hold::None,
         }
     }
 

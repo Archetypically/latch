@@ -333,6 +333,16 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
             // SAFETY: ends this thread's message loop.
             unsafe { PostQuitMessage(0) };
         }
+        // Sign-out or shutdown: never block it, but release before Windows
+        // ends the process.
+        windows::Win32::UI::WindowsAndMessaging::WM_QUERYENDSESSION => return LRESULT(1),
+        windows::Win32::UI::WindowsAndMessaging::WM_ENDSESSION if wparam.0 != 0 => {
+            // The app's callback answers Quit by blocking (bounded) until
+            // the runtime has released and joined, so returning from here,
+            // after which Windows may end the process, comes after release.
+            log::info!("session ending: releasing");
+            with_window(|w| w.emit(TrayAction::Quit));
+        }
         m if m != 0 && m == TASKBAR_CREATED.load(std::sync::atomic::Ordering::Relaxed) => {
             // Explorer restarted and forgot every icon: add ours again.
             log::debug!("taskbar restarted; adding the tray icon again");
@@ -656,6 +666,10 @@ fn update_line(status: &AppStatus) -> (String, bool) {
         UpdateStatus::Checking => ("Checking for updates…".to_owned(), true),
         UpdateStatus::UpToDate => (format!("Up to date ({})", status.version), false),
         UpdateStatus::Installing { version } => (format!("Installing {version}…"), true),
+        UpdateStatus::Deferred { version } => (
+            format!("Update {version} waits for the game to close"),
+            true,
+        ),
         UpdateStatus::Failed(_) => ("Check for updates (last check failed)".to_owned(), false),
     }
 }

@@ -131,6 +131,11 @@ pub enum UpdateStatus {
     Installing {
         version: String,
     },
+    /// A newer release exists, but a game is engaged; it installs once the
+    /// game closes.
+    Deferred {
+        version: String,
+    },
     /// The last check or install failed; the message says why.
     Failed(String),
 }
