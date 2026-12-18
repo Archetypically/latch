@@ -16,7 +16,6 @@ pub struct Theme {
     /// Raised surfaces that must be opaque: dropdown lists.
     pub surface: Hsla,
     /// The content pane over Mica: a light wash, or the surface without Mica.
-    pub layer: Hsla,
     pub text: Hsla,
     pub text_secondary: Hsla,
     /// Disabled labels: secondary text at reduced opacity.
@@ -70,7 +69,6 @@ impl Theme {
             mica,
             background: hex(0x0016_1616),
             surface,
-            layer: if mica { white(0.035) } else { surface },
             text: hex(0x00EC_ECEA),
             text_secondary,
             text_disabled: text_secondary.opacity(0.55),
@@ -98,7 +96,6 @@ impl Theme {
             mica,
             background: hex(0x00F7_F7F5),
             surface,
-            layer: if mica { white(0.55) } else { surface },
             text: hex(0x001A_1A19),
             text_secondary,
             text_disabled: text_secondary.opacity(0.55),
@@ -148,7 +145,6 @@ pub mod space {
     pub const SECTION_GAP: Pixels = px(24.);
     pub const ROW: Pixels = px(40.);
     pub const CONTROL: Pixels = px(32.);
-    pub const RADIUS_WINDOW: Pixels = px(8.);
     pub const RADIUS_CONTROL: Pixels = px(6.);
     pub const RADIUS_CHIP: Pixels = px(4.);
 }
@@ -159,7 +155,6 @@ pub mod motion {
 
     pub const THROW: Duration = Duration::from_millis(180);
     pub const RELEASE: Duration = Duration::from_millis(220);
-    pub const QUICK: Duration = Duration::from_millis(120);
 }
 
 /// `cubic-bezier(x1, y1, x2, y2)` as an easing function of normalized time.

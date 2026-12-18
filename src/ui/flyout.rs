@@ -98,6 +98,7 @@ impl FlyoutView {
         }
     }
 
+    #[allow(clippy::unused_self)] // cx.listener needs a method that takes &mut self
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => cx.defer(close),

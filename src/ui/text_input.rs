@@ -82,7 +82,6 @@ pub struct TextInput {
     committed: SharedString,
     placeholder: SharedString,
     mono: bool,
-    disabled: bool,
     /// Accessible name; the visible label sits beside the field.
     label: SharedString,
     selected_range: Range<usize>,
@@ -117,7 +116,6 @@ impl TextInput {
             committed: SharedString::default(),
             placeholder: placeholder.into(),
             mono,
-            disabled: false,
             label: label.into(),
             selected_range: 0..0,
             selection_reversed: false,
@@ -128,10 +126,6 @@ impl TextInput {
             is_selecting: false,
             _blur: blur,
         }
-    }
-
-    pub fn text(&self) -> &str {
-        &self.content
     }
 
     /// Replace the text and forget any pending edit.
@@ -147,13 +141,6 @@ impl TextInput {
         self.marked_range = None;
         self.scroll_x = px(0.);
         cx.notify();
-    }
-
-    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        if self.disabled != disabled {
-            self.disabled = disabled;
-            cx.notify();
-        }
     }
 
     /// True while the user is editing, so a reload must not clobber it.
@@ -285,9 +272,6 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
-            return;
-        }
         self.is_selecting = true;
         let index = self.index_for_position(event.position);
         if event.click_count >= 2 {
@@ -456,9 +440,6 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
-            return;
-        }
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -482,9 +463,6 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
-            return;
-        }
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -592,7 +570,7 @@ impl Element for TextElement {
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
+        (): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
@@ -697,7 +675,7 @@ impl Element for TextElement {
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
+        (): &mut Self::RequestLayoutState,
         prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
@@ -773,7 +751,7 @@ impl Render for TextInput {
             .flex()
             .items_center()
             .key_context(CONTEXT)
-            .when(!self.disabled, |d| {
+            .map(|d| {
                 d.track_focus(&self.focus)
                     .cursor(CursorStyle::IBeam)
                     .on_action(cx.listener(Self::backspace))
@@ -808,11 +786,7 @@ impl Render for TextInput {
             .font_family(family)
             .text_size(type_size::BODY)
             .line_height(px(20.))
-            .text_color(if self.disabled {
-                theme.text_disabled
-            } else {
-                theme.text
-            })
+            .text_color(theme.text)
             .child(TextElement {
                 input: cx.entity(),
                 ink,

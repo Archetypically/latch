@@ -112,7 +112,7 @@ pub fn switch(
         .border_1()
         .border_color(edge)
         .bg(track)
-        .when(on, |d| d.justify_end())
+        .when(on, Styled::justify_end)
         .child(div().size(px(12.)).rounded_full().bg(knob));
     let wrapper = div()
         .id(id)
@@ -147,7 +147,7 @@ pub fn segmented(
     selected: usize,
     disabled: bool,
     theme: &Theme,
-    on_select: OnSelect,
+    on_select: &OnSelect,
 ) -> Div {
     let theme = *theme;
     div()
@@ -205,6 +205,7 @@ pub fn segmented(
 }
 
 /// The closed state of a dropdown: the current choice and a chevron.
+#[allow(clippy::too_many_arguments)] // each is a distinct visual input; a struct would only rename them
 pub fn picker_trigger(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -299,7 +300,7 @@ pub fn picker_menu(
     highlight: usize,
     theme: &Theme,
     cx: &App,
-    on_pick: OnSelect,
+    on_pick: &OnSelect,
 ) -> Stateful<Div> {
     let theme = *theme;
     let icons = Fonts::global(cx).icons.clone();
@@ -462,11 +463,6 @@ pub fn engaged_chip(theme: &Theme) -> Div {
 /// The brass dot beside an engaged game in the rail.
 pub fn engaged_dot(color: Hsla) -> Div {
     div().flex_shrink_0().size(px(6.)).rounded_full().bg(color)
-}
-
-/// Wrap a control so it takes a fixed width on the right of a row.
-pub fn field(width: f32, child: impl IntoElement) -> Div {
-    div().flex_shrink_0().w(px(width)).child(child)
 }
 
 /// An empty element, for `match` arms that draw nothing.

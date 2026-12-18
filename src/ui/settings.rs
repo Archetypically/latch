@@ -239,6 +239,7 @@ const fn hdr_choice(index: usize) -> Option<bool> {
 }
 
 impl SettingsView {
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = Live::get(cx).services.config_path();
         let config = config::load_or_create(&path).map_err(|e| sentence(&e.to_string()));
@@ -708,6 +709,7 @@ impl SettingsView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // one call site per rail entry; a struct would only rename them
     fn rail_item(
         &self,
         index: usize,
@@ -1015,8 +1017,7 @@ impl SettingsView {
         let text = selected
             .and_then(|i| items.get(i))
             .or_else(|| items.first())
-            .map(|item| item.label.clone())
-            .unwrap_or_default();
+            .map_or_else(SharedString::default, |item| item.label.clone());
         let open = self.picker == Some(picker);
         let trigger = controls::picker_trigger(
             ("picker", picker.index()),
@@ -1068,7 +1069,7 @@ impl SettingsView {
                                         self.highlight,
                                         theme,
                                         cx,
-                                        on_pick,
+                                        &on_pick,
                                     )),
                             ),
                     )
@@ -1161,6 +1162,7 @@ impl SettingsView {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render_game(&self, game: &Game, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let engaged = Live::get(cx)
             .snapshot
@@ -1178,10 +1180,9 @@ impl SettingsView {
             .as_ref()
             .is_some_and(|(k, _)| *k == game.key());
         let monitor_notes = match (&self.displays, hdr_unset) {
-            (_, true) => Vec::new(),
+            (_, true) | (Load::Ready(_), false) => Vec::new(),
             (Load::Loading, false) => vec![controls::secondary("Loading displays…", theme)],
             (Load::Failed(error), false) => vec![controls::attention(error.clone(), theme)],
-            (Load::Ready(_), false) => Vec::new(),
         };
 
         div()
@@ -1215,7 +1216,7 @@ impl SettingsView {
                     hdr_index(game.hdr),
                     false,
                     theme,
-                    on_hdr,
+                    &on_hdr,
                 ),
                 theme,
             ))
@@ -1304,6 +1305,7 @@ impl SettingsView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render_add(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let fonts = Fonts::global(cx);
         let mono = fonts.mono.clone();
@@ -1462,7 +1464,7 @@ impl SettingsView {
                     hdr_index(config.desktop.hdr),
                     false,
                     theme,
-                    on_hdr,
+                    &on_hdr,
                 ),
                 theme,
             ))
@@ -1477,6 +1479,7 @@ impl SettingsView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render_general(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let status = Live::get(cx).status.clone();
         let mono = Fonts::global(cx).mono.clone();
@@ -1614,7 +1617,7 @@ impl SettingsView {
             ))
             .child(controls::row(
                 "Updates",
-                Some(update_text.clone()).filter(|_| !update_failed),
+                (!update_failed).then(|| update_text.clone()),
                 false,
                 controls::button("check-now", "Check now", Tone::Quiet, busy, theme).when(
                     !busy,
@@ -1643,7 +1646,7 @@ impl SettingsView {
 
     // Chrome --------------------------------------------------------------
 
-    fn render_titlebar(&self, theme: &Theme, window: &Window, cx: &App) -> impl IntoElement {
+    fn render_titlebar(theme: &Theme, window: &Window, cx: &App) -> impl IntoElement {
         let theme = *theme;
         let icons = Fonts::global(cx).icons.clone();
         let caption =
@@ -1815,7 +1818,7 @@ impl Render for SettingsView {
             .font_family(font)
             .text_size(type_size::BODY)
             .text_color(theme.text)
-            .child(self.render_titlebar(&theme, window, cx))
+            .child(Self::render_titlebar(&theme, window, cx))
             .child(
                 div()
                     .flex()
