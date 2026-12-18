@@ -16,6 +16,8 @@ use crate::core::state::{ActiveGame, Command, DimensionStatus, Notice, Snapshot}
 use crate::core::watcher::{RunningGame, Watcher, winner};
 
 /// At most one compatibility restart per game in this window.
+/// How often a failed engage or release is tried again.
+const RETRY_EVERY: Duration = Duration::from_mins(2);
 const RESTART_GUARD: Duration = Duration::from_mins(10);
 /// How long a relaunched game has to show up before Latch releases.
 const RELAUNCH_GRACE: Duration = Duration::from_secs(45);
@@ -122,6 +124,7 @@ pub struct Runtime {
     restarted_at: HashMap<String, Instant>,
     relaunching: Option<(String, Instant)>,
     last_refresh: Instant,
+    last_retry: Instant,
     published: Option<Snapshot>,
 }
 
@@ -175,6 +178,7 @@ impl Runtime {
             restarted_at: HashMap::new(),
             relaunching: None,
             last_refresh: Instant::now(),
+            last_retry: Instant::now(),
             published: None,
         }
     }
@@ -350,15 +354,38 @@ impl Runtime {
 
     fn refresh_states(&mut self) {
         self.last_refresh = Instant::now();
+        let desktop = Profile::desktop(&self.config.good.desktop);
+        let profile = match (&self.active, self.hold) {
+            (Some((_, profile)), Hold::None) => Some(profile.clone()),
+            _ => None,
+        };
+        // A Sonar retry fetches GG's large preset list, so retry at most
+        // every RETRY_EVERY rather than on every refresh.
+        let retry = self.last_retry.elapsed() >= RETRY_EVERY;
+        if retry {
+            self.last_retry = Instant::now();
+        }
         for index in 0..self.dimensions.len() {
             let kind = self.dimensions[index].kind();
+            let failed = self.statuses.get(&kind).is_some_and(|s| s.error.is_some());
+            if failed && !retry {
+                continue;
+            }
+            if failed {
+                // The last engage or release failed (say, GG was not running):
+                // try again, so the profile applies once the cause is gone. The
+                // attention icon stays until it succeeds.
+                let result = match &profile {
+                    Some(p) if p.sets(kind) => self.dimensions[index].engage(p),
+                    _ => self.dimensions[index].release(&desktop),
+                };
+                self.record(kind, "retry", result);
+                continue;
+            }
             match self.dimensions[index].current_state() {
                 Ok(state) => {
                     if let Some(status) = self.statuses.get_mut(&kind) {
                         status.state = Some(state);
-                        // Reading works again (say, GG came back): clear the
-                        // attention icon.
-                        status.error = None;
                     }
                 }
                 Err(e) => log::debug!("{}: could not read state: {e}", kind.label()),
