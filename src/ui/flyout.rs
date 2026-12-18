@@ -53,7 +53,7 @@ fn estimated_height(snapshot: &Snapshot) -> Pixels {
 
 pub fn open(cx: &mut App, anchor: Option<Anchor>) {
     let height = estimated_height(&Live::get(cx).snapshot);
-    let (bounds, display_id) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, height, cx);
+    let (bounds, display_id, edge) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, height, cx);
     let mica = Live::get(cx).mica;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -84,7 +84,7 @@ pub fn open(cx: &mut App, anchor: Option<Anchor>) {
         let windows = cx.global_mut::<Windows>();
         windows.flyout = window.window_handle().downcast();
         windows.flyout_opening = false;
-        cx.new(|cx| FlyoutView::new(anchor, window, cx))
+        cx.new(|cx| FlyoutView::new(anchor, edge, window, cx))
     });
     cx.spawn(async move |cx| {
         if let Err(e) = task.await {
@@ -119,7 +119,12 @@ pub struct FlyoutView {
 }
 
 impl FlyoutView {
-    fn new(anchor: Option<Anchor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        anchor: Option<Anchor>,
+        edge: Edge,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let subscriptions = vec![
@@ -142,7 +147,7 @@ impl FlyoutView {
             anchor,
             fitted: None,
             opened_throw: Live::get(cx).throw.generation,
-            edge: platform::flyout_edge(anchor),
+            edge,
             _subscriptions: subscriptions,
         }
     }

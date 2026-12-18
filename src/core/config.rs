@@ -129,16 +129,27 @@ pub fn exe_stem(exe: &str) -> &str {
 /// A problem that makes a config unusable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    /// The TOML did not parse or did not match the schema.
+    /// The config could not be read.
     Parse(String),
+    /// The TOML did not parse or did not match the schema.
+    Syntax {
+        /// One line for the UI, like `line 3: expected a boolean`.
+        summary: String,
+        /// The parser's full report, with the offending line quoted.
+        detail: String,
+    },
     /// It parsed, but a value is wrong.
     Invalid(Vec<String>),
 }
 
+/// Displays one line; the alternate form (`{:#}`) gives a syntax error's
+/// full report, for the log.
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Parse(message) => f.write_str(message.trim()),
+            Self::Syntax { detail, .. } if f.alternate() => f.write_str(detail.trim()),
+            Self::Syntax { summary, .. } => f.write_str(summary),
             Self::Invalid(problems) => f.write_str(&problems.join("; ")),
         }
     }
@@ -146,10 +157,39 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+impl ConfigError {
+    /// Wrap a TOML error, keeping its message and line for the summary
+    /// (its own one-line display starts with the position, not the reason).
+    fn syntax(error: &toml::de::Error, text: &str) -> Self {
+        // Some messages run to two lines ("invalid table header" over
+        // "expected ..."); join them so the summary stays on one.
+        let message = error
+            .message()
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(": ");
+        let summary = match error.span() {
+            Some(span) => {
+                let line = text
+                    .get(..span.start)
+                    .map_or(1, |before| before.matches('\n').count() + 1);
+                format!("line {line}: {message}")
+            }
+            None => message,
+        };
+        Self::Syntax {
+            summary,
+            detail: error.to_string(),
+        }
+    }
+}
+
 impl Config {
     /// Parse and validate a config document.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config: Self = toml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        let config: Self = toml::from_str(text).map_err(|e| ConfigError::syntax(&e, text))?;
         config.validate()?;
         Ok(config)
     }
@@ -237,8 +277,9 @@ pub fn load_or_create(path: &Path) -> Result<Config, LoadError> {
 pub enum LoadError {
     #[error("could not read the config: {0}")]
     Io(#[source] io::Error),
-    #[error("{0}")]
-    Config(#[source] ConfigError),
+    /// Transparent, so `{:#}` reaches the syntax error's full report.
+    #[error(transparent)]
+    Config(ConfigError),
 }
 
 /// Write `config` to `path`, keeping the comments and layout of the file

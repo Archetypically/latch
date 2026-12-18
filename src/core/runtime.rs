@@ -95,7 +95,7 @@ impl ConfigStore {
             Err(e) => {
                 let message = e.to_string();
                 if self.error.as_deref() != Some(message.as_str()) {
-                    log::warn!("config has an error, keeping the last good one: {message}");
+                    log::warn!("config has an error, keeping the last good one: {e:#}");
                 }
                 self.error = Some(message);
                 false
