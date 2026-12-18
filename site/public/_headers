@@ -1,0 +1,16 @@
+# Cloudflare Pages response headers. The site loads nothing from other
+# origins and runs no inline script (theme-init.js is a file for that reason).
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), clipboard-write=(self)
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/*.png
+  Cache-Control: public, max-age=604800
+
+/latch.svg
+  Cache-Control: public, max-age=86400

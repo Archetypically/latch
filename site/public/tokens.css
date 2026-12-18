@@ -1,0 +1,71 @@
+/* Latch design tokens, copied from docs/DESIGN.md ("Color", "Type", "Space and
+   shape", "Motion"). Change DESIGN.md first, then this file. Each colour is
+   light-dark(light, dark); the theme toggle sets color-scheme on <html>. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Colour */
+  --color-paper: light-dark(#f7f7f5, #161616);
+  --color-paper-2: light-dark(#ffffff, #1f1f1e);
+  --color-ink: light-dark(#1a1a19, #ececea);
+  --color-muted: light-dark(#62625e, #9a9a96);
+  --color-rule: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 9%));
+  --color-hover: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 5%));
+  --color-selected: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
+  --color-brass: light-dark(#8c6a2c, #d4ad62);
+  --color-brass-fill: light-dark(rgb(140 106 44 / 14%), rgb(212 173 98 / 16%));
+  /* Chip text: brass on its own fill is 4.2:1 in light, so light uses ink. */
+  --color-chip-text: light-dark(#1a1a19, #d4ad62);
+  --color-attention: light-dark(#c2410c, #f07060);
+  --color-focus: var(--color-muted);
+  --color-accent: var(--color-brass);
+  --color-accent-ink: var(--color-ink);
+
+  /* Type */
+  --font-body:
+    "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, monospace;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.3125rem);
+  --text-section: clamp(1.75rem, 1.4vw + 1.15rem, 2.5rem);
+  --text-display: clamp(2.5rem, 3.6vw + 1.2rem, 4.25rem);
+
+  /* Space: the 4 px grid */
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  /* Shape */
+  --radius-window: 8px;
+  --radius-control: 6px;
+  --radius-chip: 4px;
+  --row: 40px;
+  --control: 32px;
+  --container: 1152px;
+  --gutter: 64px;
+
+  /* Motion: the throw, the release, everything else */
+  --ease-latch: cubic-bezier(0.2, 0, 0, 1);
+  --dur-throw: 180ms;
+  --dur-release: 220ms;
+  --dur-micro: 120ms;
+  --throw: 4px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

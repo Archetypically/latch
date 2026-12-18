@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <!--
+    The Latch mark, drawn on a 16 px grid (docs/DESIGN.md, "The mark").
+    The site uses this one file three ways:
+      1. As the favicon: the visible group below, engaged.
+      2. As symbols: index.html places #keeper, #bolt and #notch with <use> and
+         moves the bolt itself, so the throw can animate.
+      3. As the source for the PNG icons: scripts/make-images.py.
+    To swap in the app's final mark (assets/latch.svg), keep the three symbol
+    ids, the 16 x 16 viewBox, the bolt drawn in its idle place, and a throw of
+    4 units to the right (or change the throw token in tokens.css and
+    THROW in scripts/make-images.py to match).
+  -->
+  <style>
+    .ink { color: #1a1a19; }
+    .brass { color: #8c6a2c; }
+    @media (prefers-color-scheme: dark) {
+      .ink { color: #ececea; }
+      .brass { color: #d4ad62; }
+    }
+  </style>
+  <defs>
+    <!-- The keeper: a strike plate, open toward the bolt. -->
+    <symbol id="keeper" viewBox="0 0 16 16">
+      <path fill="currentColor" d="M8 3H13V13H8V11H11V5H8Z" />
+    </symbol>
+    <!-- The bolt, idle: back and clear of the keeper. Engaged is 4 units right. -->
+    <symbol id="bolt" viewBox="0 0 16 16">
+      <rect fill="currentColor" x="1" y="6" width="6" height="4" rx="2" />
+    </symbol>
+    <!-- Attention: a notch in the top left corner. -->
+    <symbol id="notch" viewBox="0 0 16 16">
+      <path fill="currentColor" d="M1 1H5L1 5Z" />
+    </symbol>
+  </defs>
+  <use href="#keeper" class="ink" />
+  <use href="#bolt" class="brass" transform="translate(4 0)" />
+</svg>

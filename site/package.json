@@ -1,0 +1,19 @@
+{
+  "name": "latch-website",
+  "private": true,
+  "description": "Latch's one-page site, deployed to Cloudflare Pages from public/. Dev tooling only; nothing here builds the site.",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "serve": "python3 -m http.server 8788 --directory public",
+    "format": "prettier --write public eslint.config.js",
+    "lint": "prettier --check public eslint.config.js && html-validate public/*.html && eslint"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.13.0",
+    "globals": "17.13.0",
+    "html-validate": "11.17.0",
+    "prettier": "3.9.10"
+  }
+}

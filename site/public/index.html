@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)" />
+    <script src="/theme-init.js"></script>
+    <title>Latch: per-game HDR and Sonar presets for Windows</title>
+    <meta
+      name="description"
+      content="Latch is a small Windows tray app that turns HDR on and switches your SteelSeries Sonar preset when a game starts, then puts both back when it quits."
+    />
+    <meta name="author" content="Evan Lee" />
+    <link rel="canonical" href="https://latch.evanlee.engineer/" />
+    <link rel="icon" href="/latch.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="alternate" type="text/plain" href="/llms.txt" title="llms.txt" />
+    <link rel="stylesheet" href="/tokens.css" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Latch" />
+    <meta property="og:url" content="https://latch.evanlee.engineer/" />
+    <meta property="og:title" content="Latch: per-game HDR and Sonar presets for Windows" />
+    <meta
+      property="og:description"
+      content="A small Windows tray app. HDR on and your Sonar preset switched when a game starts, both put back when it quits."
+    />
+    <meta property="og:image" content="https://latch.evanlee.engineer/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="The Latch mark, a bolt thrown into its keeper, beside the words: turns HDR on when your game starts."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Latch",
+        "description": "A small Windows tray app that turns HDR on and switches the SteelSeries Sonar Game preset when a configured game starts, and restores both when it ends.",
+        "url": "https://latch.evanlee.engineer/",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Windows",
+        "downloadUrl": "https://github.com/Archetypically/latch/releases/latest",
+        "license": ["https://opensource.org/licenses/MIT", "https://opensource.org/licenses/Apache-2.0"],
+        "isAccessibleForFree": true,
+        "author": { "@type": "Person", "name": "Evan Lee" },
+        "sameAs": ["https://github.com/Archetypically/latch"]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="wordmark" href="/" aria-label="Latch, home">
+          <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
+            <use class="keeper" href="/latch.svg#keeper" />
+            <use class="bolt" href="/latch.svg#bolt" />
+          </svg>
+          <span>Latch</span>
+        </a>
+        <nav class="topnav" aria-label="Site">
+          <a class="nav-page" href="#how">How it works</a>
+          <a class="nav-page" href="#config">Config</a>
+          <a class="nav-page" href="#install">Install</a>
+          <a href="https://github.com/Archetypically/latch">GitHub</a>
+          <button class="theme-toggle" type="button" hidden>
+            <svg class="icon icon-moon" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z" />
+            </svg>
+            <svg class="icon icon-sun" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.25" />
+              <path
+                d="M10 2.5v1.75M10 15.75v1.75M2.5 10h1.75M15.75 10h1.75M4.7 4.7l1.24 1.24M14.06 14.06l1.24 1.24M4.7 15.3l1.24-1.24M14.06 5.94l1.24-1.24"
+              />
+            </svg>
+            <span class="visually-hidden">Switch theme</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero container" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">Turns HDR on when your game starts.</h1>
+          <p class="lead">Latch also sets your Sonar preset, then puts both back on exit.</p>
+          <div class="actions">
+            <a class="btn" href="https://github.com/Archetypically/latch/releases/latest">Download for Windows</a>
+            <a class="link" href="https://github.com/Archetypically/latch">Read the source</a>
+          </div>
+        </div>
+
+        <figure class="demo" data-slot="hero-demo">
+          <div class="flyout" data-keep>
+            <div class="flyout-head">
+              <svg class="mark demo-mark" viewBox="0 0 16 16" aria-hidden="true">
+                <use class="keeper" href="/latch.svg#keeper" />
+                <use class="bolt" href="/latch.svg#bolt" />
+              </svg>
+              <p class="flyout-title">
+                <span class="when-idle">No game running</span>
+                <span class="when-engaged">Overwatch</span>
+              </p>
+              <span class="chip when-engaged">Engaged</span>
+            </div>
+            <dl class="dims">
+              <div class="dim">
+                <dt>HDR</dt>
+                <dd class="swap">
+                  <span class="when-idle">Off</span>
+                  <span class="when-engaged">On</span>
+                </dd>
+              </div>
+              <div class="dim">
+                <dt>Sonar game preset</dt>
+                <dd class="swap">
+                  <span class="when-idle">Flat</span>
+                  <span class="when-engaged">Overwatch</span>
+                </dd>
+              </div>
+            </dl>
+            <label class="switch">
+              <input id="game" type="checkbox" role="switch" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span><code>Overwatch.exe</code> is running</span>
+            </label>
+            <p class="visually-hidden" role="status" id="demo-status"></p>
+          </div>
+          <figcaption>A simulation. Flip the switch; nothing on your PC changes.</figcaption>
+        </figure>
+      </section>
+
+      <section class="section container" id="how" aria-labelledby="how-title">
+        <h2 id="how-title">Two settings, changed per game</h2>
+        <table class="changes">
+          <thead>
+            <tr>
+              <th scope="col">Setting</th>
+              <th scope="col">At the desktop</th>
+              <th scope="col">In Overwatch</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Windows HDR</th>
+              <td>Off</td>
+              <td class="engaged">On</td>
+            </tr>
+            <tr>
+              <th scope="row">SteelSeries Sonar, game channel</th>
+              <td>Flat</td>
+              <td class="engaged">Overwatch</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="note">You pick the values. Latch reads each one back to confirm the change.</p>
+      </section>
+
+      <section class="section container split" aria-labelledby="rules-title">
+        <h2 id="rules-title">Only starts and exits count</h2>
+        <dl class="rules">
+          <div>
+            <dt>It watches the process list</dt>
+            <dd>Every second or two, matching the executable names in your config.</dd>
+          </div>
+          <div>
+            <dt>Alt-tab does nothing</dt>
+            <dd>Switching to Discord or minimizing the game leaves HDR alone.</dd>
+          </div>
+          <div>
+            <dt>The newest game wins</dt>
+            <dd>With two games open, the last one started sets the profile until it quits.</dd>
+          </div>
+          <div>
+            <dt>A failure stays contained</dt>
+            <dd>If SteelSeries GG is closed, the tray says so and HDR keeps working.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="section container" aria-labelledby="icon-title">
+        <h2 id="icon-title">The tray icon shows the state</h2>
+        <ul class="states">
+          <li>
+            <div class="state-marks" aria-hidden="true">
+              <svg class="mark big" viewBox="0 0 16 16">
+                <use class="keeper" href="/latch.svg#keeper" />
+                <use class="bolt" href="/latch.svg#bolt" />
+              </svg>
+              <svg class="mark actual" viewBox="0 0 16 16">
+                <use class="keeper" href="/latch.svg#keeper" />
+                <use class="bolt" href="/latch.svg#bolt" />
+              </svg>
+            </div>
+            <h3>Idle</h3>
+            <p>No configured game is running.</p>
+          </li>
+          <li class="is-engaged">
+            <div class="state-marks" aria-hidden="true">
+              <svg class="mark big" viewBox="0 0 16 16">
+                <use class="keeper" href="/latch.svg#keeper" />
+                <use class="bolt" href="/latch.svg#bolt" />
+              </svg>
+              <svg class="mark actual" viewBox="0 0 16 16">
+                <use class="keeper" href="/latch.svg#keeper" />
+                <use class="bolt" href="/latch.svg#bolt" />
+              </svg>
+            </div>
+            <h3>Engaged</h3>
+            <p>The bolt is thrown. A game’s profile is on.</p>
+          </li>
+          <li class="is-attention">
+            <div class="state-marks" aria-hidden="true">
+              <svg class="mark big" viewBox="0 0 16 16">
+                <use class="attention" href="/latch.svg#notch" />
+                <use class="keeper" href="/latch.svg#keeper" />
+                <use class="bolt" href="/latch.svg#bolt" />
+              </svg>
+              <svg class="mark actual" viewBox="0 0 16 16">
+                <use class="attention" href="/latch.svg#notch" />
+                <use class="keeper" href="/latch.svg#keeper" />
+                <use class="bolt" href="/latch.svg#bolt" />
+              </svg>
+            </div>
+            <h3>Attention</h3>
+            <p>A setting failed, or the config has an error.</p>
+          </li>
+        </ul>
+        <p class="note">Each mark is drawn on a 16&nbsp;px grid. The small one is its real size.</p>
+      </section>
+
+      <section class="section container split config" id="config" aria-labelledby="config-title">
+        <div class="config-copy">
+          <h2 id="config-title">One TOML file, applied on save</h2>
+          <p>
+            Latch writes a commented example on first run. Saved edits apply without a restart. A broken edit keeps the
+            last good config, and the tray menu tells you.
+          </p>
+          <p>Prefer a form? The settings window edits the same file.</p>
+        </div>
+        <figure class="code">
+          <figcaption>
+            <code>%APPDATA%\Latch\config.toml</code>
+            <button class="copy" type="button" hidden>Copy</button>
+          </figcaption>
+          <pre tabindex="0" aria-label="Example config"><code id="config-example"><span class="c-sec">[desktop]</span>
+<span class="c-key">hdr</span> = <span class="c-val">false</span>
+<span class="c-key">sonar_preset</span> = <span class="c-val">"Flat"</span>          <span class="c-com"># preset name to restore</span>
+
+<span class="c-sec">[[game]]</span>
+<span class="c-key">exe</span> = <span class="c-val">"Overwatch.exe"</span>
+<span class="c-key">hdr</span> = <span class="c-val">true</span>
+<span class="c-key">sonar_preset</span> = <span class="c-val">"Overwatch"</span>
+<span class="c-com"># monitor = "AW3225QF"         # optional; default: all HDR-capable</span>
+<span class="c-com"># compatibility_restart = false</span></code></pre>
+        </figure>
+      </section>
+
+      <section class="section container install" id="install" aria-labelledby="install-title">
+        <h2 id="install-title">Download, run, allow it once</h2>
+        <div class="install-grid">
+          <ol class="steps">
+            <li>
+              Download <code>latch.exe</code> from the
+              <a href="https://github.com/Archetypically/latch/releases/latest">latest release</a>.
+            </li>
+            <li>Put it in a folder you can write to and run it. No installer.</li>
+            <li>SmartScreen may warn, because the build is unsigned. Choose More info, then Run anyway.</li>
+            <li>Latch starts with Windows from then on. Turn that off in the tray menu.</li>
+          </ol>
+          <dl class="faq">
+            <div>
+              <dt>Does it need admin rights?</dt>
+              <dd>No. There is no service and no UAC prompt. It runs as you.</dd>
+            </div>
+            <div>
+              <dt>How does it update?</dt>
+              <dd>
+                Once a day it checks GitHub Releases, swaps in the new <code>latch.exe</code> and restarts. If the new
+                build fails to start, it rolls back.
+              </dd>
+            </div>
+            <div>
+              <dt>What if a GG update breaks Sonar?</dt>
+              <dd>
+                Sonar’s local API is unofficial, so it can. Latch shows the failure in the tray and keeps HDR working.
+              </dd>
+            </div>
+            <div>
+              <dt>Who is it for?</dt>
+              <dd>It is personal software for one gaming PC, open source in case it fits yours. Windows only.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <a class="wordmark" href="/" aria-label="Latch, home">
+          <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
+            <use class="keeper" href="/latch.svg#keeper" />
+            <use class="bolt" href="/latch.svg#bolt" />
+          </svg>
+          <span>Latch</span>
+        </a>
+        <p>Written in Rust by Evan Lee. Licensed MIT or Apache-2.0.</p>
+        <nav class="footer-links" aria-label="Project">
+          <a href="https://github.com/Archetypically/latch">Source</a>
+          <a href="https://github.com/Archetypically/latch/releases">Releases</a>
+          <a href="https://github.com/Archetypically/latch/blob/main/SPEC.md">Spec</a>
+          <a href="https://github.com/Archetypically/latch/issues">Issues</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
