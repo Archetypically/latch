@@ -32,7 +32,7 @@ What moves now (tokens in `src/ui/theme.rs` `motion`):
 
 | What | Trigger | Motion | Duration and curve |
 | --- | --- | --- | --- |
-| Bolt (flyout header, settings status bar) | A real idle/engaged change while the window is open | Slides along one axis, color follows position | Throw 180 ms, release 220 ms, DESIGN.md `cubic-bezier(0.2, 0, 0, 1)`; shorter in proportion when interrupted |
+| Bolt (flyout header, settings status bar) | A real idle/engaged change while the window is open | Slides along one axis, color follows position | Throw 180 ms, release 150 ms, DESIGN.md `cubic-bezier(0.2, 0, 0, 1)`; shorter in proportion when interrupted |
 | Flyout | Opening | Content fades in and travels 6 px out of the taskbar edge (up for a bottom taskbar) | 160 ms, `cubic-bezier(0.23, 1, 0.32, 1)` |
 | Dropdown | Opened by the pointer | Fades in and settles 4 px down from its trigger | 120 ms, `cubic-bezier(0.23, 1, 0.32, 1)` |
 | Switch knob, track and edge | A click, Enter or Space on that switch | Knob slides 18 px, track fill and colors follow it | Critically damped spring, 0.15 s response (about 150 ms), no bounce |
@@ -47,7 +47,7 @@ Nothing else moves: no hover motion, no exit animations, no animated sizes.
 - Applied: no exit animation. A dismissed flyout or dropdown goes at once, the user has already moved on.
 - Translated: "springs only where physical". The switch is the one control you push from side to side; it gets a spring, critically damped (Apple's damping 1.0), because a click applies no force worth overshooting. No bounce anywhere.
 - Not possible: press feedback `scale(0.97)`. gpui has no transform on divs; every pressable keeps its pressed fill instead.
-- Not followed: "exits faster than enters" for the bolt. DESIGN.md has release 220 ms against a 180 ms throw; left as is and raised as a decision for Evan.
+- Applied (Evan's call): "exits faster than enters" for the bolt. Release is now 150 ms against the 180 ms throw, and DESIGN.md says so.
 - Kept: the dropdown at DESIGN.md's 120 ms, a little under Emil's 150 to 250 ms band for dropdowns. It is a 4 px drop and a fade; longer would be felt on the second use.
 
 ### interrupt-ui
@@ -81,7 +81,7 @@ Verdict: approve, with the feel checks below still owed. Remaining finding I cou
 - Applied: one timing family per component. The switch's knob, track fill and edge are one spring, so they cannot drift apart.
 
 ### animation-performance
-- Translated: gpui redraws the whole window on every animation frame (there is no compositor-only path), so the budget is kept by keeping animations short (at most 220 ms) and rare, and by animating only position offsets and opacity, never a size, so no layout changes size while they play. `relative()` offsets move an element without moving its neighbours.
+- Translated: gpui redraws the whole window on every animation frame (there is no compositor-only path), so the budget is kept by keeping animations short (at most 180 ms) and rare, and by animating only position offsets and opacity, never a size, so no layout changes size while they play. `relative()` offsets move an element without moving its neighbours.
 - Translated: the switch spring stops asking for frames once within 0.1 px (`SWITCH_EPSILON`) instead of gpui's default 0.001.
 
 ### apple-design

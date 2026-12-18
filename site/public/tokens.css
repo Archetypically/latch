@@ -61,7 +61,7 @@
   /* Motion: the throw, the release, everything else */
   --ease-latch: cubic-bezier(0.2, 0, 0, 1);
   --dur-throw: 180ms;
-  --dur-release: 220ms;
+  --dur-release: 150ms;
   --dur-micro: 120ms;
   --throw: 4px;
 }

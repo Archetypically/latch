@@ -1,7 +1,7 @@
 //! Latch's mark, drawn on its 16-unit pixel grid: a keeper open to the
 //! left and a bolt whose position is the state. The geometry matches the
 //! tray icon in `src/win/icon.rs`, which is the source of truth. The throw
-//! animates the bolt into the keeper (DESIGN.md: 180 ms in, 220 ms back, one
+//! animates the bolt into the keeper (DESIGN.md: 180 ms in, 150 ms back, one
 //! curve); see [`super::Throw`] for how an interrupted slide turns around.
 
 use std::time::Instant;

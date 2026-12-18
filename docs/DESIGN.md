@@ -68,7 +68,12 @@ rings are 1 px secondary text, like smolcast. Secondary text keeps at least
 ## Motion
 
 - The throw: the bolt slides into the keeper over 180 ms,
-  `cubic-bezier(0.2, 0, 0, 1)`. Release slides back over 220 ms, same curve.
+  `cubic-bezier(0.2, 0, 0, 1)`. Release slides back over 150 ms, same curve:
+  the exit is the faster of the two (Emil Kowalski's rule).
+- Arrivals: the flyout fades in and travels 6 px out of the taskbar edge
+  over 160 ms, `cubic-bezier(0.23, 1, 0.32, 1)`. Closing is instant.
+- Switches: the knob slides on a critically damped spring (0.15 s response,
+  about 150 ms, no bounce), only when the user flips it.
 - Everything else: 120 ms opacity or position, never bounce, never animate
   layout size.
 - Respect reduced motion: state changes still show, without the slide.

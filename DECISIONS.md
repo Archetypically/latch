@@ -253,14 +253,14 @@ relative offsets for every animation.
 
 ### Rules not followed, for your call
 
-- **Release 220 ms vs throw 180 ms.** Emil says exits should be faster;
-  DESIGN.md says the release is the slower, deliberate un-latch. Kept
-  DESIGN.md. If you disagree: release ≤ 180 ms in `theme.rs` and `tokens.css`.
-- **Flyout at 160 ms and the switch spring (about 150 ms)** go past
-  DESIGN.md's "everything else 120 ms". If you disagree: 120 ms.
-- **Field and quiet-button borders are about 1.6:1**, short of Jakub's 3:1
-  for control boundaries. Raising them makes inputs visibly heavier. If you
-  disagree: lift the 16% border token.
+- **Release vs throw: decided (Evan, Friday, December 18th).** Release is now
+  150 ms against the 180 ms throw, per Emil's "exits faster". DESIGN.md,
+  `theme.rs` and `tokens.css` match.
+- **Flyout 160 ms and switch spring (about 150 ms): accepted (Evan).**
+  DESIGN.md now names both instead of capping everything at 120 ms.
+- **Field and quiet-button borders stay about 1.6:1 for now (Evan).** Jakub
+  asks for 3:1; Evan will judge on his own screen. To raise: lift the 16%
+  border token in `theme.rs`.
 - **The filled button's keyboard focus is weak** (border colour change only).
   A proper outer ring needs a shadow ring I could not check renders.
 - **Keyboard-opened flyout also animates**, because the tray reports clicks

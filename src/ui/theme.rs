@@ -160,8 +160,8 @@ pub mod motion {
 
     /// The bolt sliding into the keeper.
     pub const THROW: Duration = Duration::from_millis(180);
-    /// The bolt sliding back out.
-    pub const RELEASE: Duration = Duration::from_millis(220);
+    /// The bolt sliding back out: faster than the throw, since it is the exit.
+    pub const RELEASE: Duration = Duration::from_millis(150);
     /// Everything else: a dropdown fading in under its trigger.
     pub const MICRO: Duration = Duration::from_millis(120);
     /// The flyout arriving from the taskbar: a small popover, so 125 to

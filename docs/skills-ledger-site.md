@@ -31,7 +31,7 @@ was rendered.
   - One press scale for every button.
   - Theme switches no longer animate colours element by element (`app.js`).
 - **Translated:** N/A.
-- **Not followed:** "Exits faster than enters". The release takes 220ms and the throw 180ms. That is DESIGN.md's call: the release reads as a deliberate un-latch. Your call if you want it flipped.
+- **Applied (Evan's call):** "Exits faster than enters". The release now takes 150ms against the 180ms throw.
 
 ### review-animations
 
