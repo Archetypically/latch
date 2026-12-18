@@ -4,6 +4,7 @@
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: P, a utility has little to argue; the page argues for doing less, shown by a switch and four rules rather than feature tiles. Cut to earn R5: a visible toast line under the flyout, a pixel grid behind the big marks */
 /* Hallmark · waive 26b · no form control can be disabled and nothing carries aria-disabled · the one input, the Overwatch switch, is always live, so no disabled state is drawn */
 /* Hallmark · dismissed 3 · .states is the idle, engaged and attention marks of one tray icon, not icon tiles; three equal columns because the three states are peers */
+/* Hallmark · polish, Friday, December 18, 2026 · hero-review: in-thread · ship · 0 findings · finish-review: in-thread · fix · 2 findings · 2 resolved (the config paragraph had a broken edit keep the config, now Latch does; the copy button changed width with its label, now the three labels share one cell) · gap: none, though nothing was rendered: no browser here */
 /* Hallmark · dismissed 25 · .states p is a one-sentence caption under each tray mark, 30ch, inside the 28ch caption allowance */
 
 /* Latch's site carries the app's own tokens (tokens.css, from docs/DESIGN.md).
@@ -24,6 +25,8 @@ body {
 
 html {
   scrollbar-color: var(--color-muted) var(--color-paper);
+  scrollbar-gutter: stable;
+  -webkit-tap-highlight-color: transparent;
   scroll-padding-top: var(--space-lg);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -38,6 +41,7 @@ body {
   line-height: 1.6;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   caret-color: var(--color-ink);
 }
 
@@ -100,6 +104,19 @@ svg {
 button {
   font: inherit;
   color: inherit;
+}
+
+a,
+button,
+label {
+  touch-action: manipulation;
+}
+
+/* Script-only controls hold their place from the first frame (theme-init.js
+   adds the class), and stay out of the page without script. */
+:root:not(.js) .theme-toggle,
+:root:not(.js) .copy {
+  display: none;
 }
 
 .container {
@@ -226,10 +243,12 @@ body:has(#game:checked) .topbar .mark .bolt {
     background-color var(--dur-micro) var(--ease-latch);
 }
 
-.topnav a:hover,
-.theme-toggle:hover {
-  color: var(--color-ink);
-  background: var(--color-hover);
+@media (hover: hover) and (pointer: fine) {
+  .topnav a:hover,
+  .theme-toggle:hover {
+    color: var(--color-ink);
+    background: var(--color-hover);
+  }
 }
 
 .topnav a:active,
@@ -252,6 +271,11 @@ body:has(#game:checked) .topbar .mark .bolt {
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* The icon draws at 18px from a 20-unit box; keep its stroke at 1.5px. */
+.icon * {
+  vector-effect: non-scaling-stroke;
 }
 
 .icon-sun,
@@ -313,12 +337,16 @@ h1 {
     transform var(--dur-micro) var(--ease-latch);
 }
 
-.btn:hover {
-  opacity: 0.88;
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover {
+    opacity: 0.88;
+  }
 }
 
-.btn:active {
-  transform: scale(0.98);
+/* One press for every button: 0.96, on the 120ms curve. */
+.btn:active,
+.copy:not(:disabled):active {
+  transform: scale(0.96);
 }
 
 .link {
@@ -331,8 +359,10 @@ h1 {
   transition: text-decoration-color var(--dur-micro) var(--ease-latch);
 }
 
-.link:hover {
-  text-decoration-color: var(--color-ink);
+@media (hover: hover) and (pointer: fine) {
+  .link:hover {
+    text-decoration-color: var(--color-ink);
+  }
 }
 
 /* The simulated flyout: the product built at full size, because the app has
@@ -495,8 +525,10 @@ h1 {
     background-color var(--dur-micro) var(--ease-latch);
 }
 
-.switch:hover .switch-track {
-  background: var(--color-hover);
+@media (hover: hover) and (pointer: fine) {
+  .switch:hover .switch-track {
+    background: var(--color-hover);
+  }
 }
 
 .switch input:checked + .switch-track {
@@ -700,6 +732,8 @@ h3 {
 }
 
 .copy {
+  display: inline-grid;
+  place-items: center;
   min-height: var(--control);
   min-width: 64px;
   padding: 0 var(--space-sm);
@@ -714,12 +748,21 @@ h3 {
     transform var(--dur-micro) var(--ease-latch);
 }
 
-.copy:hover {
-  background: var(--color-hover);
+@media (hover: hover) and (pointer: fine) {
+  .copy:hover {
+    background: var(--color-hover);
+  }
 }
 
-.copy:active {
-  transform: scale(0.97);
+/* Copy, Copied and Copy failed share one cell; only the current one shows. */
+.copy > span {
+  grid-area: 1 / 1;
+}
+
+.copy:not([data-state="idle"]) [data-label="idle"],
+.copy:not([data-state="done"]) [data-label="done"],
+.copy:not([data-state="failed"]) [data-label="failed"] {
+  visibility: hidden;
 }
 
 .code pre {
@@ -822,8 +865,10 @@ h3 {
   transition: color var(--dur-micro) var(--ease-latch);
 }
 
-.footer-links a:hover {
-  color: var(--color-ink);
+@media (hover: hover) and (pointer: fine) {
+  .footer-links a:hover {
+    color: var(--color-ink);
+  }
 }
 
 /* The 404 page ----------------------------------------------------------- */
@@ -913,6 +958,17 @@ h3 {
     width: auto;
   }
 
+  /* At 320px the three columns need more than the 280px left, so the
+     headings may wrap and the cells close up. */
+  .changes thead th {
+    white-space: normal;
+  }
+
+  .changes th,
+  .changes td {
+    padding-inline-end: var(--space-sm);
+  }
+
   .changes td {
     font-size: 1.0625rem;
   }
@@ -922,15 +978,62 @@ h3 {
   }
 }
 
-/* Reduced motion: every state still shows, without the slide. */
+/* Touch: 44px targets where a finger does the pointing. */
+@media (pointer: coarse) {
+  .topnav a,
+  .theme-toggle {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .copy {
+    min-height: 44px;
+  }
+}
+
+/* Forced colours: the switch draws its knob and fill with backgrounds, which
+   the system palette would erase. */
+@media (forced-colors: active) {
+  .switch-track::after {
+    background: CanvasText;
+  }
+
+  .switch input:checked + .switch-track {
+    border-color: Highlight;
+    background: Highlight;
+  }
+
+  .switch input:checked + .switch-track::after {
+    background: HighlightText;
+  }
+}
+
+/* Reduced motion: every state still shows, without the slide. The bolt and
+   the knob jump to place, the labels fade without moving and the keeper does
+   not seat; colour and opacity keep their 120ms. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    transition-delay: 0s !important;
-    scroll-behavior: auto !important;
+  .mark .bolt,
+  .is-engaged .mark .bolt,
+  .demo:has(#game:checked) .demo-mark .bolt,
+  body:has(#game:checked) .topbar .mark .bolt {
+    transition: color var(--dur-micro) var(--ease-latch);
+  }
+
+  .demo:has(#game:checked) .demo-mark .keeper {
+    animation: none;
+  }
+
+  .demo:has(#game:not(:checked)) .when-engaged,
+  .demo:has(#game:checked) .when-idle {
+    transform: none;
+  }
+
+  .switch-track::after {
+    transition: background-color var(--dur-micro) var(--ease-latch);
+  }
+
+  .btn:active,
+  .copy:not(:disabled):active {
+    transform: none;
   }
 }

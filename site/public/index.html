@@ -73,7 +73,7 @@
           <a class="nav-page" href="#config">Config</a>
           <a class="nav-page" href="#install">Install</a>
           <a href="https://github.com/Archetypically/latch">GitHub</a>
-          <button class="theme-toggle" type="button" hidden>
+          <button class="theme-toggle" type="button">
             <svg class="icon icon-moon" viewBox="0 0 20 20" aria-hidden="true">
               <path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z" />
             </svg>
@@ -243,17 +243,27 @@
         <div class="config-copy">
           <h2 id="config-title">One TOML file, applied on save</h2>
           <p>
-            Latch writes a commented example on first run. Saved edits apply without a restart. A broken edit keeps the
-            last good config, and the tray menu tells you.
+            Latch writes a commented example on first run. Saved edits apply without a restart. After a broken edit,
+            Latch keeps the last good config and the tray menu says so.
           </p>
           <p>Prefer a form? The settings window edits the same file.</p>
         </div>
         <figure class="code">
           <figcaption>
             <code>%APPDATA%\Latch\config.toml</code>
-            <button class="copy" type="button" hidden>Copy</button>
+            <button class="copy" type="button" data-state="idle">
+              <span data-label="idle">Copy</span>
+              <span data-label="done">Copied</span>
+              <span data-label="failed">Copy failed</span>
+            </button>
+            <span class="visually-hidden" role="status" id="copy-status"></span>
           </figcaption>
-          <pre tabindex="0" aria-label="Example config"><code id="config-example"><span class="c-sec">[desktop]</span>
+          <!-- [html-validate-disable-next prefer-native-element -- the pre is the scroll container, so it carries the region role and name itself] -->
+          <pre
+            tabindex="0"
+            role="region"
+            aria-label="Example config"
+          ><code id="config-example"><span class="c-sec">[desktop]</span>
 <span class="c-key">hdr</span> = <span class="c-val">false</span>
 <span class="c-key">sonar_preset</span> = <span class="c-val">"Flat"</span>          <span class="c-com"># preset name to restore</span>
 
@@ -281,7 +291,7 @@
           <dl class="faq">
             <div>
               <dt>Does it need admin rights?</dt>
-              <dd>No. There is no service and no UAC prompt. It runs as you.</dd>
+              <dd>No. It runs as you, with no service and no UAC prompt.</dd>
             </div>
             <div>
               <dt>How does it update?</dt>
@@ -298,7 +308,7 @@
             </div>
             <div>
               <dt>Who is it for?</dt>
-              <dd>It is personal software for one gaming PC, open source in case it fits yours. Windows only.</dd>
+              <dd>It is personal software for one gaming PC, open source in case it fits yours.</dd>
             </div>
           </dl>
         </div>
