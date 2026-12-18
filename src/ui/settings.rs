@@ -1,0 +1,1849 @@
+//! The settings window: pages on the left, the selected page on the right,
+//! the live state along the bottom.
+//!
+//! Every change saves at once. The window edits an in-memory [`Config`],
+//! writes it with [`config::save`] (which keeps the file's comments), then
+//! tells the runtime to reload. If the file changes on disk, the window
+//! reloads it when it regains focus or when the runtime reports new state.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    SharedString, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px,
+    size,
+};
+
+use super::controls::{self, OnSelect, PickerItem, Tone};
+use super::mark::{MarkState, mark};
+use super::text_input::{TextInput, TextInputEvent};
+use super::theme::{Fonts, RAIL_WIDTH, TITLEBAR, Theme, glyph, size as type_size, space};
+use super::{FocusNext, FocusPrevious, Live, Windows};
+use crate::core::config::{self, Config, Game};
+use crate::core::state::{Command, IconState, Snapshot, UpdateStatus};
+use crate::win::hdr::DisplayInfo;
+use crate::win::paths;
+
+/// How long "Click again" waits for the second click on Remove.
+const CONFIRM_FOR: Duration = Duration::from_secs(4);
+/// A dropdown closed by a click outside ignores a reopen this soon, since
+/// that click was on its own trigger.
+const REOPEN_GUARD: Duration = Duration::from_millis(250);
+/// Running apps listed on the add page, at most.
+const RUNNING_LIMIT: usize = 60;
+/// Width of text fields and dropdowns on the right of a row.
+const FIELD_WIDTH: f32 = 248.;
+/// Width of a caption button (minimize, maximize, close), as Windows draws them.
+const CAPTION_WIDTH: f32 = 46.;
+
+pub fn open(cx: &mut App) {
+    let mica = Live::get(cx).mica;
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(760.), px(560.)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Latch settings".into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        focus: true,
+        show: true,
+        kind: WindowKind::Normal,
+        is_movable: true,
+        is_resizable: true,
+        is_minimizable: true,
+        window_min_size: Some(size(px(640.), px(440.))),
+        window_background: if mica {
+            WindowBackgroundAppearance::MicaBackdrop
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
+        app_id: Some("Archetypically.Latch".into()),
+        ..Default::default()
+    };
+    let task = cx.open_window(options, |window, cx| {
+        cx.new(|cx| SettingsView::new(window, cx))
+    });
+    cx.spawn(async move |cx| match task.await {
+        Ok(handle) => cx.update(|cx| cx.global_mut::<Windows>().settings = Some(handle)),
+        Err(e) => log::warn!("could not open the settings window: {e}"),
+    })
+    .detach();
+}
+
+/// What the right pane shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Page {
+    /// A game, by its key (the lowercased exe).
+    Game(String),
+    Add,
+    Desktop,
+    General,
+}
+
+/// The dropdowns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picker {
+    Monitor,
+    Sonar,
+    DesktopSonar,
+}
+
+impl Picker {
+    const fn index(self) -> usize {
+        match self {
+            Self::Monitor => 0,
+            Self::Sonar => 1,
+            Self::DesktopSonar => 2,
+        }
+    }
+}
+
+/// A slow list fetched on a background thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Load<T> {
+    Loading,
+    Ready(T),
+    Failed(String),
+}
+
+/// Where a problem is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Name,
+    Exe,
+    Sonar,
+    DesktopSonar,
+    Add,
+    /// The page as a whole.
+    Page,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Problem {
+    field: Field,
+    message: String,
+}
+
+pub struct SettingsView {
+    path: PathBuf,
+    config: Result<Config, String>,
+    /// The file's text as last read or written, to notice outside edits.
+    disk_text: Option<String>,
+    page: Page,
+    problem: Option<Problem>,
+
+    root_focus: FocusHandle,
+    rail_focus: FocusHandle,
+    name_input: Entity<TextInput>,
+    exe_input: Entity<TextInput>,
+    add_input: Entity<TextInput>,
+    sonar_input: Entity<TextInput>,
+    desktop_sonar_input: Entity<TextInput>,
+
+    displays: Load<Vec<DisplayInfo>>,
+    presets: Load<Vec<String>>,
+    running: Load<Vec<String>>,
+    add_filter: String,
+
+    picker: Option<Picker>,
+    highlight: usize,
+    menu_focus: FocusHandle,
+    triggers: [FocusHandle; 3],
+    picker_closed: Option<(Picker, Instant)>,
+
+    /// The game waiting for its second click on Remove, and since when.
+    confirm_remove: Option<(String, Instant)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Capitalize the first letter and end with a period.
+fn sentence(text: &str) -> String {
+    let text = text.trim();
+    let mut chars = text.chars();
+    let mut out = chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().collect());
+    out.push_str(chars.as_str());
+    if !out.ends_with(['.', '!', '?', '…']) {
+        out.push('.');
+    }
+    out
+}
+
+/// `None` for blank text, else the trimmed text.
+fn non_empty(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Turn what someone typed into an exe name: drop quotes and any folder,
+/// and add `.exe` when there is no extension.
+fn normalize_exe(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    let name = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed).trim();
+    if name.is_empty() {
+        return Err("Type the game's file name, like Overwatch.exe.".to_owned());
+    }
+    if name.contains('.') {
+        Ok(name.to_owned())
+    } else {
+        Ok(format!("{name}.exe"))
+    }
+}
+
+/// Find `current` among `items` (after the first, "none" entry), adding it
+/// with `note` if the live list does not have it.
+fn with_current(
+    mut items: Vec<PickerItem>,
+    current: Option<String>,
+    note: &'static str,
+) -> (Vec<PickerItem>, Option<usize>) {
+    let Some(current) = current else {
+        return (items, Some(0));
+    };
+    if let Some(index) = items
+        .iter()
+        .skip(1)
+        .position(|item| item.label.eq_ignore_ascii_case(&current))
+    {
+        return (items, Some(index + 1));
+    }
+    items.push(PickerItem::new(current).note(note));
+    let index = items.len() - 1;
+    (items, Some(index))
+}
+
+/// HDR choice to segment index: leave alone / restore, on, off.
+const fn hdr_index(hdr: Option<bool>) -> usize {
+    match hdr {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    }
+}
+
+const fn hdr_choice(index: usize) -> Option<bool> {
+    match index {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+impl SettingsView {
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let path = Live::get(cx).services.config_path();
+        let config = config::load_or_create(&path).map_err(|e| sentence(&e.to_string()));
+        let disk_text = fs::read_to_string(&path).ok();
+        let page = match &config {
+            Ok(c) => c.games.first().map_or(Page::Add, |g| Page::Game(g.key())),
+            Err(_) => Page::General,
+        };
+
+        let name_input =
+            cx.new(|cx| TextInput::new("Name", "Same as the file name", false, window, cx));
+        let exe_input =
+            cx.new(|cx| TextInput::new("Executable", "Overwatch.exe", true, window, cx));
+        let add_input =
+            cx.new(|cx| TextInput::new("Executable to add", "Overwatch.exe", true, window, cx));
+        let sonar_input =
+            cx.new(|cx| TextInput::new("Sonar Game preset", "Leave alone", false, window, cx));
+        let desktop_sonar_input = cx.new(|cx| {
+            TextInput::new(
+                "Desktop Sonar preset",
+                "Restore previous",
+                false,
+                window,
+                cx,
+            )
+        });
+
+        let subscriptions = vec![
+            cx.observe_global_in::<Live>(window, |this, window, cx| {
+                this.reload_if_changed(window, cx);
+                cx.notify();
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.reload_if_changed(window, cx);
+                }
+            }),
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&name_input, window, |this, _, event, window, cx| {
+                if let TextInputEvent::Commit(text) = event {
+                    let name = non_empty(text);
+                    this.save_game(Field::Name, window, cx, |game| game.name = name);
+                }
+            }),
+            cx.subscribe_in(&exe_input, window, |this, _, event, window, cx| {
+                if let TextInputEvent::Commit(text) = event {
+                    this.commit_exe(text, window, cx);
+                }
+            }),
+            cx.subscribe_in(
+                &add_input,
+                window,
+                |this, _, event, window, cx| match event {
+                    TextInputEvent::Changed(text) => {
+                        this.add_filter.clone_from(text);
+                        cx.notify();
+                    }
+                    TextInputEvent::Submit(text) if !text.trim().is_empty() => {
+                        this.add_game(text, window, cx);
+                    }
+                    TextInputEvent::Commit(_) | TextInputEvent::Submit(_) => {}
+                },
+            ),
+            cx.subscribe_in(&sonar_input, window, |this, _, event, window, cx| {
+                if let TextInputEvent::Commit(text) = event {
+                    this.set_game_preset(non_empty(text), window, cx);
+                }
+            }),
+            cx.subscribe_in(
+                &desktop_sonar_input,
+                window,
+                |this, _, event, window, cx| {
+                    if let TextInputEvent::Commit(text) = event {
+                        this.set_desktop_preset(non_empty(text), window, cx);
+                    }
+                },
+            ),
+        ];
+
+        let root_focus = cx.focus_handle();
+        window.focus(&root_focus, cx);
+        let mut this = Self {
+            path,
+            config,
+            disk_text,
+            page,
+            problem: None,
+            root_focus,
+            rail_focus: cx.focus_handle().tab_stop(true),
+            name_input,
+            exe_input,
+            add_input,
+            sonar_input,
+            desktop_sonar_input,
+            displays: Load::Loading,
+            presets: Load::Loading,
+            running: Load::Loading,
+            add_filter: String::new(),
+            picker: None,
+            highlight: 0,
+            menu_focus: cx.focus_handle(),
+            triggers: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
+            picker_closed: None,
+            confirm_remove: None,
+            _subscriptions: subscriptions,
+        };
+        this.sync_inputs(window, cx);
+        this.load_displays(cx);
+        this.load_presets(cx);
+        if this.page == Page::Add {
+            this.load_running(cx);
+        }
+        this
+    }
+
+    // Loading -------------------------------------------------------------
+
+    fn load_displays(&mut self, cx: &mut Context<Self>) {
+        self.displays = Load::Loading;
+        let services = Live::get(cx).services.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { services.displays() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.displays = match result {
+                    Ok(list) => Load::Ready(list),
+                    Err(e) => {
+                        log::debug!("settings: displays unavailable: {e}");
+                        Load::Failed(format!("Couldn't list displays. {}", sentence(&e)))
+                    }
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_presets(&mut self, cx: &mut Context<Self>) {
+        self.presets = Load::Loading;
+        let services = Live::get(cx).services.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { services.sonar_presets() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.presets = match result {
+                    Ok(list) => Load::Ready(list),
+                    Err(e) => {
+                        log::debug!("settings: presets unavailable: {e}");
+                        Load::Failed(format!("Couldn't reach SteelSeries GG. {}", sentence(&e)))
+                    }
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_running(&mut self, cx: &mut Context<Self>) {
+        self.running = Load::Loading;
+        let services = Live::get(cx).services.clone();
+        cx.spawn(async move |this, cx| {
+            let mut list = cx
+                .background_executor()
+                .spawn(async move { services.running_exes() })
+                .await;
+            list.sort_by_key(|exe| exe.to_lowercase());
+            list.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            let _ = this.update(cx, |this, cx| {
+                this.running = Load::Ready(list);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // Config --------------------------------------------------------------
+
+    /// Re-read the file if something else changed it.
+    fn reload_if_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = fs::read_to_string(&self.path).ok();
+        if text == self.disk_text {
+            return;
+        }
+        log::debug!("settings: config changed on disk, reloading");
+        self.config = match &text {
+            Some(text) => Config::parse(text).map_err(|e| sentence(&e.to_string())),
+            None => config::load_or_create(&self.path).map_err(|e| sentence(&e.to_string())),
+        };
+        self.disk_text = text;
+        if self.config.is_err() {
+            self.page = Page::General;
+        } else if let Page::Game(key) = &self.page
+            && self.game(key).is_none()
+        {
+            self.page = self
+                .games()
+                .first()
+                .map_or(Page::Add, |g| Page::Game(g.key()));
+        }
+        self.sync_inputs(window, cx);
+        cx.notify();
+    }
+
+    fn games(&self) -> &[Game] {
+        self.config.as_ref().map_or(&[], |c| c.games.as_slice())
+    }
+
+    fn game(&self, key: &str) -> Option<&Game> {
+        self.config.as_ref().ok()?.game(key)
+    }
+
+    fn selected_game(&self) -> Option<&Game> {
+        match &self.page {
+            Page::Game(key) => self.game(key),
+            _ => None,
+        }
+    }
+
+    fn set_problem(&mut self, field: Field, message: String, cx: &mut Context<Self>) {
+        self.problem = Some(Problem { field, message });
+        cx.notify();
+    }
+
+    /// Apply `change` and save. On failure nothing changes and the error
+    /// shows at `field`.
+    fn save(
+        &mut self,
+        field: Field,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Config),
+    ) -> bool {
+        let Ok(current) = &self.config else {
+            return false;
+        };
+        let mut next = current.clone();
+        change(&mut next);
+        if next == *current {
+            self.problem = None;
+            return true;
+        }
+        match config::save(&self.path, &next) {
+            Ok(()) => {
+                self.config = Ok(next);
+                self.disk_text = fs::read_to_string(&self.path).ok();
+                self.problem = None;
+                Live::get(cx).services.send(Command::ReloadConfig);
+                cx.notify();
+                true
+            }
+            Err(e) => {
+                log::warn!("settings: could not save the config: {e}");
+                self.set_problem(
+                    field,
+                    format!("Not saved. {}", sentence(&e.to_string())),
+                    cx,
+                );
+                false
+            }
+        }
+    }
+
+    /// Change the selected game and save. On failure the fields show the
+    /// saved values again.
+    fn save_game(
+        &mut self,
+        field: Field,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Game),
+    ) -> bool {
+        let Page::Game(key) = self.page.clone() else {
+            return false;
+        };
+        let saved = self.save(field, cx, |config| {
+            if let Some(game) = config.games.iter_mut().find(|g| g.key() == key) {
+                change(game);
+            }
+        });
+        if !saved {
+            self.sync_inputs(window, cx);
+        }
+        saved
+    }
+
+    /// Put the config's values into the text fields, except one being
+    /// edited right now.
+    fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, exe, preset) = self.selected_game().map_or_else(Default::default, |g| {
+            (
+                g.name.clone().unwrap_or_default(),
+                g.exe.clone(),
+                g.sonar_preset.clone().unwrap_or_default(),
+            )
+        });
+        let desktop = self
+            .config
+            .as_ref()
+            .ok()
+            .and_then(|c| c.desktop.sonar_preset.clone())
+            .unwrap_or_default();
+        for (input, text) in [
+            (&self.name_input, name),
+            (&self.exe_input, exe),
+            (&self.sonar_input, preset),
+            (&self.desktop_sonar_input, desktop),
+        ] {
+            input.update(cx, |input, cx| {
+                if !input.is_editing(window) {
+                    input.set_text(text, cx);
+                }
+            });
+        }
+    }
+
+    // Edits ---------------------------------------------------------------
+
+    fn commit_exe(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Game(key) = self.page.clone() else {
+            return;
+        };
+        let exe = match normalize_exe(text) {
+            Ok(exe) => exe,
+            Err(message) => {
+                self.set_problem(Field::Exe, message, cx);
+                self.sync_inputs(window, cx);
+                return;
+            }
+        };
+        let new_key = exe.to_lowercase();
+        if new_key != key && self.game(&new_key).is_some() {
+            self.set_problem(Field::Exe, format!("Another game already uses {exe}."), cx);
+            self.sync_inputs(window, cx);
+            return;
+        }
+        let stored = exe.clone();
+        if self.save_game(Field::Exe, window, cx, |game| game.exe = stored) {
+            self.page = Page::Game(new_key);
+            self.exe_input
+                .update(cx, |input, cx| input.set_text(exe, cx));
+        }
+    }
+
+    fn set_hdr(&mut self, hdr: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_game(Field::Page, window, cx, |game| game.hdr = hdr);
+    }
+
+    fn set_game_preset(
+        &mut self,
+        preset: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_game(Field::Sonar, window, cx, |game| game.sonar_preset = preset);
+    }
+
+    fn set_desktop_preset(
+        &mut self,
+        preset: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.save(Field::DesktopSonar, cx, |c| c.desktop.sonar_preset = preset) {
+            self.sync_inputs(window, cx);
+        }
+    }
+
+    fn add_game(&mut self, raw: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let exe = match normalize_exe(raw) {
+            Ok(exe) => exe,
+            Err(message) => return self.set_problem(Field::Add, message, cx),
+        };
+        let key = exe.to_lowercase();
+        if self.game(&key).is_some() {
+            return self.set_problem(Field::Add, format!("{exe} is already in the list."), cx);
+        }
+        if self.save(Field::Add, cx, |c| c.games.push(Game::new(exe))) {
+            self.add_input
+                .update(cx, |input, cx| input.set_text("", cx));
+            self.add_filter.clear();
+            self.select(Page::Game(key), window, cx);
+        }
+    }
+
+    fn remove_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Game(key) = self.page.clone() else {
+            return;
+        };
+        let confirmed = self
+            .confirm_remove
+            .as_ref()
+            .is_some_and(|(k, at)| *k == key && at.elapsed() < CONFIRM_FOR);
+        if !confirmed {
+            self.confirm_remove = Some((key, Instant::now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CONFIRM_FOR).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this
+                        .confirm_remove
+                        .as_ref()
+                        .is_some_and(|(_, at)| at.elapsed() >= CONFIRM_FOR)
+                    {
+                        this.confirm_remove = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        self.confirm_remove = None;
+        let position = self.games().iter().position(|g| g.key() == key);
+        if self.save(Field::Page, cx, |c| c.games.retain(|g| g.key() != key)) {
+            let games = self.games();
+            let next = position
+                .and_then(|i| games.get(i).or_else(|| games.last()))
+                .map_or(Page::Add, |g| Page::Game(g.key()));
+            self.select(next, window, cx);
+            window.focus(&self.rail_focus, cx);
+        }
+    }
+
+    fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == page {
+            return;
+        }
+        if page == Page::Add {
+            self.load_running(cx);
+        }
+        self.page = page;
+        self.problem = None;
+        self.picker = None;
+        self.confirm_remove = None;
+        self.sync_inputs(window, cx);
+        cx.notify();
+    }
+
+    // Rail ----------------------------------------------------------------
+
+    /// The pages in rail order, for arrow keys.
+    fn rail_pages(&self) -> Vec<Page> {
+        let mut pages: Vec<Page> = self.games().iter().map(|g| Page::Game(g.key())).collect();
+        pages.extend([Page::Add, Page::Desktop, Page::General]);
+        pages
+    }
+
+    fn on_rail_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let pages = self.rail_pages();
+        let last = pages.len() - 1;
+        let current = pages.iter().position(|p| *p == self.page).unwrap_or(0);
+        let next = match event.keystroke.key.as_str() {
+            "down" => (current + 1).min(last),
+            "up" => current.saturating_sub(1),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        if let Some(page) = pages.into_iter().nth(next) {
+            self.select(page, window, cx);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)] // one call site per rail entry; a struct would only rename them
+    fn rail_item(
+        &self,
+        index: usize,
+        page: Page,
+        label: SharedString,
+        note: Option<SharedString>,
+        dot: bool,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let theme = *theme;
+        let selected = self.page == page;
+        let ring =
+            selected && self.rail_focus.is_focused(window) && window.last_input_was_keyboard();
+        let mono = Fonts::global(cx).mono.clone();
+        let aria: SharedString = if dot {
+            format!("{label}, engaged").into()
+        } else {
+            label.clone()
+        };
+        div()
+            .id(("rail", index))
+            .role(gpui::Role::Tab)
+            .aria_label(aria)
+            .aria_selected(selected)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_h(if note.is_some() {
+                px(48.)
+            } else {
+                space::CONTROL + px(4.)
+            })
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(space::RADIUS_CONTROL)
+            .border_1()
+            .border_color(if ring {
+                theme.focus
+            } else {
+                gpui::transparent_black()
+            })
+            .when(selected, |d| d.bg(theme.selected))
+            .when(!selected, |d| d.hover(move |s| s.bg(theme.hover)))
+            .active(move |s| s.bg(theme.pressed))
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(type_size::BODY)
+                            .line_height(px(20.))
+                            .text_color(theme.text)
+                            .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                            .child(label),
+                    )
+                    .when_some(note, |d, note| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .font_family(mono)
+                                .text_size(type_size::SECONDARY)
+                                .line_height(px(16.))
+                                .text_color(theme.text_secondary)
+                                .child(note),
+                        )
+                    }),
+            )
+            .when(dot, |d| d.child(controls::engaged_dot(theme.brass)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select(page.clone(), window, cx);
+                window.focus(&this.rail_focus, cx);
+            }))
+    }
+
+    fn render_rail(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active_key = Live::get(cx)
+            .snapshot
+            .active
+            .as_ref()
+            .map(|a| a.key.clone());
+        let heading = |text: &'static str| {
+            div()
+                .px(px(12.))
+                .pt(px(12.))
+                .pb(px(4.))
+                .text_size(type_size::SECONDARY)
+                .line_height(px(16.))
+                .text_color(theme.text_secondary)
+                .child(text)
+        };
+        let games: Vec<(String, String, String)> = self
+            .games()
+            .iter()
+            .map(|g| (g.key(), g.display_name().to_owned(), g.exe.clone()))
+            .collect();
+        let count = games.len();
+        let config_ok = self.config.is_ok();
+
+        div()
+            .id("rail")
+            .track_focus(&self.rail_focus)
+            .role(gpui::Role::TabList)
+            .aria_label("Pages")
+            .on_key_down(cx.listener(Self::on_rail_key))
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .w(RAIL_WIDTH)
+            .h_full()
+            .px(px(8.))
+            .pb(px(12.))
+            .gap(px(2.))
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(theme.hairline)
+            .when(config_ok, |d| {
+                d.child(heading("Games"))
+                    .children(games.into_iter().enumerate().map(|(i, (key, name, exe))| {
+                        let dot = active_key.as_deref() == Some(key.as_str());
+                        let note = (!name.eq_ignore_ascii_case(&exe)).then(|| exe.into());
+                        self.rail_item(
+                            i,
+                            Page::Game(key),
+                            name.into(),
+                            note,
+                            dot,
+                            theme,
+                            window,
+                            cx,
+                        )
+                    }))
+                    .child(self.rail_item(
+                        count,
+                        Page::Add,
+                        "Add a game".into(),
+                        None,
+                        false,
+                        theme,
+                        window,
+                        cx,
+                    ))
+                    .child(div().h(px(1.)).mx(px(12.)).my(px(8.)).bg(theme.hairline))
+                    .child(self.rail_item(
+                        count + 1,
+                        Page::Desktop,
+                        "Desktop".into(),
+                        None,
+                        false,
+                        theme,
+                        window,
+                        cx,
+                    ))
+            })
+            .when(!config_ok, |d| d.pt(px(8.)))
+            .child(self.rail_item(
+                count + 2,
+                Page::General,
+                "General".into(),
+                None,
+                false,
+                theme,
+                window,
+                cx,
+            ))
+    }
+
+    // Pickers -------------------------------------------------------------
+
+    fn picker_items(&self, picker: Picker) -> (Vec<PickerItem>, Option<usize>) {
+        match picker {
+            Picker::Monitor => {
+                let current = self.selected_game().and_then(|g| g.monitor.clone());
+                let mut items = vec![PickerItem::new("Every HDR display")];
+                if let Load::Ready(displays) = &self.displays {
+                    items.extend(displays.iter().map(|d| {
+                        let item = PickerItem::new(d.name.clone());
+                        if d.hdr_supported {
+                            item
+                        } else {
+                            item.note("No HDR")
+                        }
+                    }));
+                }
+                with_current(items, current, "Not connected")
+            }
+            Picker::Sonar => {
+                let current = self.selected_game().and_then(|g| g.sonar_preset.clone());
+                self.preset_items("Leave alone", current)
+            }
+            Picker::DesktopSonar => {
+                let current = self
+                    .config
+                    .as_ref()
+                    .ok()
+                    .and_then(|c| c.desktop.sonar_preset.clone());
+                self.preset_items("Restore previous", current)
+            }
+        }
+    }
+
+    fn preset_items(
+        &self,
+        none: &'static str,
+        current: Option<String>,
+    ) -> (Vec<PickerItem>, Option<usize>) {
+        let mut items = vec![PickerItem::new(none)];
+        if let Load::Ready(presets) = &self.presets {
+            items.extend(presets.iter().cloned().map(PickerItem::new));
+        }
+        with_current(items, current, "Not in GG")
+    }
+
+    fn toggle_picker(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker == Some(picker) {
+            self.close_picker(window, cx);
+            return;
+        }
+        if self
+            .picker_closed
+            .take()
+            .is_some_and(|(p, at)| p == picker && at.elapsed() < REOPEN_GUARD)
+        {
+            return;
+        }
+        // A list that failed may work now: GG started, a display woke up.
+        match picker {
+            Picker::Monitor if matches!(self.displays, Load::Failed(_)) => self.load_displays(cx),
+            Picker::Sonar | Picker::DesktopSonar if matches!(self.presets, Load::Failed(_)) => {
+                self.load_presets(cx);
+            }
+            _ => {}
+        }
+        let (_, selected) = self.picker_items(picker);
+        self.picker = Some(picker);
+        self.highlight = selected.unwrap_or(0);
+        window.focus(&self.menu_focus, cx);
+        cx.notify();
+    }
+
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(picker) = self.picker.take() {
+            window.focus(&self.triggers[picker.index()], cx);
+            cx.notify();
+        }
+    }
+
+    fn pick(&mut self, picker: Picker, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (items, _) = self.picker_items(picker);
+        let value = if index == 0 {
+            None
+        } else {
+            items.get(index).map(|item| item.label.to_string())
+        };
+        self.close_picker(window, cx);
+        match picker {
+            Picker::Monitor => {
+                self.save_game(Field::Page, window, cx, |game| game.monitor = value);
+            }
+            Picker::Sonar => self.set_game_preset(value, window, cx),
+            Picker::DesktopSonar => self.set_desktop_preset(value, window, cx),
+        }
+    }
+
+    fn on_menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.picker else { return };
+        let last = self.picker_items(picker).0.len().saturating_sub(1);
+        match event.keystroke.key.as_str() {
+            "down" => self.highlight = (self.highlight + 1).min(last),
+            "up" => self.highlight = self.highlight.saturating_sub(1),
+            "home" => self.highlight = 0,
+            "end" => self.highlight = last,
+            "enter" | "space" => {
+                cx.stop_propagation();
+                self.pick(picker, self.highlight, window, cx);
+                return;
+            }
+            "escape" | "tab" => self.close_picker(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn render_picker(
+        &self,
+        picker: Picker,
+        label: &'static str,
+        disabled: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (items, selected) = self.picker_items(picker);
+        let text = selected
+            .and_then(|i| items.get(i))
+            .or_else(|| items.first())
+            .map_or_else(SharedString::default, |item| item.label.clone());
+        let open = self.picker == Some(picker);
+        let trigger = controls::picker_trigger(
+            ("picker", picker.index()),
+            text,
+            label,
+            open,
+            disabled,
+            &self.triggers[picker.index()],
+            theme,
+            cx,
+        )
+        .when(!disabled, |d| {
+            d.on_click(cx.listener(move |this, _, window, cx| {
+                this.toggle_picker(picker, window, cx);
+            }))
+        });
+        let view = cx.entity().downgrade();
+        let on_pick: OnSelect = Rc::new(move |index, window, cx| {
+            let _ = view.update(cx, |this, cx| this.pick(picker, index, window, cx));
+        });
+        div()
+            .relative()
+            .w(px(FIELD_WIDTH))
+            .flex_shrink_0()
+            .child(trigger)
+            .when(open, |d| {
+                d.child(
+                    deferred(
+                        anchored()
+                            .position_mode(gpui::AnchoredPositionMode::Local)
+                            .position(point(px(0.), space::CONTROL + px(4.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(
+                                div()
+                                    .w(px(FIELD_WIDTH))
+                                    .track_focus(&self.menu_focus)
+                                    .on_key_down(cx.listener(Self::on_menu_key))
+                                    .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                                        if this.picker == Some(picker) {
+                                            this.picker = None;
+                                            this.picker_closed = Some((picker, Instant::now()));
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(controls::picker_menu(
+                                        "picker-menu",
+                                        &items,
+                                        selected,
+                                        self.highlight,
+                                        theme,
+                                        cx,
+                                        &on_pick,
+                                    )),
+                            ),
+                    )
+                    .with_priority(1),
+                )
+            })
+    }
+
+    // Pages ---------------------------------------------------------------
+
+    fn problem_at(&self, field: Field, theme: &Theme) -> Option<Div> {
+        self.problem
+            .as_ref()
+            .filter(|p| p.field == field)
+            .map(|p| controls::attention(p.message.clone(), theme))
+    }
+
+    /// A right-hand control with notes and its problem, if any, under it.
+    fn stack(
+        &self,
+        field: Field,
+        control: impl IntoElement,
+        notes: Vec<Div>,
+        theme: &Theme,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .w(px(FIELD_WIDTH))
+            .flex_shrink_0()
+            .child(control)
+            .children(notes)
+            .children(self.problem_at(field, theme))
+    }
+
+    fn page_title(title: impl Into<SharedString>, theme: &Theme) -> Div {
+        div().flex().items_center().gap(px(12.)).pb(px(8.)).child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(type_size::TITLE)
+                .line_height(px(28.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(title.into()),
+        )
+    }
+
+    fn page_problem(&self, theme: &Theme) -> Option<Div> {
+        self.problem_at(Field::Page, theme)
+            .map(|p| div().pt(px(12.)).child(p))
+    }
+
+    /// A preset field: a dropdown while GG answers, a text field when it
+    /// doesn't, so a name can still be typed.
+    fn preset_control(
+        &self,
+        picker: Picker,
+        field: Field,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (input, label) = match picker {
+            Picker::DesktopSonar => (&self.desktop_sonar_input, "Desktop Sonar preset"),
+            _ => (&self.sonar_input, "Sonar Game preset"),
+        };
+        match &self.presets {
+            Load::Failed(error) => self.stack(
+                field,
+                input.clone(),
+                vec![controls::secondary(
+                    format!("{error} Type the preset name as GG shows it."),
+                    theme,
+                )],
+                theme,
+            ),
+            Load::Loading => self.stack(
+                field,
+                self.render_picker(picker, label, false, theme, cx),
+                vec![controls::secondary("Loading presets from GG…", theme)],
+                theme,
+            ),
+            Load::Ready(_) => self.stack(
+                field,
+                self.render_picker(picker, label, false, theme, cx),
+                Vec::new(),
+                theme,
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
+    fn render_game(&self, game: &Game, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let engaged = Live::get(cx)
+            .snapshot
+            .active
+            .as_ref()
+            .is_some_and(|a| a.key == game.key());
+        let view = cx.entity().downgrade();
+        let on_hdr: OnSelect = Rc::new(move |index, window, cx| {
+            let _ = view.update(cx, |this, cx| this.set_hdr(hdr_choice(index), window, cx));
+        });
+        let hdr_unset = game.hdr.is_none();
+        let compat_disabled = game.hdr != Some(true);
+        let confirming = self
+            .confirm_remove
+            .as_ref()
+            .is_some_and(|(k, _)| *k == game.key());
+        let monitor_notes = match (&self.displays, hdr_unset) {
+            (_, true) | (Load::Ready(_), false) => Vec::new(),
+            (Load::Loading, false) => vec![controls::secondary("Loading displays…", theme)],
+            (Load::Failed(error), false) => vec![controls::attention(error.clone(), theme)],
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                Self::page_title(game.display_name().to_owned(), theme)
+                    .when(engaged, |d| d.child(controls::engaged_chip(theme))),
+            )
+            .child(controls::row(
+                "Name",
+                Some("Shown in the tray menu and in toasts.".into()),
+                false,
+                self.stack(Field::Name, self.name_input.clone(), Vec::new(), theme),
+                theme,
+            ))
+            .child(controls::row(
+                "Executable",
+                Some("The file name Latch watches for.".into()),
+                false,
+                self.stack(Field::Exe, self.exe_input.clone(), Vec::new(), theme),
+                theme,
+            ))
+            .child(controls::row(
+                "HDR",
+                Some("What HDR is while this game runs.".into()),
+                false,
+                controls::segmented(
+                    "hdr",
+                    &["Leave alone", "On", "Off"],
+                    hdr_index(game.hdr),
+                    false,
+                    theme,
+                    &on_hdr,
+                ),
+                theme,
+            ))
+            .child(controls::row(
+                "Monitor",
+                Some(if hdr_unset {
+                    "Used when HDR is set to On or Off.".into()
+                } else {
+                    "Which display HDR changes on.".into()
+                }),
+                hdr_unset,
+                self.stack(
+                    Field::Page,
+                    self.render_picker(Picker::Monitor, "Monitor", hdr_unset, theme, cx),
+                    monitor_notes,
+                    theme,
+                ),
+                theme,
+            ))
+            .child(controls::row(
+                "Sonar Game preset",
+                Some("Selected in SteelSeries GG while this game runs.".into()),
+                false,
+                self.preset_control(Picker::Sonar, Field::Sonar, theme, cx),
+                theme,
+            ))
+            .child(controls::row(
+                "Compatibility restart",
+                Some(
+                    if compat_disabled {
+                        "Needs HDR set to On. For games that only read HDR at launch."
+                    } else {
+                        "For games that only read HDR at launch. If HDR was off when the \
+                         game started, Latch turns it on, then closes and reopens the game once."
+                    }
+                    .into(),
+                ),
+                compat_disabled,
+                controls::switch(
+                    "compat",
+                    game.compatibility_restart && !compat_disabled,
+                    compat_disabled,
+                    "Compatibility restart",
+                    theme,
+                )
+                .when(!compat_disabled, |d| {
+                    d.on_click(cx.listener(|this, _, window, cx| {
+                        this.save_game(Field::Page, window, cx, |g| {
+                            g.compatibility_restart = !g.compatibility_restart;
+                        });
+                    }))
+                }),
+                theme,
+            ))
+            .children(self.page_problem(theme))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pt(space::SECTION_GAP)
+                    .child(
+                        controls::button(
+                            "remove",
+                            if confirming {
+                                "Click again to remove"
+                            } else {
+                                "Remove game"
+                            },
+                            Tone::Danger,
+                            false,
+                            theme,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.remove_game(window, cx))),
+                    )
+                    .when(confirming, |d| {
+                        d.child(controls::secondary(
+                            format!(
+                                "Removes {} from the list. The game itself stays installed.",
+                                game.exe
+                            ),
+                            theme,
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
+    fn render_add(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let fonts = Fonts::global(cx);
+        let mono = fonts.mono.clone();
+        let icons = fonts.icons.clone();
+        let theme = *theme;
+        let empty = self.games().is_empty();
+        let filter = self.add_filter.trim().to_lowercase();
+        let configured: Vec<String> = self.games().iter().map(Game::key).collect();
+
+        let list: AnyElement = match &self.running {
+            Load::Loading => {
+                controls::secondary("Looking for running apps…", &theme).into_any_element()
+            }
+            Load::Failed(error) => controls::attention(error.clone(), &theme).into_any_element(),
+            Load::Ready(running) => {
+                let matches: Vec<String> = running
+                    .iter()
+                    .filter(|exe| !configured.contains(&exe.to_lowercase()))
+                    .filter(|exe| filter.is_empty() || exe.to_lowercase().contains(&filter))
+                    .take(RUNNING_LIMIT)
+                    .cloned()
+                    .collect();
+                if matches.is_empty() {
+                    controls::secondary(
+                        if filter.is_empty() {
+                            "No running apps to add. Start the game, then come back."
+                        } else {
+                            "No running app matches. Press Enter to add it as typed."
+                        },
+                        &theme,
+                    )
+                    .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(matches.into_iter().enumerate().map(|(index, exe)| {
+                            let label: SharedString = format!("Add {exe}").into();
+                            div()
+                                .id(("running", index))
+                                .role(gpui::Role::Button)
+                                .aria_label(label)
+                                .tab_index(0)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.))
+                                .h(px(36.))
+                                .px(px(10.))
+                                .rounded(space::RADIUS_CONTROL)
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(theme.hover))
+                                .active(move |s| s.bg(theme.pressed))
+                                .focus_visible(move |s| s.border_color(theme.focus))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_family(mono.clone())
+                                        .text_size(type_size::BODY)
+                                        .text_color(theme.text)
+                                        .child(exe.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_family(icons.clone())
+                                        .text_size(type_size::ICON)
+                                        .text_color(theme.text_secondary)
+                                        .child(glyph::ADD),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.add_game(&exe, window, cx);
+                                }))
+                        }))
+                        .into_any_element()
+                }
+            }
+        };
+
+        let typed = self.add_filter.clone();
+        div()
+            .flex()
+            .flex_col()
+            .child(Self::page_title("Add a game", &theme))
+            .child(controls::secondary(
+                if empty {
+                    "No games yet. Add the first one: type its file name, or pick it from the apps running now."
+                } else {
+                    "Type the game's file name, or pick it from the apps running now."
+                },
+                &theme,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .pt(px(16.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.add_input.clone())
+                            .children(self.problem_at(Field::Add, &theme)),
+                    )
+                    .child(
+                        controls::button(
+                            "add",
+                            "Add game",
+                            Tone::Primary,
+                            typed.trim().is_empty(),
+                            &theme,
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.add_game(&typed, window, cx);
+                        })),
+                    ),
+            )
+            .child(controls::section("Running now", &theme))
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_desktop(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Ok(config) = &self.config else {
+            return controls::nothing();
+        };
+        let view = cx.entity().downgrade();
+        let on_hdr: OnSelect = Rc::new(move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.save(Field::Page, cx, |c| c.desktop.hdr = hdr_choice(index));
+            });
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(Self::page_title("Desktop", theme))
+            .child(controls::secondary(
+                "What Latch sets when no configured game is running.",
+                theme,
+            ))
+            .child(div().h(px(8.)))
+            .child(controls::row(
+                "HDR",
+                Some("Restore previous puts back what each display had before the game.".into()),
+                false,
+                controls::segmented(
+                    "desktop-hdr",
+                    &["Restore previous", "On", "Off"],
+                    hdr_index(config.desktop.hdr),
+                    false,
+                    theme,
+                    &on_hdr,
+                ),
+                theme,
+            ))
+            .child(controls::row(
+                "Sonar Game preset",
+                Some("Restore previous selects the preset that was active before the game.".into()),
+                false,
+                self.preset_control(Picker::DesktopSonar, Field::DesktopSonar, theme, cx),
+                theme,
+            ))
+            .children(self.page_problem(theme))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
+    fn render_general(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let status = Live::get(cx).status.clone();
+        let mono = Fonts::global(cx).mono.clone();
+        let config = self.config.as_ref().ok();
+        let editable = config.is_some();
+        let toasts = config.is_some_and(|c| c.general.toasts);
+        let check_updates = config.is_some_and(|c| c.general.check_updates);
+
+        let (update_text, update_failed): (SharedString, bool) = match &status.update {
+            UpdateStatus::Idle => ("Not checked since Latch started.".into(), false),
+            UpdateStatus::Checking => ("Checking…".into(), false),
+            UpdateStatus::UpToDate => ("Latch is up to date.".into(), false),
+            UpdateStatus::Installing { version } => (
+                format!("Installing {version}. Latch restarts when it is done.").into(),
+                false,
+            ),
+            UpdateStatus::Failed(message) => (
+                format!("Update check failed. {}", sentence(message)).into(),
+                true,
+            ),
+        };
+        let busy = matches!(
+            status.update,
+            UpdateStatus::Checking | UpdateStatus::Installing { .. }
+        );
+        let autostart = status.autostart;
+        let path_note = |path: &Path| -> SharedString { path.display().to_string().into() };
+        let file_row =
+            |id: &'static str, label: &'static str, path: PathBuf, cx: &mut Context<Self>| {
+                let shown = path_note(&path);
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(space::SECTION_GAP)
+                    .min_h(space::ROW)
+                    .py(px(12.))
+                    .border_b_1()
+                    .border_color(theme.hairline)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_size(type_size::BODY)
+                                    .line_height(px(20.))
+                                    .text_color(theme.text)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_family(mono.clone())
+                                    .text_size(type_size::SECONDARY)
+                                    .line_height(px(16.))
+                                    .text_color(theme.text_secondary)
+                                    .child(shown),
+                            ),
+                    )
+                    .child(
+                        controls::button(id, "Open", Tone::Quiet, false, theme).on_click(
+                            cx.listener(move |_, _, _, cx| Live::get(cx).services.open_path(&path)),
+                        ),
+                    )
+            };
+
+        div()
+            .flex()
+            .flex_col()
+            .child(Self::page_title("General", theme))
+            .when_some(self.config.as_ref().err(), |d, error| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .pb(px(8.))
+                        .child(controls::attention(
+                            format!("Latch can't read the config file. {error}"),
+                            theme,
+                        ))
+                        .child(controls::secondary(
+                            "Fix it in a text editor and save. This window reloads it when you come back.",
+                            theme,
+                        )),
+                )
+            })
+            .child(controls::row(
+                "Show toasts",
+                Some("A notification when a game engages or releases.".into()),
+                !editable,
+                controls::switch("toasts", toasts, !editable, "Show toasts", theme).when(
+                    editable,
+                    |d| {
+                        d.on_click(cx.listener(|this, _, _, cx| {
+                            this.save(Field::Page, cx, |c| c.general.toasts = !c.general.toasts);
+                        }))
+                    },
+                ),
+                theme,
+            ))
+            .child(controls::row(
+                "Start with Windows",
+                Some("Latch starts in the tray when you sign in.".into()),
+                false,
+                controls::switch("autostart", autostart, false, "Start with Windows", theme)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        Live::get(cx).services.set_autostart(!autostart);
+                    })),
+                theme,
+            ))
+            .child(controls::row(
+                "Check for updates daily",
+                Some("Looks for a new release on GitHub once a day.".into()),
+                !editable,
+                controls::switch(
+                    "updates",
+                    check_updates,
+                    !editable,
+                    "Check for updates daily",
+                    theme,
+                )
+                .when(editable, |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| {
+                        this.save(Field::Page, cx, |c| {
+                            c.general.check_updates = !c.general.check_updates;
+                        });
+                    }))
+                }),
+                theme,
+            ))
+            .child(controls::row(
+                "Updates",
+                (!update_failed).then(|| update_text.clone()),
+                false,
+                controls::button("check-now", "Check now", Tone::Quiet, busy, theme).when(
+                    !busy,
+                    |d| {
+                        d.on_click(cx.listener(|_, _, _, cx| {
+                            Live::get(cx).services.check_for_updates();
+                        }))
+                    },
+                ),
+                theme,
+            ))
+            .when(update_failed, |d| {
+                d.child(div().pt(px(8.)).child(controls::attention(update_text, theme)))
+            })
+            .children(self.page_problem(theme))
+            .child(controls::section("Files", theme))
+            .child(file_row("open-config", "Config file", self.path.clone(), cx))
+            .child(file_row("open-log", "Log", paths::log_path(), cx))
+            .child(
+                div()
+                    .pt(space::SECTION_GAP)
+                    .child(controls::secondary(format!("Latch {}", status.version), theme)),
+            )
+            .into_any_element()
+    }
+
+    // Chrome --------------------------------------------------------------
+
+    fn render_titlebar(theme: &Theme, window: &Window, cx: &App) -> impl IntoElement {
+        let theme = *theme;
+        let icons = Fonts::global(cx).icons.clone();
+        let caption =
+            |id: &'static str, icon: &'static str, area: WindowControlArea, close: bool| {
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(CAPTION_WIDTH))
+                    .h_full()
+                    .font_family(icons.clone())
+                    .text_size(type_size::GLYPH)
+                    .text_color(theme.text)
+                    .window_control_area(area)
+                    .when(close, |d| {
+                        d.hover(move |s| s.bg(theme.close_hover).text_color(gpui::white()))
+                    })
+                    .when(!close, |d| {
+                        d.hover(move |s| s.bg(theme.hover))
+                            .active(move |s| s.bg(theme.pressed))
+                    })
+                    .child(icon)
+            };
+        let maximized = window.is_maximized();
+        let active = window.is_window_active();
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(TITLEBAR)
+            .w_full()
+            .child(
+                div()
+                    .id("drag")
+                    .flex()
+                    .items_center()
+                    .flex_1()
+                    .h_full()
+                    .pl(px(16.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .text_size(type_size::SECONDARY)
+                    .text_color(if active {
+                        theme.text
+                    } else {
+                        theme.text_secondary
+                    })
+                    .child("Latch settings"),
+            )
+            .child(caption(
+                "min",
+                glyph::MINIMIZE,
+                WindowControlArea::Min,
+                false,
+            ))
+            .child(caption(
+                "max",
+                if maximized {
+                    glyph::RESTORE
+                } else {
+                    glyph::MAXIMIZE
+                },
+                WindowControlArea::Max,
+                false,
+            ))
+            .child(caption(
+                "close",
+                glyph::CLOSE,
+                WindowControlArea::Close,
+                true,
+            ))
+    }
+
+    fn render_status(snapshot: &Snapshot, theme: &Theme, cx: &App) -> impl IntoElement {
+        let state = MarkState {
+            engaged: snapshot.active.is_some() && !snapshot.paused,
+            attention: snapshot.icon_state() == IconState::Attention,
+        };
+        let headline: SharedString = match (&snapshot.active, snapshot.paused) {
+            (_, true) => "Paused".into(),
+            (Some(game), false) => format!("{} engaged", game.name).into(),
+            (None, false) => "No game running".into(),
+        };
+        let mut facts: Vec<Div> = Vec::new();
+        for status in &snapshot.dimensions {
+            let label = status.kind.label();
+            if let Some(error) = &status.error {
+                facts.push(controls::attention(format!("{label}: {error}"), theme));
+            } else if let Some(state) = &status.state {
+                let text = format!("{label} {}", state.value);
+                facts.push(if state.engaged {
+                    div()
+                        .text_size(type_size::SECONDARY)
+                        .line_height(px(16.))
+                        .text_color(theme.brass)
+                        .child(text)
+                } else {
+                    controls::secondary(text, theme)
+                });
+            }
+        }
+        if let Some(error) = &snapshot.config_error {
+            facts.push(controls::attention(
+                format!("The config file has a problem: {error}"),
+                theme,
+            ));
+        }
+        div()
+            .id("status")
+            .role(gpui::Role::Status)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(12.))
+            .min_h(px(36.))
+            .px(px(16.))
+            .py(px(8.))
+            .border_t_1()
+            .border_color(theme.hairline)
+            .child(mark("status-mark", state, 16., theme, cx))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(type_size::SECONDARY)
+                    .line_height(px(16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text)
+                    .child(headline),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_x(px(16.))
+                    .gap_y(px(2.))
+                    .children(facts),
+            )
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = super::theme(window, cx);
+        let font = Fonts::global(cx).ui.clone();
+        let snapshot = Live::get(cx).snapshot.clone();
+
+        let page: AnyElement = match self.page.clone() {
+            Page::Game(key) => match self.game(&key).cloned() {
+                Some(game) => self.render_game(&game, &theme, cx),
+                None => controls::nothing(),
+            },
+            Page::Add => self.render_add(&theme, cx),
+            Page::Desktop => self.render_desktop(&theme, cx),
+            Page::General => self.render_general(&theme, cx),
+        };
+
+        div()
+            .id("settings")
+            .track_focus(&self.root_focus)
+            .key_context("LatchSettings")
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(theme.root_fill())
+            .font_family(font)
+            .text_size(type_size::BODY)
+            .text_color(theme.text)
+            .child(Self::render_titlebar(&theme, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_rail(&theme, window, cx))
+                    .child(
+                        div()
+                            .id("pane")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .max_w(px(640.))
+                                    .px(space::WINDOW_PAD)
+                                    .pt(px(8.))
+                                    .pb(space::WINDOW_PAD)
+                                    .child(page),
+                            ),
+                    ),
+            )
+            .child(Self::render_status(&snapshot, &theme, cx))
+    }
+}

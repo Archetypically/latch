@@ -1,0 +1,240 @@
+//! Design tokens from `docs/DESIGN.md`, for light and dark.
+//!
+//! Every color and size the windows use comes from here. A view builds a
+//! [`Theme`] from `window.appearance()` at the top of `render`, so a system
+//! theme change re-renders in the new palette.
+
+use gpui::{App, Global, Hsla, Pixels, SharedString, WindowAppearance, hsla, px, rgb};
+
+/// The palette for one appearance.
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    pub dark: bool,
+    /// Mica is behind the window, so the root paints nothing.
+    pub mica: bool,
+    pub background: Hsla,
+    /// Raised surfaces that must be opaque: dropdown lists.
+    pub surface: Hsla,
+    /// The content pane over Mica: a light wash, or the surface without Mica.
+    pub text: Hsla,
+    pub text_secondary: Hsla,
+    /// Disabled labels: secondary text at reduced opacity.
+    pub text_disabled: Hsla,
+    pub hairline: Hsla,
+    /// Input and control outlines. Stronger than the hairline so a field's
+    /// edge keeps 3:1 against the pane.
+    pub control_border: Hsla,
+    pub hover: Hsla,
+    pub selected: Hsla,
+    /// Pressed controls: one step past selected.
+    pub pressed: Hsla,
+    pub brass: Hsla,
+    pub brass_fill: Hsla,
+    pub attention: Hsla,
+    /// The 1 px focus ring: secondary text, like smolcast.
+    pub focus: Hsla,
+    /// Text selection in fields.
+    pub selection: Hsla,
+    pub shadow: Hsla,
+    /// The Windows close button's hover fill.
+    pub close_hover: Hsla,
+}
+
+fn hex(value: u32) -> Hsla {
+    rgb(value).into()
+}
+
+fn white(alpha: f32) -> Hsla {
+    hsla(0., 0., 1., alpha)
+}
+
+fn black(alpha: f32) -> Hsla {
+    hsla(0., 0., 0., alpha)
+}
+
+impl Theme {
+    pub fn new(appearance: WindowAppearance, mica: bool) -> Self {
+        match appearance {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(mica),
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Self::light(mica),
+        }
+    }
+
+    fn dark(mica: bool) -> Self {
+        let brass = hex(0x00D4_AD62);
+        let surface = hex(0x001F_1F1E);
+        let text_secondary = hex(0x009A_9A96);
+        Self {
+            dark: true,
+            mica,
+            background: hex(0x0016_1616),
+            surface,
+            text: hex(0x00EC_ECEA),
+            text_secondary,
+            text_disabled: text_secondary.opacity(0.55),
+            hairline: white(0.09),
+            control_border: white(0.16),
+            hover: white(0.05),
+            selected: white(0.08),
+            pressed: white(0.11),
+            brass,
+            brass_fill: brass.opacity(0.16),
+            attention: hex(0x00F0_7060),
+            focus: text_secondary,
+            selection: white(0.18),
+            shadow: black(0.40),
+            close_hover: hex(0x00C4_2B1C),
+        }
+    }
+
+    fn light(mica: bool) -> Self {
+        let brass = hex(0x008C_6A2C);
+        let surface = hex(0x00FF_FFFF);
+        let text_secondary = hex(0x0062_625E);
+        Self {
+            dark: false,
+            mica,
+            background: hex(0x00F7_F7F5),
+            surface,
+            text: hex(0x001A_1A19),
+            text_secondary,
+            text_disabled: text_secondary.opacity(0.55),
+            hairline: black(0.09),
+            control_border: black(0.16),
+            hover: black(0.04),
+            selected: black(0.06),
+            pressed: black(0.09),
+            brass,
+            brass_fill: brass.opacity(0.14),
+            attention: hex(0x00C2_410C),
+            focus: text_secondary,
+            selection: black(0.14),
+            shadow: black(0.14),
+            close_hover: hex(0x00C4_2B1C),
+        }
+    }
+
+    /// What the window root paints: nothing over Mica.
+    pub fn root_fill(&self) -> Hsla {
+        if self.mica {
+            gpui::transparent_black()
+        } else {
+            self.background
+        }
+    }
+}
+
+/// Type sizes (DESIGN.md: title 20, section 14 semibold, body 14, secondary 12).
+pub mod size {
+    use gpui::{Pixels, px};
+
+    pub const TITLE: Pixels = px(20.);
+    pub const BODY: Pixels = px(14.);
+    pub const SECONDARY: Pixels = px(12.);
+    /// Caption glyphs in Segoe Fluent Icons.
+    pub const GLYPH: Pixels = px(10.);
+    /// Glyphs beside body text.
+    pub const ICON: Pixels = px(12.);
+}
+
+/// Space and shape on the 4 px grid.
+pub mod space {
+    use gpui::{Pixels, px};
+
+    pub const WINDOW_PAD: Pixels = px(24.);
+    pub const SECTION_GAP: Pixels = px(24.);
+    pub const ROW: Pixels = px(40.);
+    pub const CONTROL: Pixels = px(32.);
+    pub const RADIUS_CONTROL: Pixels = px(6.);
+    pub const RADIUS_CHIP: Pixels = px(4.);
+}
+
+/// Motion (DESIGN.md): the throw and everything else.
+pub mod motion {
+    use std::time::Duration;
+
+    pub const THROW: Duration = Duration::from_millis(180);
+    pub const RELEASE: Duration = Duration::from_millis(220);
+}
+
+/// `cubic-bezier(x1, y1, x2, y2)` as an easing function of normalized time.
+pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 {
+    move |t: f32| {
+        let t = t.clamp(0., 1.);
+        // Solve x(s) = t for s with Newton's method, then return y(s).
+        let curve = |a: f32, b: f32, s: f32| {
+            let inv = 1. - s;
+            3. * inv * inv * s * a + 3. * inv * s * s * b + s * s * s
+        };
+        let slope = |a: f32, b: f32, s: f32| {
+            let inv = 1. - s;
+            3. * inv * inv * a + 6. * inv * s * (b - a) + 3. * s * s * (1. - b)
+        };
+        let mut s = t;
+        for _ in 0..8 {
+            let dx = slope(x1, x2, s);
+            if dx.abs() < 1e-5 {
+                break;
+            }
+            s = (s - (curve(x1, x2, s) - t) / dx).clamp(0., 1.);
+        }
+        curve(y1, y2, s)
+    }
+}
+
+/// The DESIGN.md curve, `cubic-bezier(0.2, 0, 0, 1)`.
+pub fn standard_curve() -> impl Fn(f32) -> f32 {
+    cubic_bezier(0.2, 0., 0., 1.)
+}
+
+/// The font families found on this machine, resolved once in `init`.
+#[derive(Debug, Clone)]
+pub struct Fonts {
+    pub ui: SharedString,
+    pub mono: SharedString,
+    /// Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on 10.
+    pub icons: SharedString,
+}
+
+impl Global for Fonts {}
+
+impl Fonts {
+    /// Pick the first installed family of each stack in DESIGN.md.
+    pub fn resolve(cx: &App) -> Self {
+        let installed = cx.text_system().all_font_names();
+        let pick = |stack: &[&'static str]| -> SharedString {
+            stack
+                .iter()
+                .find(|family| installed.iter().any(|name| name == *family))
+                .or_else(|| stack.last())
+                .map_or_else(|| SharedString::new_static("Segoe UI"), |f| (*f).into())
+        };
+        Self {
+            ui: pick(&["Segoe UI Variable", "Segoe UI Variable Text", "Segoe UI"]),
+            mono: pick(&["Cascadia Mono", "Consolas"]),
+            icons: pick(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]),
+        }
+    }
+
+    pub fn global(cx: &App) -> &Self {
+        cx.global::<Self>()
+    }
+}
+
+/// Segoe Fluent Icons code points.
+pub mod glyph {
+    pub const CHEVRON_DOWN: &str = "\u{E70D}";
+    pub const CHECK: &str = "\u{E73E}";
+    pub const ADD: &str = "\u{E710}";
+    pub const MINIMIZE: &str = "\u{E921}";
+    pub const MAXIMIZE: &str = "\u{E922}";
+    pub const RESTORE: &str = "\u{E923}";
+    pub const CLOSE: &str = "\u{E8BB}";
+}
+
+/// Width of the settings rail.
+pub const RAIL_WIDTH: Pixels = px(232.);
+/// The flyout's logical width.
+pub const FLYOUT_WIDTH: Pixels = px(320.);
+/// Height of the app-drawn title bar.
+pub const TITLEBAR: Pixels = px(32.);

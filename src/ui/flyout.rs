@@ -1,0 +1,350 @@
+//! The tray flyout: a small Mica panel above the tray icon with the live
+//! state and the actions from the tray menu. It closes when it loses focus
+//! or on Escape.
+
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, Context, FocusHandle, FontWeight, KeyDownEvent, Pixels, SharedString, Size, Subscription,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
+    prelude::*, px, size,
+};
+
+use super::controls;
+use super::mark::{MarkState, mark};
+use super::platform::{self, Anchor};
+use super::theme::{FLYOUT_WIDTH, Theme, size as type_size, space};
+use super::{FocusNext, FocusPrevious, Live, Windows};
+use crate::core::dimension::DimensionKind;
+use crate::core::state::{Command, DimensionStatus, IconState, Snapshot};
+
+/// A tray click this soon after the flyout closed itself is the click that
+/// closed it.
+pub const REOPEN_GUARD: Duration = Duration::from_millis(300);
+
+/// First guess at the height; the window fits its content on first paint.
+const INITIAL_HEIGHT: Pixels = px(360.);
+const PAD: Pixels = px(16.);
+
+pub fn open(cx: &mut App, anchor: Option<Anchor>) {
+    let (bounds, display_id) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, INITIAL_HEIGHT, cx);
+    let mica = Live::get(cx).mica;
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: true,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        display_id,
+        window_background: if mica {
+            WindowBackgroundAppearance::MicaBackdrop
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
+        ..Default::default()
+    };
+    let task = cx.open_window(options, move |window, cx| {
+        platform::round_corners(window);
+        window.activate_window();
+        cx.new(|cx| FlyoutView::new(anchor, window, cx))
+    });
+    cx.spawn(async move |cx| match task.await {
+        Ok(handle) => cx.update(|cx| cx.global_mut::<Windows>().flyout = Some(handle)),
+        Err(e) => log::warn!("could not open the flyout: {e}"),
+    })
+    .detach();
+}
+
+/// Close the flyout if it is open.
+pub fn close(cx: &mut App) {
+    let windows = cx.global_mut::<Windows>();
+    let Some(handle) = windows.flyout.take() else {
+        return;
+    };
+    windows.flyout_closed = Some(Instant::now());
+    let _ = handle.update(cx, |_, window, _| window.remove_window());
+}
+
+pub struct FlyoutView {
+    focus: FocusHandle,
+    anchor: Option<Anchor>,
+    /// The content size the window was last fitted to.
+    fitted: Option<Size<Pixels>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl FlyoutView {
+    fn new(anchor: Option<Anchor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let subscriptions = vec![
+            cx.observe_global::<Live>(|_, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    // A window cannot remove itself while it is updating.
+                    cx.defer(close);
+                }
+            }),
+        ];
+        Self {
+            focus,
+            anchor,
+            fitted: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    #[allow(clippy::unused_self)] // cx.listener needs a method that takes &mut self
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => cx.defer(close),
+            "down" => window.focus_next(cx),
+            "up" => window.focus_prev(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Run `command` and keep the flyout open to show the result.
+    fn send(command: Command, cx: &App) {
+        Live::get(cx).services.send(command);
+    }
+
+    fn header(snapshot: &Snapshot, theme: &Theme, cx: &App) -> impl IntoElement {
+        let state = MarkState {
+            engaged: snapshot.active.is_some(),
+            attention: snapshot.icon_state() == IconState::Attention,
+        };
+        let (title, detail): (SharedString, SharedString) =
+            match (&snapshot.active, snapshot.paused) {
+                (_, true) => ("Paused".into(), "Nothing engages until you resume.".into()),
+                (Some(game), false) => (
+                    format!("{} engaged", game.name).into(),
+                    "Its settings hold until the game closes.".into(),
+                ),
+                (None, false) => (
+                    "No game running".into(),
+                    "Latch engages when a configured game starts.".into(),
+                ),
+            };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(mark("flyout-mark", state, 24., theme, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(type_size::BODY)
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(title),
+                    )
+                    .child(controls::secondary(detail, theme)),
+            )
+    }
+
+    fn dimension_row(status: &DimensionStatus, theme: &Theme) -> impl IntoElement {
+        let (value, detail): (SharedString, Option<SharedString>) = match &status.state {
+            Some(state) => (
+                state.value.clone().into(),
+                state.detail.clone().map(Into::into),
+            ),
+            None => ("Unknown".into(), None),
+        };
+        let engaged = status.state.as_ref().is_some_and(|s| s.engaged);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .py(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_size(type_size::BODY)
+                            .text_color(theme.text_secondary)
+                            .child(status.kind.label()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(8.))
+                            .min_w_0()
+                            .when_some(detail, |d, detail| {
+                                d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(type_size::SECONDARY)
+                                        .text_color(theme.text_secondary)
+                                        .child(detail),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(type_size::BODY)
+                                    .text_color(if engaged { theme.brass } else { theme.text })
+                                    .child(value),
+                            ),
+                    ),
+            )
+            .when_some(status.error.clone(), |d, error| {
+                d.child(controls::attention(error, theme))
+            })
+    }
+
+    fn action(
+        id: &'static str,
+        label: impl Into<SharedString>,
+        theme: &Theme,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let theme = *theme;
+        let label = label.into();
+        div()
+            .id(id)
+            .role(gpui::Role::MenuItem)
+            .aria_label(label.clone())
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .h(px(36.))
+            .px(px(10.))
+            .rounded(space::RADIUS_CONTROL)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .text_size(type_size::BODY)
+            .text_color(theme.text)
+            .cursor_pointer()
+            .hover(move |s| s.bg(theme.hover))
+            .active(move |s| s.bg(theme.pressed))
+            .focus_visible(move |s| s.border_color(theme.focus))
+            .child(label)
+            .on_click(move |_, window, cx| on_click(window, cx))
+    }
+}
+
+impl Render for FlyoutView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = super::theme(window, cx);
+        let live = Live::get(cx);
+        let snapshot = live.snapshot.clone();
+        let fonts = super::theme::Fonts::global(cx).ui.clone();
+
+        let hdr_on = snapshot
+            .dimension(DimensionKind::Hdr)
+            .and_then(|d| d.state.as_ref())
+            .is_some_and(|s| s.value.eq_ignore_ascii_case("on"));
+        let paused = snapshot.paused;
+        let hairline = || div().h(px(1.)).my(px(8.)).bg(theme.hairline);
+
+        let anchor = self.anchor;
+        let fitted = self.fitted;
+        let entity = cx.entity().downgrade();
+
+        div()
+            .id("flyout")
+            .track_focus(&self.focus)
+            .key_context("LatchFlyout")
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
+            .size_full()
+            .bg(theme.root_fill())
+            .font_family(fonts)
+            .text_color(theme.text)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .p(PAD)
+                    .child(Self::header(&snapshot, &theme, cx))
+                    .child(hairline())
+                    .children(
+                        snapshot
+                            .dimensions
+                            .iter()
+                            .map(|status| Self::dimension_row(status, &theme)),
+                    )
+                    .when_some(snapshot.config_error.clone(), |d, error| {
+                        d.child(div().py(px(8.)).child(controls::attention(
+                            format!("The config file has a problem: {error}"),
+                            &theme,
+                        )))
+                    })
+                    .child(hairline())
+                    .child(Self::action(
+                        "hdr",
+                        if hdr_on {
+                            "Turn HDR off"
+                        } else {
+                            "Turn HDR on"
+                        },
+                        &theme,
+                        move |_, cx| Self::send(Command::ForceHdr(!hdr_on), cx),
+                    ))
+                    .child(Self::action("reapply", "Re-apply", &theme, |_, cx| {
+                        Self::send(Command::Reapply, cx);
+                    }))
+                    .child(Self::action("release", "Release all", &theme, |_, cx| {
+                        Self::send(Command::ReleaseAll, cx);
+                    }))
+                    .child(Self::action(
+                        "pause",
+                        if paused { "Resume" } else { "Pause" },
+                        &theme,
+                        move |_, cx| Self::send(Command::SetPaused(!paused), cx),
+                    ))
+                    .child(hairline())
+                    .child(Self::action("settings", "Settings…", &theme, |_, cx| {
+                        cx.defer(|cx| {
+                            close(cx);
+                            super::open_settings(cx);
+                        });
+                    }))
+                    .child(Self::action("quit", "Quit Latch", &theme, |_, cx| {
+                        Live::get(cx).services.quit();
+                    }))
+                    // Fit the window to the content, keeping it by the tray.
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                let content = size(FLYOUT_WIDTH, bounds.size.height.ceil());
+                                if fitted
+                                    .is_some_and(|f| (f.height - content.height).abs() < px(1.))
+                                {
+                                    return;
+                                }
+                                let entity = entity.clone();
+                                window.on_next_frame(move |window, cx| {
+                                    platform::fit_flyout(window, anchor, content);
+                                    let _ =
+                                        entity.update(cx, |this, _| this.fitted = Some(content));
+                                });
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
+    }
+}
