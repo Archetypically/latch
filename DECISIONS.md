@@ -189,6 +189,97 @@ Built overnight Thursday, December 17th into Friday, December 18th, 2026.
 - **Download links to `releases/latest`**, not straight to `latch.exe`.
 - **`og.png` uses Inter Display** because Segoe isn't available on Linux.
 
+## Skills pass (Friday morning, December 18th)
+
+You asked whether the first pass used your four skills. Honest answer, per
+skill, then what the second pass changed. Full per-folder ledgers, including
+every skill judged not applicable and why: `docs/skills-ledger-app.md` and
+`docs/skills-ledger-site.md`.
+
+| Skill | First pass | Second pass |
+| --- | --- | --- |
+| Hallmark | **Site only.** Its Floor and sloplint ran; the finish review was skipped. Not applied to the app. | Site: Floor and gates re-run (0 FAIL, 0 WARN), hero and finish reviews done. App: its craft, states, microinteractions and dark-mode references used as checklists. |
+| unslop | **Loosely.** DESIGN.md points to it and briefs said to use it; no word-by-word audit was recorded. | Every user-facing string in the app, tray, toasts, errors and site audited and fixed. |
+| Jakub Krehel | **Loosely.** Briefs named it; no audit was recorded and some skills (state-machine, break, viewport-audit) were not read. | All 17 folders read and applied to both app and site. |
+| Emil Kowalski | **No.** The brief pointed at his README and cheatsheets, not `skills/*`, so the skills themselves were never read. | All 23 folders read and applied to both, with a dedicated motion pass on the app. |
+
+### What each changed
+
+- **Emil, app:** the flyout now arrives from the taskbar edge (160 ms
+  ease-out, content fade plus 6 px travel). Switches slide on a critically
+  damped spring, only when you toggle them, and can be reversed mid-slide.
+  The bolt throw is interruptible: a release mid-throw turns around from where
+  the bolt is instead of jumping. Dropdowns fade and drop 4 px when opened by
+  pointer, instantly from the keyboard. Nothing animates on hover, on close or
+  on a config reload. Rejected as decoration: a sliding segmented indicator,
+  crossfades on value changes, row staggers.
+- **Emil, site:** reduced motion now removes only movement and keeps the
+  fades. No controls appear late or shift on load. One press scale (0.96)
+  everywhere.
+- **Jakub, app:** pressed state on switches; a focused field no longer dims its
+  ring on hover; selected segments no longer go bold, which shifted their
+  neighbours; "Add game" is never greyed out and explains itself when empty;
+  Escape takes back a pending Remove; one word per action across tray and
+  flyout.
+- **Jakub, site:** 44 px targets on touch, hover styles only with a mouse,
+  high-contrast mode support for the switch, a width-stable copy button that
+  is announced to screen readers, narrow-screen fixes for the table and the
+  hero flyout.
+- **unslop:** toasts read "Overwatch engaged" / "Overwatch released"; errors
+  stop naming their source twice; config errors are now one line with the
+  reason ("line 3: expected a boolean") instead of a TOML dump or a bare line
+  number; tooltip "Click for details."; no parentheses in menu labels.
+- **Hallmark:** drove the site's finish fixes and the app's state inventory.
+
+### Web rules translated to gpui
+
+`prefers-reduced-motion` → Windows "Animation effects" via gpui's
+reduce-motion flag. `:focus-visible` → gpui focus rings on a transparent
+border so nothing shifts. Hit areas → minimum control bounds (32 to 40 px
+rows, a 46 × 26 switch). CSS transitions → `with_spring` for the switch and
+change-counter-keyed `with_animation` for one-shot entrances. `aria-disabled`
+→ a disabled control drops its tab stop and dims. Layout shift → fixed sizes,
+relative offsets for every animation.
+
+### What gpui could not express
+
+- **Press scale** (`scale(0.97)`): gpui cannot transform a div; pressed fills
+  stand in.
+- **Window-level motion:** gpui cannot animate a window or its Mica backdrop,
+  so the flyout's panel appears at once and only its content travels. Needs a
+  feel check on Windows.
+- **Fades under reduced motion:** gpui's flag skips the whole animation, so
+  reduced motion also drops the 120 to 160 ms fades that Emil would keep.
+
+### Rules not followed, for your call
+
+- **Release 220 ms vs throw 180 ms.** Emil says exits should be faster;
+  DESIGN.md says the release is the slower, deliberate un-latch. Kept
+  DESIGN.md. If you disagree: release ≤ 180 ms in `theme.rs` and `tokens.css`.
+- **Flyout at 160 ms and the switch spring (about 150 ms)** go past
+  DESIGN.md's "everything else 120 ms". If you disagree: 120 ms.
+- **Field and quiet-button borders are about 1.6:1**, short of Jakub's 3:1
+  for control boundaries. Raising them makes inputs visibly heavier. If you
+  disagree: lift the 16% border token.
+- **The filled button's keyboard focus is weak** (border colour change only).
+  A proper outer ring needs a shadow ring I could not check renders.
+- **Keyboard-opened flyout also animates**, because the tray reports clicks
+  and keys as one event. If you disagree: pass a keyboard flag from the tray.
+- **Site: section links hide below 640 px** with no menu; a menu would be new
+  design. **Older browsers without `light-dark()` stay light.** **Curly
+  quotes** win over unslop's straight-quote rule in rendered text.
+- **Site: micro motion stays at 120 ms**, not Jakub's 150 ms press.
+
+### Review of the polish
+
+A separate Opus reviewer for each surface found 16 issues; all but one were
+fixed. The serious ones: the site's theme switch injected a `<style>` that its
+own CSP blocks; config errors had lost their reason; the "Add game" hint never
+cleared; the site's SVG mark would render black under the page CSP; the hero
+flyout overflowed at 320 px. Not acted on: if `app.js` fails to load, the
+theme and Copy buttons show but do nothing (making them appear late would
+bring back the layout shift).
+
 ## Review findings not acted on
 
 An independent Opus reviewer (not the authors) reviewed each area. 31
