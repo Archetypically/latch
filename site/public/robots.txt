@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://latch.evanlee.engineer/sitemap.xml

@@ -1,0 +1,936 @@
+/* Hallmark · shape: a short project page, hero then five sections · genre: modern-minimal · theme: custom · system: locked, docs/DESIGN.md · job: try · idea: "the page is a latch: idle until a game starts, then the bolt throws" · vibe: "quiet, precise, mechanical, good hardware"
+ * paper: #f7f7f5 / #161616 (DESIGN.md) · accent: brass #8c6a2c / #d4ad62, engaged state only · display: Segoe UI Variable Display, system stack · body: Segoe UI Variable Text, system stack · hero: Stage, the head and download on the left, the simulated tray flyout on the right · nav: edge-aligned, the wordmark and four links with a theme toggle · footer: one row, the wordmark, the licence line and four project links · imagery: the product built, since the app has never run · signature: the throw, a switch that starts a pretend Overwatch and seats the bolt
+ * axes: light-dark/grotesk/warm · posture: restrained · contrast: pass, computed from tokens · fold: estimated, not rendered (no browser here) · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: P, a utility has little to argue; the page argues for doing less, shown by a switch and four rules rather than feature tiles. Cut to earn R5: a visible toast line under the flyout, a pixel grid behind the big marks */
+/* Hallmark · waive 26b · no form control can be disabled and nothing carries aria-disabled · the one input, the Overwatch switch, is always live, so no disabled state is drawn */
+/* Hallmark · dismissed 3 · .states is the idle, engaged and attention marks of one tray icon, not icon tiles; three equal columns because the three states are peers */
+/* Hallmark · dismissed 25 · .states p is a one-sentence caption under each tray mark, 30ch, inside the 28ch caption allowance */
+
+/* Latch's site carries the app's own tokens (tokens.css, from docs/DESIGN.md).
+   Neutrals carry everything; brass appears only where something is engaged. */
+
+/* Base ------------------------------------------------------------------ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+html {
+  scrollbar-color: var(--color-muted) var(--color-paper);
+  scroll-padding-top: var(--space-lg);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--text-md);
+  line-height: 1.6;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--color-ink);
+}
+
+::selection {
+  background: var(--color-selected);
+  color: var(--color-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+a {
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: var(--color-muted);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+dl,
+dd,
+ol,
+ul,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+svg {
+  display: block;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.container {
+  width: 100%;
+  max-width: var(--container);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  left: var(--space-md);
+  top: var(--space-md);
+  z-index: 300;
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-control);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip:focus-visible {
+  transform: none;
+}
+
+/* The mark: keeper and bolt, from latch.svg ------------------------------ */
+
+.mark {
+  flex-shrink: 0;
+  color: var(--color-ink);
+  overflow: visible;
+}
+
+.mark .bolt {
+  transition:
+    transform var(--dur-release) var(--ease-latch),
+    color var(--dur-micro) var(--ease-latch);
+}
+
+.mark .attention {
+  color: var(--color-attention);
+}
+
+/* Engaged: the bolt is thrown into the keeper and takes the brass. The
+   transition on the engaged rule times the throw; the base rule times the
+   release. */
+.is-engaged .mark .bolt,
+.demo:has(#game:checked) .demo-mark .bolt,
+body:has(#game:checked) .topbar .mark .bolt {
+  color: var(--color-brass);
+  transform: translateX(var(--throw));
+  transition:
+    transform var(--dur-throw) var(--ease-latch),
+    color var(--dur-micro) var(--ease-latch) var(--dur-throw);
+}
+
+/* The keeper takes the bolt's arrival: half a unit, once, as it seats. */
+.demo:has(#game:checked) .demo-mark .keeper {
+  animation: seat var(--dur-micro) var(--ease-latch) calc(var(--dur-throw) - 20ms);
+}
+
+@keyframes seat {
+  50% {
+    transform: translateX(0.4px);
+  }
+}
+
+/* Top bar ---------------------------------------------------------------- */
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-lg);
+  min-height: 72px;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 44px;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.wordmark .mark {
+  width: 24px;
+  height: 24px;
+}
+
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font-size: var(--text-sm);
+}
+
+.topnav a,
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 var(--space-sm);
+  border-radius: var(--radius-control);
+  color: var(--color-muted);
+  text-decoration: none;
+  transition:
+    color var(--dur-micro) var(--ease-latch),
+    background-color var(--dur-micro) var(--ease-latch);
+}
+
+.topnav a:hover,
+.theme-toggle:hover {
+  color: var(--color-ink);
+  background: var(--color-hover);
+}
+
+.topnav a:active,
+.theme-toggle:active {
+  background: var(--color-selected);
+}
+
+.theme-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-sun,
+:root[data-effective-theme="dark"] .icon-moon {
+  display: none;
+}
+
+:root[data-effective-theme="dark"] .icon-sun {
+  display: block;
+}
+
+/* Hero ------------------------------------------------------------------- */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  align-items: center;
+  gap: var(--space-2xl);
+  padding-block: var(--space-3xl) var(--space-4xl);
+}
+
+h1 {
+  max-width: 13ch;
+  font-size: var(--text-display);
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+}
+
+.lead {
+  max-width: 34ch;
+  margin-top: var(--space-lg);
+  color: var(--color-muted);
+  font-size: var(--text-lead);
+  line-height: 1.5;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-lg);
+  margin-top: var(--space-xl);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 var(--space-lg);
+  border: 1px solid var(--color-ink);
+  border-radius: var(--radius-control);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    opacity var(--dur-micro) var(--ease-latch),
+    transform var(--dur-micro) var(--ease-latch);
+}
+
+.btn:hover {
+  opacity: 0.88;
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  text-decoration-line: underline;
+  text-decoration-color: var(--color-rule);
+  transition: text-decoration-color var(--dur-micro) var(--ease-latch);
+}
+
+.link:hover {
+  text-decoration-color: var(--color-ink);
+}
+
+/* The simulated flyout: the product built at full size, because the app has
+   never run and there is nothing to capture yet. */
+.demo {
+  overflow: visible;
+  background: none;
+}
+
+.flyout {
+  padding: var(--space-lg);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-window);
+  background: var(--color-paper-2);
+}
+
+.flyout-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding-bottom: var(--space-lg);
+}
+
+.demo-mark {
+  width: 64px;
+  height: 64px;
+}
+
+.flyout-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.chip {
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--radius-chip);
+  background: var(--color-brass-fill);
+  color: var(--color-chip-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dims {
+  border-top: 1px solid var(--color-rule);
+}
+
+.dim {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-height: var(--row);
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.dim dt {
+  color: var(--color-muted);
+}
+
+.swap {
+  display: grid;
+  justify-items: end;
+}
+
+/* Idle and engaged labels share one grid cell and cross over. The hidden one
+   is visibility: hidden, so a screen reader hears only the current value.
+   Both are visible by default; the switch's state decides which one hides. */
+.flyout-title > span,
+.swap > span {
+  grid-area: 1 / 1;
+}
+
+.when-idle,
+.when-engaged {
+  transition:
+    opacity var(--dur-micro) var(--ease-latch),
+    transform var(--dur-micro) var(--ease-latch),
+    visibility 0s;
+}
+
+.swap .when-engaged {
+  color: var(--color-brass);
+}
+
+/* A label going hidden keeps visibility until its fade ends. */
+.demo:has(#game:not(:checked)) .when-engaged,
+.demo:has(#game:checked) .when-idle {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-micro) var(--ease-latch),
+    transform var(--dur-micro) var(--ease-latch),
+    visibility 0s linear var(--dur-micro);
+}
+
+.demo:has(#game:not(:checked)) .when-engaged {
+  transform: translateY(4px);
+}
+
+.demo:has(#game:checked) .when-idle {
+  transform: translateY(-4px);
+}
+
+/* On engage, each setting changes after the bolt lands, one after the other,
+   the way the app engages each dimension in turn. */
+.demo:has(#game:checked) .when-engaged {
+  transition:
+    opacity var(--dur-micro) var(--ease-latch) var(--delay, var(--dur-throw)),
+    transform var(--dur-micro) var(--ease-latch) var(--delay, var(--dur-throw)),
+    visibility 0s linear var(--delay, var(--dur-throw));
+}
+
+.demo:has(#game:checked) .dim + .dim .when-engaged {
+  --delay: calc(var(--dur-throw) + 80ms);
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  margin-top: var(--space-md);
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.switch-track {
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 22px;
+  border: 1px solid var(--color-muted);
+  border-radius: 11px;
+  transition: background-color var(--dur-micro) var(--ease-latch);
+}
+
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-muted);
+  transition:
+    transform var(--dur-micro) var(--ease-latch),
+    background-color var(--dur-micro) var(--ease-latch);
+}
+
+.switch:hover .switch-track {
+  background: var(--color-hover);
+}
+
+.switch input:checked + .switch-track {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+}
+
+.switch input:checked + .switch-track::after {
+  background: var(--color-paper-2);
+  transform: translateX(18px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+.switch code {
+  font-size: 0.875em;
+}
+
+.demo figcaption {
+  margin-top: var(--space-sm);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+/* Sections --------------------------------------------------------------- */
+
+.section {
+  padding-block: var(--space-3xl);
+  border-top: 1px solid var(--color-rule);
+}
+
+h2 {
+  max-width: 24ch;
+  font-size: var(--text-section);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+h3 {
+  font-size: var(--text-md);
+  line-height: 1.4;
+}
+
+.note {
+  margin-top: var(--space-lg);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--space-2xl);
+  align-items: start;
+}
+
+/* What changes: a before and after. */
+.changes {
+  width: 100%;
+  margin-top: var(--space-xl);
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.changes th,
+.changes td {
+  padding: var(--space-md) var(--space-md) var(--space-md) 0;
+  border-bottom: 1px solid var(--color-rule);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.changes thead th {
+  padding-top: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.changes tbody th {
+  width: 44%;
+  font-weight: 400;
+}
+
+.changes td {
+  font-size: 1.25rem;
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+.changes td.engaged {
+  color: var(--color-brass);
+}
+
+/* The rules: a definition list. */
+.rules {
+  display: grid;
+}
+
+.rules > div {
+  padding-block: var(--space-md);
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.rules > div:first-child {
+  padding-top: 0;
+}
+
+.rules dt,
+.faq dt {
+  font-weight: 600;
+}
+
+.rules dd,
+.faq dd {
+  max-width: 60ch;
+  margin-top: var(--space-2xs);
+  color: var(--color-muted);
+}
+
+/* The three icon states, each at 6x beside its real 16 px size. */
+.states {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: var(--space-xl);
+  list-style: none;
+}
+
+.states li {
+  padding-inline: var(--space-lg);
+  border-left: 1px solid var(--color-rule);
+}
+
+.states li:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.states li:last-child {
+  padding-right: 0;
+}
+
+.state-marks {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-lg);
+  margin-bottom: var(--space-lg);
+}
+
+.mark.big {
+  width: 96px;
+  height: 96px;
+}
+
+.mark.actual {
+  width: 16px;
+  height: 16px;
+}
+
+.states p {
+  max-width: 30ch;
+  margin-top: var(--space-2xs);
+  color: var(--color-muted);
+}
+
+/* Config: one file. */
+.config-copy p {
+  max-width: 48ch;
+  margin-top: var(--space-md);
+  color: var(--color-muted);
+}
+
+.config-copy p:first-of-type {
+  margin-top: var(--space-lg);
+}
+
+.code {
+  min-width: 0;
+  border-radius: var(--radius-window);
+  background: var(--color-selected);
+}
+
+.code figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-height: 48px;
+  padding: var(--space-2xs) var(--space-xs) var(--space-2xs) var(--space-lg);
+  border-bottom: 1px solid var(--color-rule);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.code figcaption code {
+  overflow-wrap: anywhere;
+}
+
+.copy {
+  min-height: var(--control);
+  min-width: 64px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-latch),
+    transform var(--dur-micro) var(--ease-latch);
+}
+
+.copy:hover {
+  background: var(--color-hover);
+}
+
+.copy:active {
+  transform: scale(0.97);
+}
+
+.code pre {
+  margin: 0;
+  padding: var(--space-lg);
+  overflow-x: auto;
+  font-size: 0.875rem;
+  line-height: 1.7;
+  tab-size: 2;
+}
+
+.c-sec {
+  font-weight: 700;
+}
+
+.c-com {
+  color: var(--color-muted);
+}
+
+/* Install and questions. */
+.install-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--space-2xl);
+  margin-top: var(--space-xl);
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-lg);
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  display: grid;
+  grid-template-columns: var(--space-xl) minmax(0, 1fr);
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  color: var(--color-muted);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.faq {
+  display: grid;
+}
+
+.faq > div {
+  padding-block: var(--space-md);
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.faq > div:first-child {
+  padding-top: 0;
+}
+
+/* Footer ----------------------------------------------------------------- */
+
+.footer {
+  border-top: 1px solid var(--color-rule);
+}
+
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-lg);
+  padding-block: var(--space-xl);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.footer .wordmark {
+  color: var(--color-ink);
+  font-size: var(--text-md);
+}
+
+.footer .wordmark .mark {
+  width: 20px;
+  height: 20px;
+}
+
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-md);
+  margin-left: auto;
+}
+
+.footer-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  transition: color var(--dur-micro) var(--ease-latch);
+}
+
+.footer-links a:hover {
+  color: var(--color-ink);
+}
+
+/* The 404 page ----------------------------------------------------------- */
+
+.lost {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: var(--space-lg);
+  min-height: 70vh;
+  padding-block: var(--space-3xl);
+}
+
+.lost .mark {
+  width: 64px;
+  height: 64px;
+}
+
+/* Browsers without :has() show the idle state and no switch. */
+@supports not selector(:has(*)) {
+  .when-engaged,
+  .switch {
+    display: none;
+  }
+}
+
+/* Narrow screens --------------------------------------------------------- */
+
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 24px;
+  }
+
+  .hero,
+  .split,
+  .install-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero {
+    gap: var(--space-xl);
+    padding-block: var(--space-2xl) var(--space-3xl);
+  }
+
+  .split,
+  .install-grid {
+    gap: var(--space-xl);
+  }
+
+  .section {
+    padding-block: var(--space-2xl);
+  }
+}
+
+@media (max-width: 40rem) {
+  :root {
+    --gutter: 20px;
+  }
+
+  .topnav .nav-page {
+    display: none;
+  }
+
+  .states {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .states li,
+  .states li:first-child,
+  .states li:last-child {
+    padding: var(--space-lg) 0;
+    border-left: 0;
+    border-top: 1px solid var(--color-rule);
+  }
+
+  .states li:first-child {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .mark.big {
+    width: 64px;
+    height: 64px;
+  }
+
+  .changes tbody th {
+    width: auto;
+  }
+
+  .changes td {
+    font-size: 1.0625rem;
+  }
+
+  .footer-links {
+    margin-left: 0;
+  }
+}
+
+/* Reduced motion: every state still shows, without the slide. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
