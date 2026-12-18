@@ -4,6 +4,8 @@
 (() => {
   const root = document.documentElement;
   const dark = window.matchMedia("(prefers-color-scheme: dark)");
+  const themeColors = document.querySelectorAll('meta[name="theme-color"]');
+  const chrome = { light: "#f7f7f5", dark: "#161616" };
 
   // Theme toggle: flips between light and dark and remembers the choice.
   const toggle = document.querySelector(".theme-toggle");
@@ -11,25 +13,41 @@
   const paint = () => {
     const now = effective();
     root.dataset.effectiveTheme = now;
+    // A saved choice can differ from the system, so the browser bar follows
+    // the page rather than each meta tag's media query.
+    if (root.dataset.theme) {
+      themeColors.forEach((meta) => meta.setAttribute("content", chrome[now]));
+    }
     if (toggle) {
       toggle.querySelector(".visually-hidden").textContent =
         now === "dark" ? "Switch to light theme" : "Switch to dark theme";
     }
   };
+  // Every colour on the page changes at once, so per-element colour
+  // transitions would only make the switch arrive in pieces.
+  const withoutTransitions = (change) => {
+    const style = document.createElement("style");
+    style.textContent = "*,*::before,*::after{transition:none!important}";
+    document.head.append(style);
+    change();
+    void root.offsetHeight;
+    requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
+  };
   if (toggle) {
-    toggle.hidden = false;
     toggle.addEventListener("click", () => {
       const next = effective() === "dark" ? "light" : "dark";
-      root.dataset.theme = next;
+      withoutTransitions(() => {
+        root.dataset.theme = next;
+        paint();
+      });
       try {
         localStorage.setItem("theme", next);
       } catch {
         /* storage may be unavailable */
       }
-      paint();
     });
   }
-  dark.addEventListener("change", paint);
+  dark.addEventListener("change", () => withoutTransitions(paint));
   paint();
 
   // Hero simulation: announce each engage and release, the way the app's
@@ -44,23 +62,33 @@
     });
   }
 
-  // Copy the example config.
+  // Copy the example config. The three labels share one cell, so the button
+  // keeps the width of the longest and nothing beside it moves.
   const copy = document.querySelector(".copy");
+  const copyStatus = document.getElementById("copy-status");
   const example = document.getElementById("config-example");
-  if (copy && example && navigator.clipboard) {
-    copy.hidden = false;
+  if (copy && example) {
+    if (!navigator.clipboard) {
+      copy.hidden = true;
+      return;
+    }
     let timer;
     copy.addEventListener("click", async () => {
+      let state = "done";
       try {
         await navigator.clipboard.writeText(example.textContent);
-        copy.textContent = "Copied";
       } catch {
-        copy.textContent = "Copy failed";
+        state = "failed";
+      }
+      copy.dataset.state = state;
+      if (copyStatus) {
+        copyStatus.textContent = state === "done" ? "Config copied" : "Copy failed";
       }
       clearTimeout(timer);
       timer = setTimeout(() => {
-        copy.textContent = "Copy";
-      }, 1600);
+        copy.dataset.state = "idle";
+        if (copyStatus) copyStatus.textContent = "";
+      }, 2500);
     });
   }
 })();
