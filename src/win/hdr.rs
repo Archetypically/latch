@@ -52,7 +52,7 @@ const NO_HDR_DISPLAY: &str = "No HDR display";
 /// What a display looked like before the first engage, to restore on release.
 #[derive(Debug, Clone)]
 struct Remembered {
-    /// For logs only; the map key is the [`ffi::TargetId`].
+    /// For logs only; the map key is the [`ffi::TargetKey`].
     name: String,
     hdr_enabled: bool,
 }
@@ -62,7 +62,7 @@ struct Remembered {
 pub struct Hdr {
     /// `Some` while a game engage is in effect: each engaged display's state
     /// from before the first engage. Cleared by release.
-    prior: Option<HashMap<ffi::TargetId, Remembered>>,
+    prior: Option<HashMap<ffi::TargetKey, Remembered>>,
 }
 
 impl Hdr {
@@ -81,7 +81,7 @@ impl Hdr {
     fn remember(&mut self, selected: &[&ffi::Target]) {
         let prior = self.prior.get_or_insert_with(HashMap::new);
         for target in selected {
-            prior.entry(target.id).or_insert_with(|| {
+            prior.entry(target.key.clone()).or_insert_with(|| {
                 log::debug!(
                     "HDR: remembering {} as {}",
                     target.name,
@@ -124,15 +124,19 @@ impl Dimension for Hdr {
     }
 
     fn release(&mut self, desktop: &Profile) -> Result<DimensionState, DimensionError> {
-        // Forget first: whatever happens below, the engage is over.
-        let prior = self.prior.take().unwrap_or_default();
+        // Latch only undoes what it did: with nothing engaged, leave every
+        // display as the user has it, whatever the desktop profile says.
+        let Some(prior) = self.prior.as_ref() else {
+            return self.current_state();
+        };
         let targets = ffi::targets()?;
         if !targets.iter().any(|t| t.hdr_supported) {
             log::debug!("HDR: no HDR-capable display, nothing to release");
+            self.prior = None;
             return Ok(DimensionState::new(NO_HDR_DISPLAY));
         }
-        for (id, remembered) in &prior {
-            if !targets.iter().any(|t| t.id == *id) {
+        for (key, remembered) in prior {
+            if !targets.iter().any(|t| t.key == *key) {
                 log::debug!(
                     "HDR: {} is no longer connected; not restoring it",
                     remembered.name
@@ -142,13 +146,8 @@ impl Dimension for Hdr {
 
         // Each display to touch, with the state it should end in.
         let plan: Vec<(&ffi::Target, bool)> = match desktop.hdr {
-            Some(want) if prior.is_empty() => targets
-                .iter()
-                .filter(|t| t.hdr_supported)
-                .map(|t| (t, want))
-                .collect(),
-            Some(want) => present(&targets, &prior).map(|(t, _)| (t, want)).collect(),
-            None => present(&targets, &prior)
+            Some(want) => present(&targets, prior).map(|(t, _)| (t, want)).collect(),
+            None => present(&targets, prior)
                 .map(|(t, r)| (t, r.hdr_enabled))
                 .collect(),
         };
@@ -158,13 +157,16 @@ impl Dimension for Hdr {
             .filter_map(|&(target, want)| set_verified(target, want).err())
             .collect();
         let touched: Vec<&ffi::Target> = plan.iter().map(|&(t, _)| t).collect();
-        finish(failures, || {
+        let state = finish(failures, || {
             if touched.is_empty() {
                 Ok(state_of_capable(&targets))
             } else {
                 Ok(summarize(&reread(&touched)?))
             }
-        })
+        })?;
+        // Forgotten only once restored, so a failed release can be retried.
+        self.prior = None;
+        Ok(state)
     }
 
     fn current_state(&mut self) -> Result<DimensionState, DimensionError> {
@@ -232,11 +234,11 @@ fn names_match(name: &str, wanted: &str) -> bool {
 /// remembered.
 fn present<'a>(
     targets: &'a [ffi::Target],
-    prior: &'a HashMap<ffi::TargetId, Remembered>,
+    prior: &'a HashMap<ffi::TargetKey, Remembered>,
 ) -> impl Iterator<Item = (&'a ffi::Target, &'a Remembered)> {
     targets
         .iter()
-        .filter_map(move |t| prior.get(&t.id).map(|r| (t, r)))
+        .filter_map(move |t| prior.get(&t.key).map(|r| (t, r)))
 }
 
 /// Set one display's HDR and verify it took. Idempotent: a display already in
@@ -429,11 +431,20 @@ mod ffi {
     const SET_HDR_ENABLE: u32 = 1 << 0;
 
     // Pre-24H2 layout (in the windows crate; mirrored here as a plain `value`
-    // word): advancedColorSupported:1, advancedColorEnabled:1,
-    // wideColorEnforced:1, advancedColorForceDisabled:1, reserved:28; and
+    // word), from `_DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO` in the Windows SDK
+    // `wingdi.h` (same in mingw-w64's): advancedColorSupported:1,
+    // advancedColorEnabled:1, wideColorEnforced:1,
+    // advancedColorForceDisabled:1, reserved:28; and
     // SET_ADVANCED_COLOR_STATE { enableAdvancedColor:1, reserved:31 }.
+    //
+    // Before 24H2, Auto Color Management on an SDR display also reports
+    // advanced color as supported and enabled, with wideColorEnforced set.
+    // That is wide color gamut, not HDR, and SPEC says Latch must not change
+    // WCG, so a display with wideColorEnforced set counts as neither
+    // HDR-capable nor HDR-on.
     const INFO_ADVANCED_COLOR_SUPPORTED: u32 = 1 << 0;
     const INFO_ADVANCED_COLOR_ENABLED: u32 = 1 << 1;
+    const INFO_WIDE_COLOR_ENFORCED: u32 = 1 << 2;
     const SET_ADVANCED_COLOR_ENABLE: u32 = 1 << 0;
 
     #[repr(C)]
@@ -645,10 +656,23 @@ mod ffi {
         }
     }
 
+    /// What identifies a display across a driver reset or GPU change, for
+    /// remembering its prior state: the monitor's device path, which a TDR
+    /// does not change (the adapter LUID does). Falls back to the
+    /// [`TargetId`] when Windows gives no path.
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    pub(super) enum TargetKey {
+        DevicePath(String),
+        Id(TargetId),
+    }
+
     /// An active display and its HDR state as read just now.
     #[derive(Debug, Clone)]
     pub(super) struct Target {
+        /// For calls; valid until the topology changes.
         pub(super) id: TargetId,
+        /// For remembering across topology changes.
+        pub(super) key: TargetKey,
         pub(super) name: String,
         pub(super) hdr_supported: bool,
         pub(super) hdr_enabled: bool,
@@ -674,22 +698,38 @@ mod ffi {
         ))
     }
 
-    /// Every active display with its name and HDR state.
+    /// Every active display with its name and HDR state. A display whose
+    /// color state cannot be read (virtual and indirect displays, or one
+    /// mid mode change) is listed as not HDR-capable rather than failing the
+    /// whole list.
     pub(super) fn targets() -> Result<Vec<Target>, DimensionError> {
-        active_target_ids()?
+        Ok(active_target_ids()?
             .into_iter()
             .enumerate()
             .map(|(index, id)| {
-                let name = friendly_name(id).unwrap_or_else(|| format!("Display {}", index + 1));
-                let color = read_color(id).map_err(|code| read_error(&name, code))?;
-                Ok(Target {
+                let names = device_names(id);
+                let name = names
+                    .friendly
+                    .unwrap_or_else(|| format!("Display {}", index + 1));
+                let key = names.path.map_or(TargetKey::Id(id), TargetKey::DevicePath);
+                let color = read_color(id).unwrap_or_else(|code| {
+                    log::warn!(
+                        "HDR: reading {name} failed with Win32 error {code}; treating it as not HDR-capable"
+                    );
+                    ColorState {
+                        hdr_supported: false,
+                        hdr_enabled: false,
+                    }
+                });
+                Target {
                     id,
+                    key,
                     name,
                     hdr_supported: color.hdr_supported,
                     hdr_enabled: color.hdr_enabled,
-                })
+                }
             })
-            .collect()
+            .collect())
     }
 
     /// Distinct targets of the active paths, in path order.
@@ -764,17 +804,36 @@ mod ffi {
         }
     }
 
-    /// The monitor's friendly name (usually from EDID), or `None` when
-    /// Windows has none (some built-in panels).
-    fn friendly_name(target: TargetId) -> Option<String> {
-        let info = get::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(target)
+    /// A target's names from `GET_TARGET_NAME`; each `None` when Windows
+    /// has none.
+    struct DeviceNames {
+        /// Usually from EDID; missing on some built-in panels.
+        friendly: Option<String>,
+        /// `monitorDevicePath`.
+        path: Option<String>,
+    }
+
+    fn device_names(target: TargetId) -> DeviceNames {
+        let Ok(info) = get::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(target)
             .inspect_err(|code| log::debug!("HDR: GET_TARGET_NAME failed with error {code}"))
-            .ok()?;
-        let raw = &info.monitorFriendlyDeviceName;
+        else {
+            return DeviceNames {
+                friendly: None,
+                path: None,
+            };
+        };
+        DeviceNames {
+            friendly: wide_str(&info.monitorFriendlyDeviceName),
+            path: wide_str(&info.monitorDevicePath),
+        }
+    }
+
+    /// A NUL-terminated UTF-16 buffer as a trimmed string, `None` if empty.
+    fn wide_str(raw: &[u16]) -> Option<String> {
         let len = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
-        let name = String::from_utf16_lossy(&raw[..len]);
-        let name = name.trim();
-        (!name.is_empty()).then(|| name.to_owned())
+        let text = String::from_utf16_lossy(&raw[..len]);
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
     }
 
     /// One target's HDR support and state.
@@ -789,9 +848,10 @@ mod ffi {
             }
             Api::AdvancedColor => {
                 let info = get::<AdvancedColorInfo>(target)?;
+                let wcg = info.value & INFO_WIDE_COLOR_ENFORCED != 0;
                 ColorState {
-                    hdr_supported: info.value & INFO_ADVANCED_COLOR_SUPPORTED != 0,
-                    hdr_enabled: info.value & INFO_ADVANCED_COLOR_ENABLED != 0,
+                    hdr_supported: !wcg && info.value & INFO_ADVANCED_COLOR_SUPPORTED != 0,
+                    hdr_enabled: !wcg && info.value & INFO_ADVANCED_COLOR_ENABLED != 0,
                 }
             }
         })

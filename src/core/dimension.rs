@@ -141,8 +141,17 @@ pub trait Dimension: Send {
     /// keeps the state remembered from before the first.
     fn engage(&mut self, profile: &Profile) -> Result<DimensionState, DimensionError>;
 
-    /// Return to the desktop profile: its explicit value, or the remembered
-    /// prior state where it sets none. Forgets the prior state.
+    /// Undo what Latch engaged: set the engaged setting back to the desktop
+    /// profile's explicit value, or to the remembered prior state where it
+    /// sets none (SPEC: "Game exits → set the one back to the desktop
+    /// defaults"). Forgets the prior state only once that succeeds, so a
+    /// failed release can be retried.
+    ///
+    /// When nothing is engaged (no prior state remembered), release changes
+    /// nothing, whatever the desktop profile says, and only reads and returns
+    /// the current state. The runtime calls release for every dimension a
+    /// game does not set, and on shutdown and Release all, so this keeps a
+    /// setting the user picked by hand.
     fn release(&mut self, desktop: &Profile) -> Result<DimensionState, DimensionError>;
 
     /// Read the state without changing anything.
