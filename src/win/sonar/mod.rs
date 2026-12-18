@@ -1,0 +1,180 @@
+//! SteelSeries Sonar's Game channel preset, through GG's local HTTP API.
+//! See SPEC.md, Sonar implementation. Unverified against a live GG.
+
+mod api;
+
+use std::collections::HashMap;
+
+use api::{Client, Preset};
+
+use crate::core::dimension::{Dimension, DimensionError, DimensionKind, DimensionState, Profile};
+
+/// The Game channel's preset names, sorted and deduplicated, for the
+/// settings window's picker.
+pub fn list_game_presets() -> Result<Vec<String>, DimensionError> {
+    let mut names: Vec<String> = Client::new()
+        .game_presets()?
+        .into_iter()
+        .map(|preset| preset.name)
+        .collect();
+    names.sort_by(|a, b| {
+        a.to_lowercase()
+            .cmp(&b.to_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    names.dedup();
+    Ok(names)
+}
+
+/// The Sonar dimension. Touches only the Game channel.
+pub struct Sonar {
+    client: Client,
+    /// Game preset id → name, from the last `/configs` fetch.
+    names: HashMap<String, String>,
+    /// What the Game channel held before the first engage since a release.
+    prior: Option<Preset>,
+}
+
+impl std::fmt::Debug for Sonar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sonar")
+            .field("presets", &self.names.len())
+            .field("prior", &self.prior)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for Sonar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sonar {
+    pub fn new() -> Self {
+        Self {
+            client: Client::new(),
+            names: HashMap::new(),
+            prior: None,
+        }
+    }
+
+    /// Fetch every Game preset (the large `/configs` call) and refresh the
+    /// id → name cache.
+    fn fetch_presets(&mut self) -> Result<Vec<Preset>, DimensionError> {
+        let presets = self.client.game_presets()?;
+        self.names = presets
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        log::debug!("Sonar: {} Game presets", presets.len());
+        Ok(presets)
+    }
+
+    /// Name → preset: exact match first, then case-insensitive. Never guesses.
+    fn resolve(&mut self, name: &str) -> Result<Preset, DimensionError> {
+        let mut presets = self.fetch_presets()?;
+        let lower = name.to_lowercase();
+        let index = presets
+            .iter()
+            .position(|p| p.name == name)
+            .or_else(|| presets.iter().position(|p| p.name.to_lowercase() == lower));
+        if let Some(index) = index {
+            return Ok(presets.swap_remove(index));
+        }
+        log::warn!("Sonar: no Game preset named {name:?}");
+        Err(DimensionError::new(format!(
+            "Sonar has no Game preset named \"{name}\"."
+        )))
+    }
+
+    /// The Game channel's current preset, named from the cache (filled once
+    /// lazily when the answer carries no name and the cache is empty).
+    fn selected(&mut self) -> Result<Preset, DimensionError> {
+        let selected = self.client.selected_game()?;
+        if let Some(name) = selected.name {
+            return Ok(Preset {
+                id: selected.id,
+                name,
+            });
+        }
+        if self.names.is_empty() {
+            self.fetch_presets()?;
+        }
+        let name = self.names.get(&selected.id).cloned().unwrap_or_else(|| {
+            log::warn!(
+                "Sonar: selected Game preset {} has no known name",
+                selected.id
+            );
+            "Unknown preset".to_owned()
+        });
+        Ok(Preset {
+            id: selected.id,
+            name,
+        })
+    }
+
+    /// Select `target` unless it already is, then verify by reading back.
+    fn switch_to(&mut self, target: &Preset, current: &Preset) -> Result<(), DimensionError> {
+        if current.id == target.id {
+            log::debug!("Sonar: {:?} already selected", target.name);
+            return Ok(());
+        }
+        log::debug!("Sonar: {:?} → {:?}", current.name, target.name);
+        self.client.select(target)?;
+        let now = self.client.selected_game()?;
+        if now.id == target.id {
+            Ok(())
+        } else {
+            log::warn!("Sonar: asked for {} but {} is selected", target.id, now.id);
+            Err(DimensionError::new(format!(
+                "Sonar did not switch to \"{}\".",
+                target.name
+            )))
+        }
+    }
+}
+
+impl Dimension for Sonar {
+    fn kind(&self) -> DimensionKind {
+        DimensionKind::Sonar
+    }
+
+    fn engage(&mut self, profile: &Profile) -> Result<DimensionState, DimensionError> {
+        let Some(name) = profile.sonar_preset.as_deref() else {
+            return Err(DimensionError::new(format!(
+                "{} has no Sonar preset set.",
+                profile.name
+            )));
+        };
+        let target = self.resolve(name)?;
+        let current = self.selected()?;
+        if self.prior.is_none() {
+            log::debug!("Sonar: remembering {:?} to restore", current.name);
+            self.prior = Some(current.clone());
+        }
+        self.switch_to(&target, &current)?;
+        Ok(DimensionState::new(target.name).engaged(true))
+    }
+
+    fn release(&mut self, desktop: &Profile) -> Result<DimensionState, DimensionError> {
+        let target = match desktop.sonar_preset.as_deref() {
+            Some(name) => Some(self.resolve(name)?),
+            None => self.prior.clone(),
+        };
+        let current = self.selected()?;
+        let Some(target) = target else {
+            // Nothing set for the desktop and nothing remembered: leave it.
+            return Ok(DimensionState::new(current.name));
+        };
+        self.switch_to(&target, &current)?;
+        // Forgotten only once restored, so a failed release can be retried.
+        self.prior = None;
+        Ok(DimensionState::new(target.name))
+    }
+
+    fn current_state(&mut self) -> Result<DimensionState, DimensionError> {
+        let current = self.selected()?;
+        Ok(DimensionState::new(current.name).engaged(self.prior.is_some()))
+    }
+}
