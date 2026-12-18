@@ -149,6 +149,16 @@ impl TextInput {
         self.focus.is_focused(window) && self.content != self.committed
     }
 
+    /// Take an uncommitted edit, if any, marking it committed without
+    /// emitting [`TextInputEvent::Commit`], so the owner can save it right
+    /// now (a page change or the window closing cannot wait for blur).
+    pub fn take_edit(&mut self) -> Option<String> {
+        (self.content != self.committed).then(|| {
+            self.committed = self.content.clone();
+            self.content.to_string()
+        })
+    }
+
     fn commit(&mut self, submit: bool, cx: &mut Context<Self>) {
         if self.content != self.committed {
             self.committed = self.content.clone();

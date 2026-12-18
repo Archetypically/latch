@@ -82,9 +82,17 @@ pub(crate) struct Throw {
 struct Windows {
     settings: Option<gpui::WindowHandle<settings::SettingsView>>,
     flyout: Option<gpui::WindowHandle<flyout::FlyoutView>>,
+    /// `open_window` builds the window a tick later; a second request in
+    /// that gap must not open a second window.
+    settings_opening: bool,
+    flyout_opening: bool,
     /// When the flyout last closed itself. A tray click that arrives right
     /// after is the click that closed it, not a request to reopen.
     flyout_closed: Option<Instant>,
+    /// The flyout closed because the tray icon was pressed (the cursor was
+    /// on it). The toggle that press sends on release closes nothing, so it
+    /// is swallowed, however long the press was.
+    swallow_toggle: Option<Instant>,
 }
 
 impl Global for Windows {}
@@ -138,6 +146,9 @@ pub fn update_state(cx: &mut App, snapshot: Option<Snapshot>, status: Option<App
 
 /// Open the settings window, or bring it forward if open.
 pub fn open_settings(cx: &mut App) {
+    if cx.global::<Windows>().settings_opening {
+        return;
+    }
     if let Some(handle) = cx.global::<Windows>().settings
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -153,16 +164,24 @@ pub fn open_settings(cx: &mut App) {
 /// Show the flyout by the tray icon, or close it if open. `anchor` is the
 /// tray icon's rectangle in physical screen pixels (left, top, right, bottom).
 pub fn toggle_flyout(cx: &mut App, anchor: Option<(i32, i32, i32, i32)>) {
-    let windows = cx.global::<Windows>();
+    let windows = cx.global_mut::<Windows>();
+    if windows.flyout_opening {
+        return;
+    }
     if windows.flyout.is_some() {
+        windows.swallow_toggle = None;
         flyout::close(cx);
         return;
     }
-    if windows
+    let swallow = windows
+        .swallow_toggle
+        .take()
+        .is_some_and(|at| at.elapsed() < flyout::SWALLOW_FOR);
+    let closed_just_now = windows
         .flyout_closed
-        .is_some_and(|at| at.elapsed() < flyout::REOPEN_GUARD)
-    {
-        cx.global_mut::<Windows>().flyout_closed = None;
+        .take()
+        .is_some_and(|at| at.elapsed() < flyout::REOPEN_GUARD);
+    if swallow || closed_just_now {
         return;
     }
     cx.set_reduce_motion(platform::reduced_motion());

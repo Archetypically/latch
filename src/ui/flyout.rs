@@ -21,13 +21,39 @@ use crate::core::state::{Command, DimensionStatus, IconState, Snapshot};
 /// A tray click this soon after the flyout closed itself is the click that
 /// closed it.
 pub const REOPEN_GUARD: Duration = Duration::from_millis(300);
+/// How long a press on the tray icon that closed the flyout swallows the
+/// toggle its release sends.
+pub const SWALLOW_FOR: Duration = Duration::from_secs(2);
 
-/// First guess at the height; the window fits its content on first paint.
-const INITIAL_HEIGHT: Pixels = px(360.);
 const PAD: Pixels = px(16.);
 
+/// The flyout's height for `snapshot`, worked out from the layout below so
+/// the first frame is already the right size; the window still fits its
+/// content on first paint, which corrects wrapped text.
+fn estimated_height(snapshot: &Snapshot) -> Pixels {
+    const HEADER: f32 = 36.; // title 20 + detail 16, beside a 24 px mark
+    const HAIRLINE: f32 = 17.; // 1 px + 8 px above and below
+    const ROW: f32 = 39.; // 8 px above and below one line of 14 px text
+    const ROW_ERROR: f32 = 18.; // 2 px gap + one 16 px line
+    const CONFIG_ERROR: f32 = 32.; // 8 px above and below one 16 px line
+    const ACTION: f32 = 36.;
+    const ACTIONS: f32 = 6.;
+    let rows = snapshot
+        .dimensions
+        .iter()
+        .map(|d| ROW + if d.error.is_some() { ROW_ERROR } else { 0. })
+        .sum::<f32>();
+    let config_error = if snapshot.config_error.is_some() {
+        CONFIG_ERROR
+    } else {
+        0.
+    };
+    px(2. * f32::from(PAD) + HEADER + 3. * HAIRLINE + rows + config_error + ACTIONS * ACTION)
+}
+
 pub fn open(cx: &mut App, anchor: Option<Anchor>) {
-    let (bounds, display_id) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, INITIAL_HEIGHT, cx);
+    let height = estimated_height(&Live::get(cx).snapshot);
+    let (bounds, display_id) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, height, cx);
     let mica = Live::get(cx).mica;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -46,14 +72,25 @@ pub fn open(cx: &mut App, anchor: Option<Anchor>) {
         },
         ..Default::default()
     };
+    cx.global_mut::<Windows>().flyout_opening = true;
     let task = cx.open_window(options, move |window, cx| {
         platform::round_corners(window);
+        // The tray click gave this process the right to take the
+        // foreground; use it now, so the flyout is active and closes when
+        // it loses focus. gpui's activation below runs a tick later.
+        platform::bring_to_front(window);
         window.activate_window();
+        // Record the handle before anything can ask to close the flyout.
+        let windows = cx.global_mut::<Windows>();
+        windows.flyout = window.window_handle().downcast();
+        windows.flyout_opening = false;
         cx.new(|cx| FlyoutView::new(anchor, window, cx))
     });
-    cx.spawn(async move |cx| match task.await {
-        Ok(handle) => cx.update(|cx| cx.global_mut::<Windows>().flyout = Some(handle)),
-        Err(e) => log::warn!("could not open the flyout: {e}"),
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            log::warn!("could not open the flyout: {e}");
+            cx.update(|cx| cx.global_mut::<Windows>().flyout_opening = false);
+        }
     })
     .detach();
 }
@@ -83,8 +120,13 @@ impl FlyoutView {
         let subscriptions = vec![
             cx.observe_global::<Live>(|_, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_activation(window, move |_, window, cx| {
                 if !window.is_window_active() {
+                    // A press on the tray icon took the focus: its release
+                    // toggles, and that toggle must not reopen the flyout.
+                    if anchor.is_some_and(platform::cursor_in) {
+                        cx.global_mut::<Windows>().swallow_toggle = Some(Instant::now());
+                    }
                     // A window cannot remove itself while it is updating.
                     cx.defer(close);
                 }

@@ -1,5 +1,6 @@
 //! Latch's mark, drawn on its 16-unit pixel grid: a keeper open to the
-//! left and a bolt whose position is the state. The throw animates the bolt
+//! left and a bolt whose position is the state. The geometry matches the
+//! tray icon in `src/win/icon.rs`, which is the source of truth. The throw animates the bolt
 //! into the keeper (DESIGN.md: 180 ms in, 220 ms back, one curve).
 
 use gpui::{Animation, AnimationExt as _, AnyElement, App, ElementId, Hsla, div, prelude::*, px};
@@ -10,6 +11,8 @@ use super::theme::{Theme, motion, standard_curve};
 /// Bolt left edge, in grid units, when idle and when engaged.
 const BOLT_IDLE: f32 = 1.;
 const BOLT_ENGAGED: f32 = 5.;
+/// Corner radius of the bolt and the attention notch, in grid units.
+const RADIUS: f32 = 0.75;
 
 /// What the mark shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +50,12 @@ pub fn mark(key: &'static str, state: MarkState, size: f32, theme: &Theme, cx: &
             .h(u(height))
             .bg(keeper)
     };
-    let bolt = div().absolute().top(u(6.)).w(u(6.)).h(u(4.)).rounded(u(2.));
+    let bolt = div()
+        .absolute()
+        .top(u(6.))
+        .w(u(7.))
+        .h(u(4.))
+        .rounded(u(RADIUS));
     let bolt: AnyElement = if animating {
         let (from, to, ink_from, ink_to) = if state.engaged {
             (BOLT_IDLE, BOLT_ENGAGED, idle_bolt, engaged_bolt)
@@ -76,18 +84,18 @@ pub fn mark(key: &'static str, state: MarkState, size: f32, theme: &Theme, cx: &
         .flex_shrink_0()
         .size(px(size))
         // Keeper: back plate and two arms, open toward the bolt.
-        .child(bar(11., 3., 2., 10.))
-        .child(bar(8., 3., 5., 2.))
-        .child(bar(8., 11., 5., 2.))
+        .child(bar(13., 3., 2., 10.))
+        .child(bar(10., 3., 5., 2.))
+        .child(bar(10., 11., 5., 2.))
         .child(bolt)
         .when(state.attention, |d| {
             d.child(
                 div()
                     .absolute()
-                    .left(px(0.))
-                    .top(px(0.))
-                    .size(u(3.))
-                    .rounded(u(1.))
+                    .left(u(1.))
+                    .top(u(11.))
+                    .size(u(4.))
+                    .rounded(u(RADIUS))
                     .bg(theme.attention),
             )
         })
