@@ -205,10 +205,11 @@ pub fn run(args: &[String]) -> ExitCode {
     };
 
     let config_path = paths::config_path();
-    let first = config::load_or_create(&config_path).map_err(|e| e.to_string());
+    let first = config::load_or_create(&config_path);
     if let Err(e) = &first {
-        log::warn!("config: {e}");
+        log::warn!("config: {e:#}");
     }
+    let first = first.map_err(|e| e.to_string());
     autostart::register_on_first_launch();
 
     let (commands, command_rx) = mpsc::channel::<Command>();

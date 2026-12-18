@@ -193,13 +193,26 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
     } else if left >= work.right {
         (work.right - w - gap, clamp_y(center.y - h / 2), Edge::Right)
     } else {
-        // The icon sits inside the work area (the overflow menu): go above
-        // it, arriving from the icon below.
-        (
-            clamp_x(center.x - w / 2),
-            clamp_y(top - h - gap),
-            Edge::Bottom,
-        )
+        // The icon sits inside the work area: the overflow menu, or an
+        // auto-hide taskbar (whose work area is the whole monitor). Sit
+        // beside the icon on the side away from the nearest monitor edge,
+        // and arrive from that edge, where the taskbar is.
+        let screen = info.rcMonitor;
+        let edge = [
+            (bottom.abs_diff(screen.bottom), Edge::Bottom),
+            (top.abs_diff(screen.top), Edge::Top),
+            (left.abs_diff(screen.left), Edge::Left),
+            (right.abs_diff(screen.right), Edge::Right),
+        ]
+        .into_iter()
+        .min_by_key(|&(distance, _)| distance)
+        .map_or(Edge::Bottom, |(_, edge)| edge);
+        match edge {
+            Edge::Bottom => (clamp_x(center.x - w / 2), clamp_y(top - h - gap), edge),
+            Edge::Top => (clamp_x(center.x - w / 2), clamp_y(bottom + gap), edge),
+            Edge::Left => (clamp_x(right + gap), clamp_y(center.y - h / 2), edge),
+            Edge::Right => (clamp_x(left - w - gap), clamp_y(center.y - h / 2), edge),
+        }
     };
     Placement {
         rect: RECT {
@@ -213,20 +226,16 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
     }
 }
 
-/// The edge the flyout by `anchor` sits against, so it can arrive from it.
-pub fn flyout_edge(anchor: Option<Anchor>) -> Edge {
-    placement(anchor, 1., 1.).edge
-}
-
 /// Initial window bounds for the flyout, in gpui's per-display logical
-/// coordinates (physical divided by that display's scale), and the display.
+/// coordinates (physical divided by that display's scale), the display, and
+/// the edge it sits against, so it can arrive from there.
 pub fn flyout_bounds(
     anchor: Option<Anchor>,
     width: Pixels,
     height: Pixels,
     cx: &App,
-) -> (Bounds<Pixels>, Option<DisplayId>) {
-    let Placement { rect, scale, .. } = placement(anchor, f32::from(width), f32::from(height));
+) -> (Bounds<Pixels>, Option<DisplayId>, Edge) {
+    let Placement { rect, scale, edge } = placement(anchor, f32::from(width), f32::from(height));
     #[allow(clippy::cast_precision_loss)] // screen coordinates are small
     let origin: Point<Pixels> = point(px(rect.left as f32 / scale), px(rect.top as f32 / scale));
     let display = cx
@@ -234,7 +243,7 @@ pub fn flyout_bounds(
         .into_iter()
         .find(|d| d.bounds().contains(&origin))
         .map(|d| d.id());
-    (Bounds::new(origin, size(width, height)), display)
+    (Bounds::new(origin, size(width, height)), display, edge)
 }
 
 /// Move and resize the flyout so it is `content` tall, still by the anchor.

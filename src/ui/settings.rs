@@ -196,11 +196,11 @@ fn sentence(text: &str) -> String {
     out
 }
 
-/// The config file's error as one line: a TOML parse error runs to several,
-/// with the offending line quoted under the first.
+/// The config file's error as shown in the UI. The runtime publishes the
+/// error's one-line summary (`line 3: expected a boolean`); the full parser
+/// report goes to the log.
 pub(super) fn config_error_line(error: &str) -> String {
-    let first = error.lines().next().unwrap_or_default().trim();
-    format!("Config file error: {first}")
+    format!("Config file error: {}", error.trim())
 }
 
 /// `None` for blank text, else the trimmed text.
@@ -320,6 +320,10 @@ impl SettingsView {
                 |this, _, event, window, cx| match event {
                     TextInputEvent::Changed(text) => {
                         this.add_filter.clone_from(text);
+                        // Typing answers the "add" hint, so it goes.
+                        if this.problem.as_ref().is_some_and(|p| p.field == Field::Add) {
+                            this.problem = None;
+                        }
                         cx.notify();
                     }
                     TextInputEvent::Submit(text) => this.add_game(text, window, cx),

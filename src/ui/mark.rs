@@ -72,7 +72,9 @@ pub fn mark(
         // The bolt's place comes from the clock of the change itself, not
         // from when this element first drew: both windows agree, and a
         // change that interrupts a slide carries on from the bolt's spot.
-        // gpui's animation only asks for frames until the slide is over.
+        // Frames keep coming while `throw.moving()`: gpui's own clock for
+        // this id starts at the first draw, which is never before the
+        // throw's `at`, and runs the same duration, so it ends no earlier.
         bolt.with_animation(
             ElementId::NamedInteger(key.into(), throw.generation),
             Animation::new(throw.duration()),

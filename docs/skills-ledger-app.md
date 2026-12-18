@@ -42,7 +42,8 @@ Nothing else moves: no hover motion, no exit animations, no animated sizes.
 ### emil-design-eng, animate
 - Applied: the frequency gate. The flyout opens a few times a day and a dropdown occasionally: standard motion. Rail and menu arrow keys, Tab, and keyboard-opened dropdowns stay instant.
 - Applied: ease-out for things arriving. The dropdown fade used the DESIGN.md curve, which starts from rest; arriving elements now use Emil's strong ease-out (`enter_curve`), so they move on the first frame. The bolt keeps the DESIGN.md curve, since it moves on screen from one place to another (ease-in-out territory).
-- Applied: origin-aware entrances. gpui cannot `scale()` a div, so a few px of travel from the source replaces Emil's `scale(0.95)`: the dropdown drops out of its field, the flyout comes out of the taskbar edge (`platform::Edge`, worked out with the flyout's placement, so a top or side taskbar works too).
+- Applied: origin-aware entrances. gpui cannot `scale()` a div, so a few px of travel from the source replaces Emil's `scale(0.95)`: the dropdown drops out of its field, the flyout comes out of the taskbar edge (`platform::Edge`, worked out with the flyout's placement, so a top or side taskbar works too; with an auto-hide taskbar, the monitor edge nearest the icon).
+- Limit: the flyout entrance moves only its content. gpui cannot animate the window itself or its Mica backdrop, so the window and backdrop appear at once and the content travels inside them. Whether that still reads as coming out of the taskbar needs a feel check on Windows (listed below).
 - Applied: no exit animation. A dismissed flyout or dropdown goes at once, the user has already moved on.
 - Translated: "springs only where physical". The switch is the one control you push from side to side; it gets a spring, critically damped (Apple's damping 1.0), because a click applies no force worth overshooting. No bounce anywhere.
 - Not possible: press feedback `scale(0.97)`. gpui has no transform on divs; every pressable keeps its pressed fill instead.
@@ -92,7 +93,7 @@ Verdict: approve, with the feel checks below still owed. Remaining finding I cou
 - Not possible: Emil keeps opacity under reduced motion. gpui's reduce-motion flag ends the whole animation, fade included; doing better would mean bypassing gpui's handling everywhere. Not worth it for a 120 to 160 ms fade.
 
 ### Feel checks owed on Windows
-- The flyout's rise reads as coming out of the taskbar, not as a nudge; check DWM does not also animate the popup window, which would double it.
+- The flyout's rise reads as coming out of the taskbar, not as a nudge, given that only the content moves inside a window and Mica backdrop that appear at once; check DWM does not also animate the popup window, which would double it.
 - The switch spring at 0.15 s feels like about 150 ms and settles without a visible tail.
 - Release a game mid-throw (start and quit within 180 ms, or fake it with two snapshots) and watch the bolt turn around.
 - Slow it down: set `motion::*` durations 5x in a local build and step through.
@@ -124,7 +125,7 @@ Verdict: approve, with the feel checks below still owed. Remaining finding I cou
 
 ### better-interface, interface-review
 - Applied: "Add game" is never disabled at rest. Empty Enter or click shows "Type the game's file name, like Overwatch.exe." under the field (`src/ui/settings.rs`).
-- Applied: Escape takes back a pending Remove (`on_root_key`). The text field's comment already promised this.
+- Applied: Escape takes back a pending Remove (`on_root_key`). The text field's comment already promised this. Inside a text field with unsaved edits, the first Escape puts back the field's text and the second takes back the Remove.
 
 ### state-machine
 - Translated: used its state inventory as a checklist (rest, hover, pressed, focused, disabled, selected, loading, error) per control, not its throwaway page.
@@ -166,7 +167,7 @@ Verdict: approve, with the feel checks below still owed. Remaining finding I cou
 ## Hallmark (craft, interaction-and-states, microinteractions, dark-mode)
 - Applied: the eight-state table drove the switch and text field fixes above.
 - Applied: hover is one signal; the focus ring never animates; disabled controls dim and leave the tab order.
-- Translated: "app screens" scope; controls 32 to 40 px, motion is state only (micro 120 ms, the throw).
+- Translated: "app screens" scope; controls 32 to 40 px. Motion marks a change of state or an arrival, never decoration: the throw, the switch spring, the dropdown (120 ms) and the flyout entrance (160 ms); see the Emil section for the full list.
 - Not followed: tooltips (none in the app), toasts for success. Latch's toasts report an effect the screen cannot show (a game engaging while you play), which Hallmark allows.
 - Dark mode: both palettes are derived, never pure black or white; elevation in dark is lighter. No change.
 
