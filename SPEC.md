@@ -53,8 +53,19 @@ one module and one optional config field.
   use `DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE` and read state with
   `DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2`
   (`highDynamicRangeSupported`, `highDynamicRangeUserEnabled`). These are
-  largely undocumented; constants and struct layouts come from community
-  sources. Validate struct sizes at compile time.
+  largely undocumented; the pinned values below come from mingw-w64's
+  `wingdi.h` and Kodi's `SDK_26100.h` shim. Do not guess them.
+  - `DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15`, struct
+    36 bytes: header, `Value` (bitfield; HDR support is bit 4), color
+    encoding, bits per color channel.
+  - `DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE = 16`, struct 24 bytes:
+    header plus `Value` (uint32, bit 0 = enableHdr).
+  - `DISPLAYCONFIG_DEVICE_INFO_SET_WCG_STATE = 17`. Latch never touches
+    WCG; toggling HDR must not change wide color gamut.
+  - Validate struct sizes at compile time. A display that is WCG-capable
+    but not HDR-capable rejects `SET_HDR_STATE` with Win32 error 50
+    (`ERROR_NOT_SUPPORTED`); treat that as "not an HDR display", not a
+    failure.
 - On older builds, fall back to `SET_ADVANCED_COLOR_STATE` /
   `GET_ADVANCED_COLOR_INFO`. Branch on OS build number only.
 - Find displays through `QueryDisplayConfig`. Config may name a monitor by
@@ -73,13 +84,24 @@ can change in any GG update; code defensively and fail soft.
    `isEnabled` / `isReady` / `isRunning`; read `metadata.webServerAddress`
    (e.g. `http://127.0.0.1:52xxx`). The port changes on every GG start.
 3. On the Sonar server: `GET /configs` lists audio configs (presets) per
-   channel; select one via the configs-selected route. Channel ids include
-   `master`, `game`, `chatRender`, `media`, `aux`, `chatCapture`. Latch only
-   touches the `game` channel.
-4. Resolve the address fresh after any failed call; GG restarts move the
+   channel. Select one with `PUT /configs/{configId}/select` (no body;
+   verified live against GG in August 2026 by the reference library
+   below). `GET /configs/selected` returns the currently selected config
+   per channel and is the cheap read for verifying a switch. Channel ids
+   include `master`, `game`, `chatRender`, `media`, `aux`, `chatCapture`.
+   Latch only touches the `game` channel.
+4. `GET /configs` is a large payload (over 1 MB; every preset embeds its
+   full EQ twice). Fetch it only when resolving a preset name to an id,
+   read only the header fields (id, name, channel), and never poll it.
+   Verify state through `/configs/selected` instead.
+5. Resolve the address fresh after any failed call; GG restarts move the
    port. Accept the self-signed cert for the loopback GG address only.
-5. Config names presets by their display name. Resolve name → id at engage
+6. Config names presets by their display name. Resolve name → id at engage
    time. If the name is missing, log and surface it; do not guess.
+7. Keep every Sonar route string in one module. GG is migrating routes to
+   a `/v1/` prefix (chatMix already moved in a 2026 update and the
+   unprefixed route now 404s), so the next route break should be a
+   one-file fix.
 
 Reference implementations to read before writing this module:
 `AlperenNyKs/Warden` (does per-game Sonar switching today),
