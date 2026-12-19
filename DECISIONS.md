@@ -326,6 +326,9 @@ SPEC.md "Game detection" is the full design. The calls I made inside that:
   CI installs Task from npm (`@go-task/cli` 3.55.0, published from
   go-task/task) and runs `task style`, `task test`, `task build`; it now
   lints the site too. `release.yml` is unchanged, since it runs on `main`.
+- **`.gitattributes` keeps LF line endings.** Git for Windows checks files
+  out with CRLF by default, and Prettier then fails the site check (it did
+  in CI). With `eol=lf`, `task style` passes on your PC as well as in CI.
 
 ### Not verified for this change
 

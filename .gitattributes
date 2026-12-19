@@ -1,0 +1,5 @@
+# LF everywhere, on every checkout. Git for Windows converts to CRLF by
+# default, which Prettier (the site's style check) rejects.
+* text=auto eol=lf
+*.ico binary
+*.png binary
