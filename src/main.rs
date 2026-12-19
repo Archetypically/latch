@@ -33,6 +33,14 @@ fn main() -> ExitCode {
 
 #[cfg(windows)]
 fn run(args: &[String]) -> ExitCode {
+    // The elevated helper for the one-time event access grant: it adds the
+    // account to Performance Log Users and exits, before anything else runs.
+    if args
+        .iter()
+        .any(|a| a == latch::win::event_access::GRANT_FLAG)
+    {
+        return latch::win::event_access::run_elevated(args);
+    }
     latch::app::run(args)
 }
 

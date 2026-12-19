@@ -1,8 +1,15 @@
-//! Polls the process list for configured games. No WMI, no ETW, no admin.
+//! Finding configured games. [`Detector`] is what the runtime asks; the
+//! [`Watcher`] here reads the process list (polling mode, and the one-off
+//! resync scans of event mode). The event-driven detector is Windows-only and
+//! lives in `win::events`. See SPEC.md, "Game detection".
 
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::core::config::DetectionMode;
+use crate::core::state::Detection;
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
 
@@ -19,6 +26,58 @@ pub struct RunningGame {
     /// The game's arguments (without argv\[0\]), so a compatibility restart
     /// relaunches it the same way. Empty if Windows would not say.
     pub args: Vec<OsString>,
+}
+
+/// How the runtime finds running games, whichever way it is done.
+pub trait Detector: Send {
+    /// Every running process whose exe name is in `keys` (lowercased),
+    /// oldest first.
+    fn running(&mut self, keys: &HashSet<String>) -> Vec<RunningGame>;
+    /// Follow the config's choice. Called with every good config, so it must
+    /// do nothing when the mode is unchanged.
+    fn set_mode(&mut self, mode: DetectionMode);
+    /// Check event access again (after the grant ran).
+    fn recheck(&mut self) {}
+    /// How detection is running right now.
+    fn status(&self) -> Detection;
+    /// The oldest a game can be when first seen and still count as just
+    /// started, for the compatibility restart. `poll` is the poll interval.
+    fn fresh_window(&self, poll: Duration) -> Duration;
+}
+
+/// Polling only: reads the process list every time it is asked.
+#[derive(Default)]
+pub struct PollingDetector(pub Watcher);
+
+impl Detector for PollingDetector {
+    fn running(&mut self, keys: &HashSet<String>) -> Vec<RunningGame> {
+        self.0.poll(keys)
+    }
+
+    fn set_mode(&mut self, _: DetectionMode) {}
+
+    fn status(&self) -> Detection {
+        Detection::Polling
+    }
+
+    fn fresh_window(&self, poll: Duration) -> Duration {
+        polling_fresh_window(poll)
+    }
+}
+
+/// A poll sees a new game at most one interval late; allow two, plus slack
+/// for whole-second start times and a tick running late behind a slow engage.
+pub fn polling_fresh_window(poll: Duration) -> Duration {
+    poll * 2 + Duration::from_secs(2)
+}
+
+/// A process's launch details, for a compatibility restart.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Details {
+    pub path: Option<PathBuf>,
+    pub args: Vec<OsString>,
+    /// Seconds since the Unix epoch; 0 if unknown.
+    pub started: u64,
 }
 
 /// Reads the process list.
@@ -87,6 +146,24 @@ impl Watcher {
             .collect();
         found.sort_by_key(|g| (g.started, g.pid));
         found
+    }
+
+    /// Path, arguments and start time of one process, or `None` if it is gone
+    /// or Windows would not say.
+    pub fn details(&mut self, pid: u32) -> Option<Details> {
+        let pid = Pid::from_u32(pid);
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            ProcessRefreshKind::new()
+                .with_exe(UpdateKind::OnlyIfNotSet)
+                .with_cmd(UpdateKind::OnlyIfNotSet),
+        );
+        let process = self.system.process(pid)?;
+        Some(Details {
+            path: process.exe().map(PathBuf::from),
+            args: process.cmd().iter().skip(1).cloned().collect(),
+            started: process.start_time(),
+        })
     }
 
     /// Every running process with a file name, deduplicated by name, for the

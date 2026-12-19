@@ -1,6 +1,8 @@
 //! Windows-only pieces: the dimensions, the tray, and the OS glue.
 
 pub mod autostart;
+pub mod event_access;
+pub mod events;
 pub mod hdr;
 pub mod icon;
 pub mod instance;

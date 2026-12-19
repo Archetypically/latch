@@ -3,7 +3,9 @@
 //! Threads:
 //! - main: gpui. Owns the windows, shows toasts, and is the hub every other
 //!   thread reports to through one async channel.
-//! - runtime: [`crate::core::runtime::Runtime`], polling and engaging.
+//! - runtime: [`crate::core::runtime::Runtime`], detecting games and engaging.
+//! - event detection: an ETW consumer and an exit waiter
+//!   ([`crate::win::events`]), when event-driven detection runs.
 //! - tray: its own hidden window and message loop ([`crate::win::tray`]).
 //! - short-lived workers for update checks.
 
@@ -19,12 +21,15 @@ use gpui::{App, AsyncApp, QuitMode, SystemNotification};
 
 use crate::core::config;
 use crate::core::runtime::{Runtime, Sink};
-use crate::core::state::{AppStatus, Command, Notice, Snapshot, UpdateStatus};
+use crate::core::state::{
+    AppStatus, Command, Detection, Fallback, GrantStatus, Notice, Snapshot, UpdateStatus,
+};
 use crate::ui::{self, Services};
+use crate::win::events::{Waker, WinDetector};
 use crate::win::hdr::{self, DisplayInfo, Hdr};
 use crate::win::sonar::{self, Sonar};
 use crate::win::tray::{Tray, TrayAction};
-use crate::win::{autostart, instance, paths, process::WinProcessControl, update};
+use crate::win::{autostart, event_access, instance, paths, process::WinProcessControl, update};
 
 /// The app identity toasts are posted under.
 const APP_ID: &str = "Archetypically.Latch";
@@ -46,6 +51,10 @@ enum AppEvent {
     Notice(Notice),
     Tray(TrayAction),
     Update(UpdateStatus),
+    /// The one-time event access grant moved on.
+    Grant(GrantStatus),
+    /// The settings window asked for the event access grant.
+    GrantEventAccess,
     /// An update is installed and the new binary is starting: exit now.
     RestartForUpdate,
 }
@@ -113,6 +122,10 @@ impl Services for AppServices {
 
     fn quit(&self) {
         let _ = self.events.send_blocking(AppEvent::Tray(TrayAction::Quit));
+    }
+
+    fn grant_event_access(&self) {
+        let _ = self.events.send_blocking(AppEvent::GrantEventAccess);
     }
 }
 
@@ -215,19 +228,13 @@ pub fn run(args: &[String]) -> ExitCode {
     let (commands, command_rx) = mpsc::channel::<Command>();
     let (events, event_rx) = async_channel::unbounded::<AppEvent>();
 
-    let runtime = {
-        let sink = Box::new(ChannelSink(events.clone()));
-        let path = config_path.clone();
-        thread::Builder::new()
-            .name("latch-runtime".into())
-            .spawn(move || {
-                let dimensions: Vec<Box<dyn crate::core::dimension::Dimension>> =
-                    vec![Box::new(Hdr::new()), Box::new(Sonar::new())];
-                Runtime::new(path, first, dimensions, Box::new(WinProcessControl), sink)
-                    .run(&command_rx);
-            })
-            .expect("spawn the runtime thread")
-    };
+    let runtime = spawn_runtime(
+        config_path.clone(),
+        first,
+        commands.clone(),
+        command_rx,
+        events.clone(),
+    );
 
     let releaser = Arc::new(Releaser {
         commands: commands.clone(),
@@ -306,9 +313,26 @@ impl Hub {
             AppEvent::Snapshot(snapshot) => {
                 self.engaged
                     .store(snapshot.active.is_some(), Ordering::Relaxed);
+                let ask = snapshot.detection == Detection::Fallback(Fallback::NeedsAccess)
+                    && self.snapshot.detection != snapshot.detection;
                 self.snapshot = snapshot;
                 self.refresh(cx, true, false);
+                // The one-time ask: open settings at the note, once ever.
+                if ask && !event_access::asked() {
+                    event_access::mark_asked();
+                    log::info!("event access: asking once, in settings");
+                    ui::show_detection(cx);
+                }
             }
+            AppEvent::Grant(status) => {
+                if status == GrantStatus::Idle {
+                    // The grant ran: the runtime checks access again.
+                    let _ = self.commands.send(Command::RecheckDetection);
+                }
+                self.status.grant = status;
+                self.refresh(cx, false, true);
+            }
+            AppEvent::GrantEventAccess => self.grant_event_access(cx),
             AppEvent::Notice(notice) => {
                 cx.show_system_notification(SystemNotification {
                     tag: NOTICE_TAG.into(),
@@ -376,6 +400,33 @@ impl Hub {
         );
     }
 
+    /// Run the one-time grant on a worker: it blocks on the admin prompt.
+    fn grant_event_access(&mut self, cx: &mut App) {
+        if self.status.grant == GrantStatus::Waiting {
+            return;
+        }
+        self.status.grant = GrantStatus::Waiting;
+        self.refresh(cx, false, true);
+        let events = self.events.clone();
+        let spawned = thread::Builder::new()
+            .name("latch-grant".into())
+            .spawn(move || {
+                let status = match event_access::grant() {
+                    event_access::Grant::Done => GrantStatus::Idle,
+                    event_access::Grant::Cancelled => GrantStatus::Cancelled,
+                    event_access::Grant::Failed(message) => {
+                        log::warn!("event access: {message}");
+                        GrantStatus::Failed(message)
+                    }
+                };
+                let _ = events.send_blocking(AppEvent::Grant(status));
+            });
+        if let Err(e) = spawned {
+            self.status.grant = GrantStatus::Failed(format!("Latch could not start: {e}"));
+            self.refresh(cx, false, true);
+        }
+    }
+
     fn check_updates_now(&mut self) {
         if self.updating {
             return;
@@ -388,6 +439,37 @@ impl Hub {
         self.releaser.release();
         cx.quit();
     }
+}
+
+/// Start the runtime on its own thread.
+fn spawn_runtime(
+    config_path: PathBuf,
+    first: Result<config::Config, String>,
+    commands: mpsc::Sender<Command>,
+    command_rx: mpsc::Receiver<Command>,
+    events: EventTx,
+) -> thread::JoinHandle<()> {
+    let sink = Box::new(ChannelSink(events));
+    // The event detector wakes the runtime the moment a game starts or ends.
+    let waker: Waker = Arc::new(move || {
+        let _ = commands.send(Command::Wake);
+    });
+    thread::Builder::new()
+        .name("latch-runtime".into())
+        .spawn(move || {
+            let dimensions: Vec<Box<dyn crate::core::dimension::Dimension>> =
+                vec![Box::new(Hdr::new()), Box::new(Sonar::new())];
+            Runtime::new(
+                config_path,
+                first,
+                dimensions,
+                Box::new(WinProcessControl),
+                Box::new(WinDetector::new(waker)),
+                sink,
+            )
+            .run(&command_rx);
+        })
+        .expect("spawn the runtime thread")
 }
 
 /// Start the tray. Its Quit waits for the release; see [`RELEASE_WAIT`].

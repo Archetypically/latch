@@ -280,6 +280,65 @@ flyout overflowed at 320 px. Not acted on: if `app.js` fails to load, the
 theme and Copy buttons show but do nothing (making them appear late would
 bring back the layout shift).
 
+## Event-driven detection and Task (Saturday, December 19th, 2026)
+
+Your call: ETW start events plus a `SYNCHRONIZE` exit wait, a one-time admin
+ask, polling when that is declined or fails, a settings toggle, no hybrid.
+SPEC.md "Game detection" is the full design. The calls I made inside that:
+
+- **Access by Performance Log Users membership.** It is the documented route
+  (StartTrace and EnableTraceEx2 both name it) and the group gets the
+  real-time rights by default. It works only from the next sign-in, and it
+  lets any program you run start ETW sessions. If you disagree: the elevated
+  step could instead call `EventAccessControl` to grant your SID rights on
+  Latch's session and the Kernel-Process provider only. That is narrower
+  and needs no sign-out, but I could not confirm it covers every check
+  StartTrace makes, so I chose the documented route.
+- **The ask opens Settings at General once ever**, not a separate dialog
+  window, and records `EventAccessAsked` in `HKCU\Software\Latch`.
+  Cancelling the UAC prompt keeps `detection = "events"` (Latch polls, and
+  Allow is offered again); only **Keep polling** switches the config. If you
+  disagree: cancel could switch to polling too.
+- **Not a hybrid, but not blind either.** In event mode nothing scans
+  processes on a timer. A one-off resync scan runs when the session starts
+  or reconnects, when the configured exes change, and when ETW's
+  lost-event counters grow (read every 5 s). While the session is down,
+  Latch polls until it reconnects; that is the fallback you asked for, not
+  both at once.
+- **Exit has two event sources.** The `SYNCHRONIZE` handle wait is the main
+  one. The provider's process-stop event covers a game that refuses even
+  `SYNCHRONIZE`, so no game needs a poll to notice its exit.
+- **Polling mode is unchanged**: no exit handle there. If you disagree: the
+  handle wait needs no admin, so polling mode could use it for instant
+  exits; that would make polling a small hybrid.
+- **100 ms flush timer** (`EVENT_TRACE_USE_MS_FLUSH_TIMER`). The default
+  real-time flush is 1 s, no better than polling. If you disagree: raise
+  `FLUSH_MS` in `src/win/events.rs` to cut wakeups.
+- **Payload read by name through TDH**, with the pid's fixed first field and
+  `QueryFullProcessImageNameW` as fallbacks.
+- **Housekeeping tick stays at `poll_ms`** in event mode, for config reloads
+  and dimension refresh. It reads no process list.
+- **Taskfile.** `task up` installs the pinned toolchain (from
+  `rust-toolchain.toml`), fetches crates, installs the site's tools (skipped
+  when `package-lock.json` is unchanged) and builds. Nothing needs to be
+  started for Latch to run, so `up` starts nothing; `task run` starts Latch.
+  rustup and Node.js are prerequisites it checks for rather than installs.
+  CI installs Task from npm (`@go-task/cli` 3.55.0, published from
+  go-task/task) and runs `task style`, `task test`, `task build`; it now
+  lints the site too. `release.yml` is unchanged, since it runs on `main`.
+
+### Not verified for this change
+
+Only a run on your PC can confirm: that an unelevated member of Performance
+Log Users can start the session and enable Kernel-Process (a provider can
+carry its own security descriptor); that the UAC flow, the group add and
+the next-sign-in switch work; that events arrive within about 100 ms; that
+`TdhGetProperty` reads `ProcessID`, `CreateTime` and `ImageName`; that
+Overwatch (and any anti-cheat game) allows a `SYNCHRONIZE` handle; and that
+`ProcessTrace` returns when the session is stopped at quit. What I checked:
+`cargo clippy -D warnings` on the Windows target and the Linux core, rustfmt,
+the site lint, and `task up` run twice, on Linux.
+
 ## Review findings not acted on
 
 An independent Opus reviewer (not the authors) reviewed each area. 31

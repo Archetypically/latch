@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    name: fmt, clippy, test, build
+    name: style, test, build
     runs-on: windows-latest
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
@@ -30,18 +30,19 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-      # rust-toolchain.toml pins the version; rustup installs it on first use.
+      # The same entry points as on a dev machine: see Taskfile.yml.
+      - name: Install Task
+        run: npm install --global --no-fund --no-audit @go-task/cli@3.55.0
+      # rust-toolchain.toml pins the version, components and target.
       - name: Install toolchain
-        run: rustup show active-toolchain
+        run: task deps:rust
       - uses: Swatinem/rust-cache@v2
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Style
+        run: task style
       - name: Test
-        run: cargo test
+        run: task test
       - name: Build release
-        run: cargo build --release
+        run: task build
       - name: Smoke test --version and --help
         shell: pwsh
         run: |

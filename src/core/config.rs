@@ -34,6 +34,30 @@ pub struct General {
     pub check_updates: bool,
     /// How often to poll the process list, in milliseconds. Clamped to 1000..=2000.
     pub poll_ms: u64,
+    /// How Latch notices games starting and ending.
+    pub detection: DetectionMode,
+}
+
+/// How Latch notices games starting and ending. See SPEC.md, "Game detection".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DetectionMode {
+    /// ETW process-start events and an exit wait on each game. Needs the
+    /// one-time event access grant; Latch polls until it has it.
+    #[default]
+    Events,
+    /// Read the process list every `poll_ms`.
+    Polling,
+}
+
+impl DetectionMode {
+    /// The value written to the config file.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Events => "events",
+            Self::Polling => "polling",
+        }
+    }
 }
 
 impl Default for General {
@@ -42,6 +66,7 @@ impl Default for General {
             toasts: true,
             check_updates: true,
             poll_ms: 1500,
+            detection: DetectionMode::Events,
         }
     }
 }
@@ -241,7 +266,10 @@ pub const DEFAULT_CONFIG: &str = r#"# Latch config. Latch reloads this file when
 [general]
 toasts = true          # one quiet toast per engage and release
 check_updates = true   # look for a new release once a day
-# poll_ms = 1500       # how often to look at the process list (1000 to 2000)
+# detection = "events" # "events": react the moment a game starts or quits
+#                      # (needs a one-time admin step; Latch asks).
+#                      # "polling": look every poll_ms, so changes can lag.
+# poll_ms = 1500       # how often polling looks at the process list (1000 to 2000)
 
 # What to put back when no game is running. Leave a line out to restore
 # whatever each setting was before the game started.
@@ -331,6 +359,10 @@ pub fn render(existing: &str, config: &Config) -> Result<String, SaveError> {
         general.remove("poll_ms");
     } else {
         general["poll_ms"] = value(poll_ms);
+    }
+    // Written once chosen, so the file shows the choice; left out until then.
+    if config.general.detection != DetectionMode::default() || general.contains_key("detection") {
+        general["detection"] = value(config.general.detection.as_str());
     }
 
     let desktop = table(&mut doc, "desktop");

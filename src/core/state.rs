@@ -15,6 +15,31 @@ pub struct Snapshot {
     pub config_error: Option<String>,
     /// A manual override is holding a dimension away from its profile.
     pub overridden: bool,
+    /// How games are being detected right now.
+    pub detection: Detection,
+}
+
+/// How the runtime is detecting games right now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Detection {
+    /// Event-driven: ETW start events and exit waits.
+    Events,
+    /// Polling, as the config asks.
+    #[default]
+    Polling,
+    /// The config asks for events, but Latch is polling because of this.
+    Fallback(Fallback),
+}
+
+/// Why event-driven detection is not running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fallback {
+    /// The account lacks event access; the one-time admin step grants it.
+    NeedsAccess,
+    /// The account has event access, from the next sign-in on.
+    SignOutPending,
+    /// Event detection failed for another reason; Latch retries. One sentence.
+    Unavailable(String),
 }
 
 /// The engaged game.
@@ -87,6 +112,10 @@ pub enum Command {
     SetPaused(bool),
     /// The config file changed; read it now instead of at the next poll.
     ReloadConfig,
+    /// Event access may have changed (the grant ran): check it again.
+    RecheckDetection,
+    /// The event detector saw a game start or end: look now. Internal.
+    Wake,
     Shutdown,
 }
 
@@ -107,6 +136,8 @@ pub struct AppStatus {
     /// Registered to start with Windows.
     pub autostart: bool,
     pub update: UpdateStatus,
+    /// The one-time event access grant.
+    pub grant: GrantStatus,
 }
 
 impl Default for AppStatus {
@@ -115,8 +146,22 @@ impl Default for AppStatus {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             autostart: false,
             update: UpdateStatus::Idle,
+            grant: GrantStatus::Idle,
         }
     }
+}
+
+/// Where the one-time event access grant is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum GrantStatus {
+    #[default]
+    Idle,
+    /// Windows is asking for admin approval.
+    Waiting,
+    /// The user cancelled the admin prompt.
+    Cancelled,
+    /// The grant failed; the message says why.
+    Failed(String),
 }
 
 /// Where the self-updater is.

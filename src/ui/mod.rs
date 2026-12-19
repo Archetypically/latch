@@ -44,6 +44,8 @@ pub trait Services: Send + Sync + 'static {
     fn open_path(&self, path: &Path);
     /// Quit Latch.
     fn quit(&self);
+    /// Ask Windows for the one-time event access grant (a UAC prompt).
+    fn grant_event_access(&self);
 }
 
 actions!(latch_ui, [FocusNext, FocusPrevious]);
@@ -205,6 +207,26 @@ pub fn open_settings(cx: &mut App) {
     // Pick up a change to "Animation effects" since the last window.
     cx.set_reduce_motion(platform::reduced_motion());
     settings::open(cx);
+}
+
+/// Open settings at General, where game detection and the one-time event
+/// access note are.
+pub fn show_detection(cx: &mut App) {
+    if let Some(handle) = cx.global::<Windows>().settings
+        && handle
+            .update(cx, |view, window, cx| {
+                view.show_general(window, cx);
+                window.activate_window();
+            })
+            .is_ok()
+    {
+        return;
+    }
+    if cx.global::<Windows>().settings_opening {
+        return;
+    }
+    cx.set_reduce_motion(platform::reduced_motion());
+    settings::open_at_general(cx);
 }
 
 /// Show the flyout by the tray icon, or close it if open. `anchor` is the

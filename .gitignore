@@ -27,3 +27,4 @@ rustc-ice-*.txt
 /target-*/
 .hallmark/
 site/node_modules/
+.task/

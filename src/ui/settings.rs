@@ -25,8 +25,11 @@ use super::theme::{
     Fonts, RAIL_WIDTH, TITLEBAR, Theme, enter_curve, glyph, motion, size as type_size, space,
 };
 use super::{FocusNext, FocusPrevious, Live, Windows};
+use crate::core::config::DetectionMode;
 use crate::core::config::{self, Config, Game};
-use crate::core::state::{Command, IconState, Snapshot, UpdateStatus};
+use crate::core::state::{
+    Command, Detection, Fallback, GrantStatus, IconState, Snapshot, UpdateStatus,
+};
 use crate::win::hdr::DisplayInfo;
 use crate::win::paths;
 
@@ -43,6 +46,15 @@ const FIELD_WIDTH: f32 = 248.;
 const CAPTION_WIDTH: f32 = 46.;
 
 pub fn open(cx: &mut App) {
+    open_with(cx, None);
+}
+
+/// Open on General, for the one-time event access note.
+pub fn open_at_general(cx: &mut App) {
+    open_with(cx, Some(Page::General));
+}
+
+fn open_with(cx: &mut App, start: Option<Page>) {
     let mica = Live::get(cx).mica;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -77,7 +89,7 @@ pub fn open(cx: &mut App) {
         let windows = cx.global_mut::<Windows>();
         windows.settings = window.window_handle().downcast();
         windows.settings_opening = false;
-        cx.new(|cx| SettingsView::new(window, cx))
+        cx.new(|cx| SettingsView::new(window, cx, start))
     });
     cx.spawn(async move |cx| {
         if let Err(e) = task.await {
@@ -265,11 +277,12 @@ const fn hdr_choice(index: usize) -> Option<bool> {
 
 impl SettingsView {
     #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>, start: Option<Page>) -> Self {
         let path = Live::get(cx).services.config_path();
         let config = config::load_or_create(&path).map_err(|e| sentence(&e.to_string()));
         let disk_text = fs::read_to_string(&path).ok();
         let page = match &config {
+            Ok(_) if start.is_some() => start.unwrap_or(Page::General),
             Ok(c) => c.games.first().map_or(Page::Add, |g| Page::Game(g.key())),
             Err(_) => Page::General,
         };
@@ -727,6 +740,11 @@ impl SettingsView {
         if let Some(text) = take(&self.desktop_sonar_input, cx) {
             self.set_desktop_preset(non_empty(&text), window, cx);
         }
+    }
+
+    /// Bring General forward (the one-time event access note is there).
+    pub(super) fn show_general(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(Page::General, window, cx);
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -1729,6 +1747,7 @@ impl SettingsView {
                 d.child(div().pt(px(8.)).child(controls::attention(update_text, theme)))
             })
             .children(self.page_problem(theme))
+            .child(self.render_detection(theme, cx))
             .child(controls::section("Files", theme))
             .child(file_row("open-config", "Config file", self.path.clone(), cx))
             .child(file_row("open-log", "Log", paths::log_path(), cx))
@@ -1738,6 +1757,165 @@ impl SettingsView {
                     .child(controls::secondary(format!("Latch {}", status.version), theme)),
             )
             .into_any_element()
+    }
+
+    /// Game detection: the event-driven or polling choice, what is running,
+    /// and the one-time event access note.
+    fn render_detection(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Ok(config) = &self.config else {
+            return controls::nothing();
+        };
+        let live = Live::get(cx);
+        let detection = live.snapshot.detection.clone();
+        let grant = live.status.grant.clone();
+        let mode = config.general.detection;
+        let seconds = config.general.poll_interval().as_secs_f32();
+        let lag = format!(
+            "Latch checks for games every {seconds:.1} seconds, so HDR and Sonar can lag slightly \
+             behind a game starting or quitting."
+        );
+        let view = cx.entity().downgrade();
+        let on_mode: OnSelect = Rc::new(move |index, _, cx| {
+            let mode = if index == 0 {
+                DetectionMode::Events
+            } else {
+                DetectionMode::Polling
+            };
+            let _ = view.update(cx, |this, cx| {
+                this.save(Field::Page, cx, |c| c.general.detection = mode);
+            });
+        });
+        let description: Option<SharedString> = match (&detection, mode) {
+            (Detection::Events, _) => {
+                Some("Latch reacts the moment a game starts or quits.".into())
+            }
+            (_, DetectionMode::Polling) => Some(lag.clone().into()),
+            (Detection::Fallback(Fallback::SignOutPending), _) => Some(
+                "Your account has event access from your next sign-in. Sign out of Windows and \
+                 back in to switch. Until then Latch polls, so changes can lag slightly."
+                    .into(),
+            ),
+            _ => None,
+        };
+        let mut body = div().flex().flex_col();
+        body = body.child(controls::row(
+            "Detection",
+            description,
+            false,
+            controls::segmented(
+                "detection",
+                &["Event-driven, faster", "Polling, slower"],
+                usize::from(mode == DetectionMode::Polling),
+                false,
+                theme,
+                &on_mode,
+            ),
+            theme,
+        ));
+        match detection {
+            Detection::Fallback(Fallback::Unavailable(message)) => {
+                body = body.child(div().pt(px(8.)).child(controls::attention(
+                    format!(
+                        "{} Latch is polling for now, so changes can lag slightly, and tries \
+                         again.",
+                        sentence(&message)
+                    ),
+                    theme,
+                )));
+            }
+            Detection::Fallback(Fallback::NeedsAccess) => {
+                body = body.child(Self::render_access_note(&grant, &lag, theme, cx));
+            }
+            _ => {}
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(controls::section("Game detection", theme))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// The one-time admin ask, in words: what it is for and what happens
+    /// without it.
+    fn render_access_note(
+        grant: &GrantStatus,
+        lag: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let waiting = *grant == GrantStatus::Waiting;
+        let outcome = match grant {
+            GrantStatus::Cancelled => Some(controls::secondary(
+                "Windows did not get approval, so Latch keeps polling. Allow asks again.",
+                theme,
+            )),
+            GrantStatus::Failed(message) => Some(controls::attention(sentence(message), theme)),
+            GrantStatus::Idle | GrantStatus::Waiting => None,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .py(px(12.))
+            .border_b_1()
+            .border_color(theme.hairline)
+            .child(
+                div()
+                    .text_size(type_size::BODY)
+                    .line_height(px(20.))
+                    .text_color(theme.text)
+                    .child("Event-driven detection needs a one-time admin step."),
+            )
+            .child(controls::secondary(
+                "Windows adds your account to its Performance Log Users group, so Latch hears \
+                 about a game the moment it starts instead of checking for it. It takes effect \
+                 the next time you sign in. Membership also lets other apps you run read \
+                 Windows performance traces.",
+                theme,
+            ))
+            .child(controls::secondary(format!("Without it, {lag}"), theme))
+            .children(outcome)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .pt(px(4.))
+                    .child(
+                        controls::button(
+                            "grant-access",
+                            if waiting {
+                                "Waiting for Windows…"
+                            } else {
+                                "Allow…"
+                            },
+                            Tone::Primary,
+                            waiting,
+                            theme,
+                        )
+                        .when(!waiting, |d| {
+                            d.on_click(cx.listener(|_, _, _, cx| {
+                                Live::get(cx).services.grant_event_access();
+                            }))
+                        }),
+                    )
+                    .child(
+                        controls::button(
+                            "keep-polling",
+                            "Keep polling",
+                            Tone::Quiet,
+                            waiting,
+                            theme,
+                        )
+                        .when(!waiting, |d| {
+                            d.on_click(cx.listener(|this, _, _, cx| {
+                                this.save(Field::Page, cx, |c| {
+                                    c.general.detection = DetectionMode::Polling;
+                                });
+                            }))
+                        }),
+                    ),
+            )
     }
 
     // Chrome --------------------------------------------------------------

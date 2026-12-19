@@ -1,0 +1,133 @@
+# Latch's entry point (https://taskfile.dev). `task` lists the tasks.
+#
+# Every task is safe to run again. Latch builds and runs on Windows only;
+# elsewhere the Rust tasks type-check and lint the Windows code against the
+# Windows target without linking, and `test` runs the platform-neutral core.
+
+version: "3"
+
+vars:
+  WINDOWS_TARGET: x86_64-pc-windows-msvc
+  # Off Windows, check the Windows code against the Windows target.
+  TARGET: '{{if ne OS "windows"}}--target {{.WINDOWS_TARGET}}{{end}}'
+
+tasks:
+  default:
+    desc: List the tasks
+    silent: true
+    cmds:
+      - task --list
+
+  up:
+    desc: Install everything (Rust toolchain, crates, site tools) and build Latch
+    cmds:
+      - task: deps
+      - task: build:dev
+
+  deps:
+    desc: Install the pinned Rust toolchain and the site's dev tools
+    cmds:
+      - task: deps:rust
+      - task: deps:site
+
+  deps:rust:
+    desc: Install the toolchain rust-toolchain.toml pins, its components and target, and fetch crates
+    preconditions:
+      - sh: command -v rustup
+        msg: "Latch needs rustup. Install it from https://rustup.rs, then run `task up` again."
+    cmds:
+      # With no name, rustup installs the toolchain the toolchain file pins,
+      # with its components and targets. Older rustup lacks that form; there
+      # the first cargo call installs it.
+      - rustup toolchain install || cargo --version
+      - cargo fetch --locked
+
+  deps:site:
+    desc: Install the site's lint and format tools
+    dir: site
+    preconditions:
+      - sh: command -v npm
+        msg: "The site's tools need Node.js and npm. Install Node.js, then run `task up` again."
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
+    cmds:
+      - npm ci --no-fund --no-audit
+
+  build:dev:
+    desc: Build a debug Latch (on Windows), or type-check it (elsewhere)
+    cmds:
+      - cmd: cargo build --locked
+        platforms: [windows]
+      - cmd: cargo check --locked {{.TARGET}} --all-targets
+        platforms: [linux, darwin]
+
+  build:
+    desc: Build the release latch.exe (Windows only)
+    cmds:
+      - cmd: cargo build --release --locked
+        platforms: [windows]
+      - cmd: echo "Latch builds on Windows only. CI builds latch.exe on windows-latest." && exit 1
+        platforms: [linux, darwin]
+
+  run:
+    desc: Build and start Latch in the tray (Windows only)
+    cmds:
+      - cmd: cargo run --locked
+        platforms: [windows]
+      - cmd: echo "Latch runs on Windows only." && exit 1
+        platforms: [linux, darwin]
+
+  test:
+    desc: Run the tests
+    cmds:
+      - cargo test --locked
+
+  style:
+    desc: Check formatting and lints (rustfmt, clippy, site)
+    cmds:
+      - task: style:rust
+      - task: style:site
+
+  style:rust:
+    desc: Check Rust formatting and clippy, warnings as errors
+    cmds:
+      - cargo fmt --all --check
+      - cargo clippy --locked {{.TARGET}} --all-targets -- -D warnings
+
+  style:site:
+    desc: Check the site's formatting, HTML and scripts
+    dir: site
+    deps: [deps:site]
+    cmds:
+      - npm run lint
+
+  style:fix:
+    desc: Fix what the style checks can fix, then check again
+    cmds:
+      - cargo fmt --all
+      - cargo clippy --locked {{.TARGET}} --all-targets --fix --allow-dirty --allow-staged
+      - task: style:fix:site
+      - task: style
+
+  style:fix:site:
+    desc: Format the site and apply lint fixes
+    dir: site
+    deps: [deps:site]
+    cmds:
+      - npm run format
+      - npx eslint --fix
+
+  site:serve:
+    desc: Serve the site locally on http://localhost:8788
+    dir: site
+    cmds:
+      - npm run serve
+
+  ci:
+    desc: What CI runs before the release build
+    cmds:
+      - task: style
+      - task: test

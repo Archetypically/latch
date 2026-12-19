@@ -13,16 +13,33 @@ See [SPEC.md](SPEC.md) for the design and acceptance criteria,
 
 ## Development
 
-The toolchain is pinned in `rust-toolchain.toml`. Latch builds on Windows
-only; on other systems the Windows code can still be linted:
+[Task](https://taskfile.dev) is the entry point. `task` lists everything.
 
 ```sh
-cargo fmt --check
-cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+task up          # install the pinned toolchain, crates and site tools; build
+task style       # rustfmt, clippy (warnings are errors), site lint
+task style:fix   # fix what can be fixed, then check again
+task test
+task run         # start Latch in the tray (Windows)
+task build       # release latch.exe (Windows)
+task site:serve  # the site on http://localhost:8788
 ```
 
-CI builds and smoke-tests `latch.exe` on `windows-latest` for every push to
-`develop`. A merge to `main` publishes a GitHub Release, which running copies
+The toolchain is pinned in `rust-toolchain.toml`. Latch builds on Windows
+only; on other systems the Rust tasks type-check and lint the Windows code
+against the Windows target without linking.
+
+### Game detection
+
+By default Latch detects games by event (ETW), which needs one admin step:
+Latch asks once to add your account to Windows' Performance Log Users group,
+and it takes effect at your next sign-in. Decline, and Latch polls the
+process list every 1.5 seconds instead, so changes can lag slightly. Switch
+between the two in Settings > General. [SPEC.md](SPEC.md#game-detection) has
+the details.
+
+CI runs `task style`, `task test` and `task build`, then smoke-tests
+`latch.exe`, on `windows-latest` for every push to `develop`. A merge to `main` publishes a GitHub Release, which running copies
 install within a day. The website lives in [`site/`](site/README.md).
 
 ## License

@@ -26,9 +26,9 @@ one module and one optional config field.
 
 ## Behavior
 
-- Poll the process list every 1–2 seconds (`sysinfo` crate is fine). Match
-  configured executable names, case-insensitive. No WMI, no ETW, no service,
-  no admin rights.
+- Detect games by event when allowed, by polling otherwise; see "Game
+  detection" below. Match configured executable names, case-insensitive. No
+  WMI, no service. Admin rights only for the one-time event access step.
 - On game start: engage each configured dimension. On game end: release each
   one back to the desktop defaults named in config.
 - If two configured games run at once, the most recently started wins. When
@@ -44,6 +44,95 @@ one module and one optional config field.
   and HDR was off, kill the game process on first sight, enable HDR, relaunch
   it from its original path. Guard against loops: at most once per game per
   10 minutes. Overwatch may not need this; leave it off there until proven.
+
+## Game detection
+
+Two modes, picked in Settings > General > Game detection, stored as
+`general.detection`:
+
+- **Event-driven, faster** (`"events"`, the default): Latch hears about a
+  game the moment it starts and the moment it exits.
+- **Polling, slower** (`"polling"`): Latch reads the process list every
+  `poll_ms` (1000–2000 ms, default 1500), so a start or exit can be noticed
+  up to that late.
+
+There is no hybrid. In event mode nothing reads the process list on a timer.
+When event mode cannot run (no access yet, or Windows refuses the session),
+Latch polls instead and says so in Settings, and switches to events as soon
+as they work.
+
+### Event-driven
+
+- **Start.** A real-time ETW session, `Latch-Process-Events`, with the
+  `Microsoft-Windows-Kernel-Process` provider
+  (`{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}`), keyword
+  `WINEVENT_KEYWORD_PROCESS` (`0x10`), level 4: event 1 is a process start,
+  event 2 a process stop. Read the payload through TDH by property name
+  (`ProcessID`, `CreateTime`, `ImageName`), never by offset, so a new event
+  version still parses. The callback keeps only processes whose image file
+  name is a configured exe.
+- **Latency.** Real-time sessions hand buffers over once a second by default,
+  which would be no better than polling. Set `EVENT_TRACE_USE_MS_FLUSH_TIMER`
+  (`0x10`, Windows 7+) with `FlushTimer = 100`, so events arrive within about
+  100 ms.
+- **Exit.** Open each matched game with
+  `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` (or `SYNCHRONIZE` alone
+  if that is refused) and wait on all the handles from one thread
+  (`WaitForMultipleObjects`, 63 games at most). The handle signals the
+  instant the process ends. A game that refuses even `SYNCHRONIZE` (some
+  anti-cheat) ends by its process-stop event instead.
+- **Resync.** One process-list read, never on a timer, when:
+  - the session starts or restarts, which catches games already running
+    when Latch starts;
+  - the configured exes change, which catches a game added while it runs;
+  - the session reports lost events. Latch reads the session's `EventsLost`
+    and `RealTimeBuffersLost` counters every 5 s; that is a counter read, not
+    a process scan.
+- **Session loss.** If the session ends (another tool stopped it, an ETW
+  error), poll until it is back and reconnect after 1, 2, 5, 10, then every
+  30 s, then resync. If Windows refuses access on reconnect, stay on polling.
+- **Orphans.** ETW sessions outlive the process that started them. On start,
+  stop a session left with Latch's name (a crash) and start a fresh one.
+  Stop the session on every exit, before the release finishes.
+- **PID reuse.** Track games by PID and create time. A held handle keeps the
+  PID from being reused; a stop event removes only the entry whose create
+  time matches; a resync replaces an entry whose start time differs.
+- **Session limit.** Windows allows about 64 sessions. If none is free, poll
+  and retry every 30 s.
+- **Housekeeping.** The runtime still wakes every `poll_ms` to check the
+  config file and refresh dimension state. It reads no process list then.
+- **Compatibility restart.** A game seen by event is at most 5 s old when the
+  runtime sees it; that is the "just started" window, in place of polling's
+  two intervals.
+
+### Event access (the one-time admin step)
+
+- Windows lets only elevated administrators, members of the built-in
+  **Performance Log Users** group (`S-1-5-32-559`), and service accounts start
+  an ETW session and enable a provider. Latch runs unelevated, so the user's
+  account must be in that group. By default the group has
+  `TRACELOG_CREATE_REALTIME`, `TRACELOG_ACCESS_REALTIME` and
+  `TRACELOG_GUID_ENABLE`.
+- **The ask.** The first time Latch runs in event mode without access, it
+  opens Settings at General, once ever (`HKCU\Software\Latch`,
+  `EventAccessAsked`). The note there says what the step is for and what
+  happens without it: "Event-driven detection needs a one-time admin step.
+  ... Without it, Latch checks for games every 1.5 seconds, so HDR and Sonar
+  can lag slightly behind a game starting or quitting." It also says that
+  membership lets other apps the user runs read Windows performance traces.
+  Two buttons: **Allow…** and **Keep polling** (sets `detection = "polling"`).
+- **Allow.** Latch starts itself elevated (`ShellExecuteExW`, verb `runas`)
+  with `--grant-event-access <SID>`. The SID is the unelevated user's own,
+  because the elevated process may run as a different administrator. That
+  process does one thing and exits: `NetLocalGroupAddMembers` on the group
+  found by its well-known SID (group names are localized). Already being a
+  member counts as success. It accepts only an account SID.
+- **Next sign-in.** A sign-in's token gets its groups when the user signs in,
+  so the membership works from the next sign-in. Until then Latch polls and
+  Settings says "Sign out of Windows and back in to switch."
+- **Declined or failed.** Latch keeps polling; Settings shows why and offers
+  Allow again. Latch never asks again unprompted.
+- This is the only UAC prompt Latch shows. No service.
 
 ## HDR implementation
 
@@ -115,6 +204,9 @@ example on first run. Hot-reload on change; a bad edit keeps the last good
 config and says so in the tray menu.
 
 ```toml
+[general]
+detection = "events"           # or "polling"
+
 [desktop]
 hdr = false
 sonar_preset = "Flat"          # preset name to restore
@@ -174,6 +266,11 @@ whole product surface.
 - Rust, stable toolchain, edition 2021 or later. `windows` crate for Win32.
   Small dependency set; every dependency earns its place. No async runtime
   unless something truly needs it; threads and channels are enough.
+- [Task](https://taskfile.dev) is the entry point: `task up` installs the
+  toolchain, crates and site tools and builds (idempotent); `task style`
+  checks rustfmt, clippy and the site; `task style:fix` fixes what it can;
+  `task test`, `task build`, `task run`, `task site:serve`. CI runs the same
+  tasks.
 - Single binary, no installer. Logs to `%LOCALAPPDATA%\Latch\latch.log`,
   rotated at 1 MB. Log every engage, release, failure, and update.
 - Tests: config parsing and validation, game/profile resolution, the
@@ -195,6 +292,9 @@ whole product surface.
    app has updated itself and restarted cleanly.
 6. The tray icon and menu look designed, in light and dark mode, at 100% and
    150% scaling. Screenshots in the README prove it.
+7. With event access, HDR turns on within about a tenth of a second of
+   Overwatch starting and restores the moment it exits. Without it, Latch
+   polls and Settings says why.
 
 ## Out of scope for v1
 

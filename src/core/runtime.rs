@@ -1,5 +1,5 @@
-//! The loop at Latch's center. It owns the dimensions, polls the process list,
-//! reloads the config, and engages or releases profiles. It runs on its own
+//! The loop at Latch's center. It owns the dimensions, asks the [`Detector`]
+//! which games run, reloads the config, and engages or releases profiles. It runs on its own
 //! thread and talks to the rest of the app through a command channel in and
 //! a [`Sink`] out. Platform-neutral: the Windows pieces come in as trait
 //! objects.
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::core::config::{Config, ConfigError};
 use crate::core::dimension::{Dimension, DimensionKind, DimensionState, Profile};
 use crate::core::state::{ActiveGame, Command, DimensionStatus, Notice, Snapshot};
-use crate::core::watcher::{RunningGame, Watcher, winner};
+use crate::core::watcher::{Detector, RunningGame, winner};
 
 /// At most one compatibility restart per game in this window.
 /// How often a failed engage or release is tried again.
@@ -23,11 +23,6 @@ const RESTART_GUARD: Duration = Duration::from_mins(10);
 const RELAUNCH_GRACE: Duration = Duration::from_secs(45);
 /// Re-read dimension state this often, so the tray notices outside changes.
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
-/// A compatibility restart only kills a game that started within this many
-/// poll intervals, so it never kills one that has been running for a while
-/// (say, a game added to the config mid-session).
-const RESTART_FRESH_POLLS: u32 = 2;
-const RESTART_SLACK: Duration = Duration::from_secs(2);
 
 /// Where the runtime's output goes.
 pub trait Sink: Send {
@@ -111,7 +106,7 @@ pub struct Runtime {
     statuses: HashMap<DimensionKind, DimensionStatus>,
     processes: Box<dyn ProcessControl>,
     sink: Box<dyn Sink>,
-    watcher: Watcher,
+    detector: Box<dyn Detector>,
     /// The game whose profile is engaged, and that profile.
     active: Option<(String, Profile)>,
     paused: bool,
@@ -136,6 +131,7 @@ impl Runtime {
         config: Result<Config, String>,
         mut dimensions: Vec<Box<dyn Dimension>>,
         processes: Box<dyn ProcessControl>,
+        detector: Box<dyn Detector>,
         sink: Box<dyn Sink>,
     ) -> Self {
         dimensions.sort_by_key(|d| d.kind());
@@ -168,7 +164,7 @@ impl Runtime {
             statuses,
             processes,
             sink,
-            watcher: Watcher::new(),
+            detector,
             active: None,
             paused: false,
             hold: Hold::None,
@@ -187,6 +183,7 @@ impl Runtime {
     /// dimension on the way out, so quitting never strands a game's settings.
     pub fn run(mut self, commands: &Receiver<Command>) {
         log::info!("watching for {} games", self.config.good.games.len());
+        self.detector.set_mode(self.config.good.general.detection);
         self.refresh_states();
         self.tick();
         loop {
@@ -203,10 +200,14 @@ impl Runtime {
         // with no game active.
         log::info!("shutting down: releasing to the desktop");
         self.release_all();
+        // Dropping the runtime drops the detector, which stops its event
+        // session: ETW sessions outlive the process that started them.
     }
 
     fn handle(&mut self, command: &Command) {
-        log::info!("command: {command:?}");
+        if *command != Command::Wake {
+            log::info!("command: {command:?}");
+        }
         match command {
             &Command::ForceHdr(on) => {
                 let profile = Profile {
@@ -249,7 +250,9 @@ impl Runtime {
                 // carry the result over for it to apply a profile edit.
                 self.config_dirty |= self.config.reload(true);
             }
-            Command::Shutdown => {}
+            Command::RecheckDetection => self.detector.recheck(),
+            // The tick that follows every command does the looking.
+            Command::Wake | Command::Shutdown => {}
         }
     }
 
@@ -259,6 +262,9 @@ impl Runtime {
 
     fn tick(&mut self) {
         let config_changed = self.config.reload(false) | std::mem::take(&mut self.config_dirty);
+        if config_changed {
+            self.detector.set_mode(self.config.good.general.detection);
+        }
         let keys: HashSet<String> = self
             .config
             .good
@@ -266,7 +272,7 @@ impl Runtime {
             .iter()
             .map(crate::core::config::Game::key)
             .collect();
-        let running = self.watcher.poll(&keys);
+        let running = self.detector.running(&keys);
         self.compatibility_restart(&running);
 
         let mut desired = if self.paused {
@@ -427,10 +433,11 @@ impl Runtime {
     /// config opts in and HDR was off. At most once per game per 10 minutes.
     fn compatibility_restart(&mut self, running: &[RunningGame]) {
         let first_poll = std::mem::take(&mut self.first_poll);
-        // Plus a little slack: start times are whole seconds and a tick can
-        // run late behind a slow engage.
-        let fresh_secs = (self.config.good.general.poll_interval() * RESTART_FRESH_POLLS
-            + RESTART_SLACK)
+        // A game seen by event shows up within a fraction of a second; by
+        // polling, up to an interval late. The detector says how late.
+        let fresh_secs = self
+            .detector
+            .fresh_window(self.config.good.general.poll_interval())
             .as_secs();
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -505,6 +512,7 @@ impl Runtime {
             dimensions,
             config_error: self.config.error.clone(),
             overridden: self.hold != Hold::None,
+            detection: self.detector.status(),
         }
     }
 
