@@ -36,6 +36,10 @@ pub enum Detection {
 pub enum Fallback {
     /// The account lacks event access; the one-time admin step grants it.
     NeedsAccess,
+    /// The narrow grant is in place, but Windows still refused at this call
+    /// (`StartTrace`, `EnableTraceEx2` or `OpenTrace`). The group grant is
+    /// the way left.
+    NeedsGroup(String),
     /// The account has event access, from the next sign-in on.
     SignOutPending,
     /// Event detection failed for another reason; Latch retries. One sentence.
@@ -138,6 +142,9 @@ pub struct AppStatus {
     pub update: UpdateStatus,
     /// The one-time event access grant.
     pub grant: GrantStatus,
+    /// Latch has granted event access on this PC (narrow or group), so
+    /// Settings offers to remove it.
+    pub event_access: bool,
 }
 
 impl Default for AppStatus {
@@ -147,11 +154,23 @@ impl Default for AppStatus {
             autostart: false,
             update: UpdateStatus::Idle,
             grant: GrantStatus::Idle,
+            event_access: false,
         }
     }
 }
 
-/// Where the one-time event access grant is.
+/// An admin step for event access. Each is one UAC prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessStep {
+    /// Rights on Latch's session and the Kernel-Process provider only.
+    Narrow,
+    /// Membership of Performance Log Users, when the narrow grant is refused.
+    Group,
+    /// Remove both.
+    Remove,
+}
+
+/// Where the last event access step is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum GrantStatus {
     #[default]
@@ -160,7 +179,9 @@ pub enum GrantStatus {
     Waiting,
     /// The user cancelled the admin prompt.
     Cancelled,
-    /// The grant failed; the message says why.
+    /// Event access was removed.
+    Removed,
+    /// The step failed; the message says why.
     Failed(String),
 }
 

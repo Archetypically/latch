@@ -44,8 +44,8 @@ pub trait Services: Send + Sync + 'static {
     fn open_path(&self, path: &Path);
     /// Quit Latch.
     fn quit(&self);
-    /// Ask Windows for the one-time event access grant (a UAC prompt).
-    fn grant_event_access(&self);
+    /// Run an event access step (one UAC prompt).
+    fn event_access(&self, step: crate::core::state::AccessStep);
 }
 
 actions!(latch_ui, [FocusNext, FocusPrevious]);

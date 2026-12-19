@@ -286,19 +286,31 @@ Your call: ETW start events plus a `SYNCHRONIZE` exit wait, a one-time admin
 ask, polling when that is declined or fails, a settings toggle, no hybrid.
 SPEC.md "Game detection" is the full design. The calls I made inside that:
 
-- **Access by Performance Log Users membership.** It is the documented route
-  (StartTrace and EnableTraceEx2 both name it) and the group gets the
-  real-time rights by default. It works only from the next sign-in, and it
-  lets any program you run start ETW sessions. If you disagree: the elevated
-  step could instead call `EventAccessControl` to grant your SID rights on
-  Latch's session and the Kernel-Process provider only. That is narrower
-  and needs no sign-out, but I could not confirm it covers every check
-  StartTrace makes, so I chose the documented route.
+- **Access: the narrow grant first, the group as fallback** (your pick,
+  Saturday, December 19th). The narrow grant gives your SID rights on
+  Latch's session GUID and the Kernel-Process provider through
+  `EventAccessControl`; it works at once. The documented rights map
+  (create and consume on the session GUID, enable on the provider GUID)
+  says that is enough, but I could not confirm StartTrace checks nothing
+  else. If Windows still refuses, Settings names the refused call and
+  offers Performance Log Users (works from the next sign-in, broader).
+- **Guarding Windows' defaults.** The docs don't say whether adding a rule to
+  a GUID with no explicit entry keeps Windows' default rules or replaces
+  them. The elevated step checks: every rule before must still be there
+  after, or it rolls back and reports failure. So the worst case is a
+  failed grant, never locking Administrators out of Kernel-Process.
+- **Remove.** Settings > General > Event access > Remove… takes out the
+  session entry, only your rules on the provider, and the group membership,
+  then switches to polling. If the provider had no explicit entry before,
+  Remove leaves an explicit copy of the defaults rather than deleting it:
+  deleting would be wrong if something else added rules since. If you
+  disagree: Remove could delete the provider entry when its rules equal the
+  defaults.
 - **The ask opens Settings at General once ever**, not a separate dialog
   window, and records `EventAccessAsked` in `HKCU\Software\Latch`.
   Cancelling the UAC prompt keeps `detection = "events"` (Latch polls, and
-  Allow is offered again); only **Keep polling** switches the config. If you
-  disagree: cancel could switch to polling too.
+  the step is offered again); only **Keep polling** switches the config. If
+  you disagree: cancel could switch to polling too.
 - **Not a hybrid, but not blind either.** In event mode nothing scans
   processes on a timer. A one-off resync scan runs when the session starts
   or reconnects, when the configured exes change, and when ETW's
@@ -332,10 +344,13 @@ SPEC.md "Game detection" is the full design. The calls I made inside that:
 
 ### Not verified for this change
 
-Only a run on your PC can confirm: that an unelevated member of Performance
-Log Users can start the session and enable Kernel-Process (a provider can
-carry its own security descriptor); that the UAC flow, the group add and
-the next-sign-in switch work; that events arrive within about 100 ms; that
+Only a run on your PC can confirm: that the narrow grant alone lets an
+unelevated Latch start the session, enable Kernel-Process and consume it
+(the log says which call is refused if not); that the elevated step keeps
+Windows' default rules (or rolls back); that Remove finds the object name
+for `SetNamedSecurityInfoW` (undocumented; Remove reports partial if not);
+that the group fallback works for an unelevated member and the
+next-sign-in switch happens; that the UAC flow works; that events arrive within about 100 ms; that
 `TdhGetProperty` reads `ProcessID`, `CreateTime` and `ImageName`; that
 Overwatch (and any anti-cheat game) allows a `SYNCHRONIZE` handle; and that
 `ProcessTrace` returns when the session is stopped at quit. What I checked:

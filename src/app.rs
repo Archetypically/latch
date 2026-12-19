@@ -22,7 +22,8 @@ use gpui::{App, AsyncApp, QuitMode, SystemNotification};
 use crate::core::config;
 use crate::core::runtime::{Runtime, Sink};
 use crate::core::state::{
-    AppStatus, Command, Detection, Fallback, GrantStatus, Notice, Snapshot, UpdateStatus,
+    AccessStep, AppStatus, Command, Detection, Fallback, GrantStatus, Notice, Snapshot,
+    UpdateStatus,
 };
 use crate::ui::{self, Services};
 use crate::win::events::{Waker, WinDetector};
@@ -51,10 +52,10 @@ enum AppEvent {
     Notice(Notice),
     Tray(TrayAction),
     Update(UpdateStatus),
-    /// The one-time event access grant moved on.
-    Grant(GrantStatus),
-    /// The settings window asked for the event access grant.
-    GrantEventAccess,
+    /// An event access step ended.
+    Access(AccessStep, GrantStatus),
+    /// The settings window asked for an event access step.
+    AccessStep(AccessStep),
     /// An update is installed and the new binary is starting: exit now.
     RestartForUpdate,
 }
@@ -124,8 +125,8 @@ impl Services for AppServices {
         let _ = self.events.send_blocking(AppEvent::Tray(TrayAction::Quit));
     }
 
-    fn grant_event_access(&self) {
-        let _ = self.events.send_blocking(AppEvent::GrantEventAccess);
+    fn event_access(&self, step: AccessStep) {
+        let _ = self.events.send_blocking(AppEvent::AccessStep(step));
     }
 }
 
@@ -266,6 +267,7 @@ pub fn run(args: &[String]) -> ExitCode {
         snapshot: Snapshot::default(),
         status: AppStatus {
             autostart: autostart::is_enabled(),
+            event_access: event_access::granted_any(),
             ..AppStatus::default()
         },
         releaser: Arc::clone(&releaser),
@@ -324,15 +326,21 @@ impl Hub {
                     ui::show_detection(cx);
                 }
             }
-            AppEvent::Grant(status) => {
-                if status == GrantStatus::Idle {
-                    // The grant ran: the runtime checks access again.
+            AppEvent::Access(step, status) => {
+                let done = matches!(status, GrantStatus::Idle | GrantStatus::Removed);
+                if done && step == AccessStep::Remove {
+                    // Without access, events cannot run: say so in the config.
+                    set_polling(&paths::config_path(), &self.commands);
+                }
+                if done {
+                    // The step ran: the runtime checks access again.
                     let _ = self.commands.send(Command::RecheckDetection);
                 }
                 self.status.grant = status;
+                self.status.event_access = event_access::granted_any();
                 self.refresh(cx, false, true);
             }
-            AppEvent::GrantEventAccess => self.grant_event_access(cx),
+            AppEvent::AccessStep(step) => self.run_access_step(step, cx),
             AppEvent::Notice(notice) => {
                 cx.show_system_notification(SystemNotification {
                     tag: NOTICE_TAG.into(),
@@ -400,8 +408,8 @@ impl Hub {
         );
     }
 
-    /// Run the one-time grant on a worker: it blocks on the admin prompt.
-    fn grant_event_access(&mut self, cx: &mut App) {
+    /// Run an event access step on a worker: it blocks on the admin prompt.
+    fn run_access_step(&mut self, step: AccessStep, cx: &mut App) {
         if self.status.grant == GrantStatus::Waiting {
             return;
         }
@@ -409,17 +417,20 @@ impl Hub {
         self.refresh(cx, false, true);
         let events = self.events.clone();
         let spawned = thread::Builder::new()
-            .name("latch-grant".into())
+            .name("latch-access".into())
             .spawn(move || {
-                let status = match event_access::grant() {
-                    event_access::Grant::Done => GrantStatus::Idle,
-                    event_access::Grant::Cancelled => GrantStatus::Cancelled,
-                    event_access::Grant::Failed(message) => {
+                let status = match event_access::run_step(step) {
+                    event_access::Outcome::Done if step == AccessStep::Remove => {
+                        GrantStatus::Removed
+                    }
+                    event_access::Outcome::Done => GrantStatus::Idle,
+                    event_access::Outcome::Cancelled => GrantStatus::Cancelled,
+                    event_access::Outcome::Failed(message) => {
                         log::warn!("event access: {message}");
                         GrantStatus::Failed(message)
                     }
                 };
-                let _ = events.send_blocking(AppEvent::Grant(status));
+                let _ = events.send_blocking(AppEvent::Access(step, status));
             });
         if let Err(e) = spawned {
             self.status.grant = GrantStatus::Failed(format!("Latch could not start: {e}"));
@@ -438,6 +449,21 @@ impl Hub {
     fn shutdown(&mut self, cx: &mut App) {
         self.releaser.release();
         cx.quit();
+    }
+}
+
+/// Switch the config to polling, keeping the file's comments.
+fn set_polling(path: &Path, commands: &mpsc::Sender<Command>) {
+    let Ok(mut config) = config::load_or_create(path) else {
+        log::warn!("event access removed, but the config does not parse; left as it is");
+        return;
+    };
+    config.general.detection = config::DetectionMode::Polling;
+    match config::save(path, &config) {
+        Ok(()) => {
+            let _ = commands.send(Command::ReloadConfig);
+        }
+        Err(e) => log::warn!("could not switch the config to polling: {e}"),
     }
 }
 

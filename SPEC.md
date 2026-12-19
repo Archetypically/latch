@@ -107,32 +107,61 @@ as they work.
 
 ### Event access (the one-time admin step)
 
-- Windows lets only elevated administrators, members of the built-in
-  **Performance Log Users** group (`S-1-5-32-559`), and service accounts start
-  an ETW session and enable a provider. Latch runs unelevated, so the user's
-  account must be in that group. By default the group has
-  `TRACELOG_CREATE_REALTIME`, `TRACELOG_ACCESS_REALTIME` and
-  `TRACELOG_GUID_ENABLE`.
+Windows lets only elevated administrators, members of the built-in
+**Performance Log Users** group (`S-1-5-32-559`), service accounts, and
+accounts granted rights through `EventAccessControl` start an ETW session
+and enable a provider. Latch runs unelevated, so it needs one admin step.
+
+- **The narrow grant (first choice).** `EventAccessControl`
+  (`EventSecurityAddDACL`) adds an allow rule for the user's own SID on two
+  GUIDs only:
+  - Latch's session GUID (`Wnode.Guid` of `Latch-Process-Events`,
+    `{6C1E7A52-3F0D-4B8E-9A61-5D2C8E4FB173}`): `TRACELOG_CREATE_REALTIME`,
+    `TRACELOG_ACCESS_REALTIME`, `WMIGUID_QUERY` (start it, read it in real
+    time, read its lost-event counters).
+  - The Kernel-Process provider: `TRACELOG_GUID_ENABLE`.
+  Windows checks these when the session starts, so it works at once, with
+  no sign-out. Any program the user runs could use the same two rights, but
+  nothing more.
+- **Guarding Windows' defaults.** A GUID with no explicit entry uses
+  Windows' default rules, and an explicit entry replaces them. So the
+  elevated step reads each GUID's rules before and after (`EventAccessQuery`)
+  and requires every earlier rule to still be there plus the new one. If not,
+  it puts things back (`EventAccessRemove` when there was no entry before,
+  else the earlier rules written back) and reports failure.
+- **The group (fallback).** If the session is still refused after the narrow
+  grant, Settings says which call Windows refused (`StartTrace`,
+  `EnableTraceEx2` or `OpenTrace`) and offers the group instead: one more
+  admin step, `NetLocalGroupAddMembers` on the group found by its well-known
+  SID (names are localized). A sign-in's token gets its groups at sign-in,
+  so it works from the next sign-in; until then Latch polls and Settings
+  says "Sign out of Windows and back in to switch." The note says that
+  membership also lets other apps the user runs read Windows performance
+  traces.
 - **The ask.** The first time Latch runs in event mode without access, it
   opens Settings at General, once ever (`HKCU\Software\Latch`,
-  `EventAccessAsked`). The note there says what the step is for and what
-  happens without it: "Event-driven detection needs a one-time admin step.
-  ... Without it, Latch checks for games every 1.5 seconds, so HDR and Sonar
-  can lag slightly behind a game starting or quitting." It also says that
-  membership lets other apps the user runs read Windows performance traces.
-  Two buttons: **Allow…** and **Keep polling** (sets `detection = "polling"`).
-- **Allow.** Latch starts itself elevated (`ShellExecuteExW`, verb `runas`)
-  with `--grant-event-access <SID>`. The SID is the unelevated user's own,
-  because the elevated process may run as a different administrator. That
-  process does one thing and exits: `NetLocalGroupAddMembers` on the group
-  found by its well-known SID (group names are localized). Already being a
-  member counts as success. It accepts only an account SID.
-- **Next sign-in.** A sign-in's token gets its groups when the user signs in,
-  so the membership works from the next sign-in. Until then Latch polls and
-  Settings says "Sign out of Windows and back in to switch."
+  `EventAccessAsked`). The note says what the step is for and what happens
+  without it ("Without it, Latch checks for games every 1.5 seconds, so HDR
+  and Sonar can lag slightly behind a game starting or quitting."). Two
+  buttons: **Allow…** and **Keep polling** (sets `detection = "polling"`).
+- **How it runs.** Latch starts itself elevated (`ShellExecuteExW`, verb
+  `runas`) with `--grant-event-access`, `--grant-event-access-group` or
+  `--remove-event-access`, and the unelevated user's own SID, because the
+  elevated process may run as a different administrator. That process makes
+  the one change and exits. It accepts only an account SID. After a narrow
+  grant succeeds, Latch records `EventAccessNarrow` in `HKCU\Software\Latch`.
+- **Removing it.** Settings > General > Event access > **Remove…** (one admin
+  step): drop Latch's session GUID entry (`EventAccessRemove`; nothing else
+  uses that GUID), take only the user's rules off the Kernel-Process
+  provider (the rest of its rules are written back unchanged, through
+  `SetNamedSecurityInfoW` with `SE_WMIGUID_OBJECT`, only under the object
+  name whose rules match `EventAccessQuery`'s), leave Performance Log Users,
+  then switch to `detection = "polling"`. Latch is a single exe with no
+  installer, so this is the uninstall step too.
 - **Declined or failed.** Latch keeps polling; Settings shows why and offers
-  Allow again. Latch never asks again unprompted.
-- This is the only UAC prompt Latch shows. No service.
+  the step again. Latch never asks again unprompted.
+- These are the only UAC prompts Latch shows, and only when the user presses
+  the button. No service.
 
 ## HDR implementation
 

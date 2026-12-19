@@ -28,7 +28,7 @@ use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::config::DetectionMode;
 use crate::core::config::{self, Config, Game};
 use crate::core::state::{
-    Command, Detection, Fallback, GrantStatus, IconState, Snapshot, UpdateStatus,
+    AccessStep, Command, Detection, Fallback, GrantStatus, IconState, Snapshot, UpdateStatus,
 };
 use crate::win::hdr::DisplayInfo;
 use crate::win::paths;
@@ -1760,7 +1760,7 @@ impl SettingsView {
     }
 
     /// Game detection: the event-driven or polling choice, what is running,
-    /// and the one-time event access note.
+    /// the one-time event access note, and the way to remove that access.
     fn render_detection(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Ok(config) = &self.config else {
             return controls::nothing();
@@ -1768,6 +1768,7 @@ impl SettingsView {
         let live = Live::get(cx);
         let detection = live.snapshot.detection.clone();
         let grant = live.status.grant.clone();
+        let granted = live.status.event_access;
         let mode = config.general.detection;
         let seconds = config.general.poll_interval().as_secs_f32();
         let lag = format!(
@@ -1812,22 +1813,40 @@ impl SettingsView {
             ),
             theme,
         ));
-        match detection {
+        match &detection {
             Detection::Fallback(Fallback::Unavailable(message)) => {
                 body = body.child(div().pt(px(8.)).child(controls::attention(
                     format!(
                         "{} Latch is polling for now, so changes can lag slightly, and tries \
                          again.",
-                        sentence(&message)
+                        sentence(message)
                     ),
                     theme,
                 )));
             }
             Detection::Fallback(Fallback::NeedsAccess) => {
-                body = body.child(Self::render_access_note(&grant, &lag, theme, cx));
+                body = body.child(Self::render_access_note(
+                    AccessStep::Narrow,
+                    &grant,
+                    &lag,
+                    theme,
+                    cx,
+                ));
+            }
+            Detection::Fallback(Fallback::NeedsGroup(_)) => {
+                body = body.child(Self::render_access_note(
+                    AccessStep::Group,
+                    &grant,
+                    &lag,
+                    theme,
+                    cx,
+                ));
             }
             _ => {}
         }
+        body = body.children(Self::render_access_removal(
+            granted, &grant, &detection, theme, cx,
+        ));
         div()
             .flex()
             .flex_col()
@@ -1836,22 +1855,95 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The one-time admin ask, in words: what it is for and what happens
-    /// without it.
+    /// The way to take event access back, and how the last step went when
+    /// no access note is showing it.
+    fn render_access_removal(
+        granted: bool,
+        grant: &GrantStatus,
+        detection: &Detection,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
+        let waiting = *grant == GrantStatus::Waiting;
+        let mut rows = Vec::new();
+        if granted {
+            rows.push(controls::row(
+                "Event access",
+                Some(
+                    "Remove what Latch's admin step added to Windows. Latch switches to polling."
+                        .into(),
+                ),
+                false,
+                controls::button("remove-access", "Remove…", Tone::Danger, waiting, theme).when(
+                    !waiting,
+                    |d| {
+                        d.on_click(cx.listener(|_, _, _, cx| {
+                            Live::get(cx).services.event_access(AccessStep::Remove);
+                        }))
+                    },
+                ),
+                theme,
+            ));
+        }
+        match grant {
+            GrantStatus::Removed => {
+                rows.push(div().pt(px(8.)).child(controls::secondary(
+                    "Event access removed. Latch is polling.",
+                    theme,
+                )));
+            }
+            GrantStatus::Failed(message)
+                if !matches!(
+                    detection,
+                    Detection::Fallback(Fallback::NeedsAccess | Fallback::NeedsGroup(_))
+                ) =>
+            {
+                rows.push(
+                    div()
+                        .pt(px(8.))
+                        .child(controls::attention(sentence(message), theme)),
+                );
+            }
+            _ => {}
+        }
+        rows
+    }
+
+    /// The admin ask, in words: what it is for and what happens without it.
+    /// `step` is the narrow grant first, or the group when Windows refused
+    /// the narrow one.
     fn render_access_note(
+        step: AccessStep,
         grant: &GrantStatus,
         lag: &str,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
         let waiting = *grant == GrantStatus::Waiting;
+        let (title, detail, allow) = if step == AccessStep::Group {
+            (
+                "Windows refused the narrow grant on this PC.",
+                "Latch can add your account to Windows' Performance Log Users group instead. \
+                 That is one more admin step, works from your next sign-in, and also lets other \
+                 apps you run read Windows performance traces.",
+                "Use the group…",
+            )
+        } else {
+            (
+                "Event-driven detection needs a one-time admin step.",
+                "Windows lets your account start Latch's own event session and see processes \
+                 start, and nothing more, so Latch hears about a game the moment it starts \
+                 instead of checking for it. It works right away. You can remove it here later.",
+                "Allow…",
+            )
+        };
         let outcome = match grant {
             GrantStatus::Cancelled => Some(controls::secondary(
-                "Windows did not get approval, so Latch keeps polling. Allow asks again.",
+                "Windows did not get approval, so Latch keeps polling. You can ask again.",
                 theme,
             )),
             GrantStatus::Failed(message) => Some(controls::attention(sentence(message), theme)),
-            GrantStatus::Idle | GrantStatus::Waiting => None,
+            _ => None,
         };
         div()
             .flex()
@@ -1865,15 +1957,9 @@ impl SettingsView {
                     .text_size(type_size::BODY)
                     .line_height(px(20.))
                     .text_color(theme.text)
-                    .child("Event-driven detection needs a one-time admin step."),
+                    .child(title),
             )
-            .child(controls::secondary(
-                "Windows adds your account to its Performance Log Users group, so Latch hears \
-                 about a game the moment it starts instead of checking for it. It takes effect \
-                 the next time you sign in. Membership also lets other apps you run read \
-                 Windows performance traces.",
-                theme,
-            ))
+            .child(controls::secondary(detail, theme))
             .child(controls::secondary(format!("Without it, {lag}"), theme))
             .children(outcome)
             .child(
@@ -1887,15 +1973,15 @@ impl SettingsView {
                             if waiting {
                                 "Waiting for Windows…"
                             } else {
-                                "Allow…"
+                                allow
                             },
                             Tone::Primary,
                             waiting,
                             theme,
                         )
                         .when(!waiting, |d| {
-                            d.on_click(cx.listener(|_, _, _, cx| {
-                                Live::get(cx).services.grant_event_access();
+                            d.on_click(cx.listener(move |_, _, _, cx| {
+                                Live::get(cx).services.event_access(step);
                             }))
                         }),
                     )

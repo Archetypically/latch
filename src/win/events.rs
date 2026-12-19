@@ -47,7 +47,7 @@ use crate::core::watcher::{Detector, RunningGame, Watcher, polling_fresh_window}
 use crate::win::event_access::{self, Access};
 
 /// Microsoft-Windows-Kernel-Process.
-const PROVIDER: GUID = GUID::from_u128(0x22fb_2cd6_0e7b_422b_a0c7_2fad_1fd0_e716);
+pub(crate) const PROVIDER: GUID = GUID::from_u128(0x22fb_2cd6_0e7b_422b_a0c7_2fad_1fd0_e716);
 /// `WINEVENT_KEYWORD_PROCESS`: process start and stop only.
 const KEYWORD_PROCESS: u64 = 0x10;
 const EVENT_PROCESS_START: u16 = 1;
@@ -57,7 +57,7 @@ const EVENT_PROCESS_STOP: u16 = 2;
 /// and replaced.
 const SESSION_NAME: PCWSTR = w!("Latch-Process-Events");
 const SESSION_NAME_STR: &str = "Latch-Process-Events";
-const SESSION_GUID: GUID = GUID::from_u128(0x6c1e_7a52_3f0d_4b8e_9a61_5d2c_8e4f_b173);
+pub(crate) const SESSION_GUID: GUID = GUID::from_u128(0x6c1e_7a52_3f0d_4b8e_9a61_5d2c_8e4f_b173);
 /// Room for the name ETW copies back into the properties.
 const NAME_CAP: usize = 64;
 
@@ -213,16 +213,19 @@ impl Detector for WinDetector {
 /// Why the session could not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StartError {
-    AccessDenied,
+    /// Windows refused at this call: `StartTrace`, `EnableTraceEx2` or
+    /// `OpenTrace`.
+    AccessDenied(&'static str),
     /// Latch is shutting down.
     Stopping,
     Other(String),
 }
 
 impl StartError {
-    fn from_status(status: WIN32_ERROR) -> Self {
+    fn from_status(status: WIN32_ERROR, call: &'static str) -> Self {
         if status == ERROR_ACCESS_DENIED {
-            Self::AccessDenied
+            log::warn!("events: {call} was denied");
+            Self::AccessDenied(call)
         } else if status == ERROR_NO_SYSTEM_RESOURCES {
             Self::Other("Windows has no free event sessions right now.".to_owned())
         } else {
@@ -235,13 +238,15 @@ impl StartError {
 
     fn fallback(&self) -> Fallback {
         match self {
-            Self::AccessDenied => match event_access::check() {
+            Self::AccessDenied(call) => match event_access::check() {
+                Access::Missing if event_access::narrow_granted() => {
+                    Fallback::NeedsGroup((*call).to_owned())
+                }
                 Access::Missing => Fallback::NeedsAccess,
                 Access::NextSignIn => Fallback::SignOutPending,
-                Access::Ready => Fallback::Unavailable(
-                    "Windows denied Latch the event session although your account has access."
-                        .to_owned(),
-                ),
+                Access::Ready => Fallback::Unavailable(format!(
+                    "Windows refused {call} although your account is in Performance Log Users."
+                )),
             },
             Self::Stopping => Fallback::Unavailable("Latch is stopping.".to_owned()),
             Self::Other(message) => Fallback::Unavailable(message.clone()),
@@ -659,7 +664,7 @@ fn start_session() -> Result<u64, StartError> {
         status = unsafe { StartTraceW(&raw mut handle, SESSION_NAME, &raw mut properties.inner) };
     }
     if status != ERROR_SUCCESS {
-        return Err(StartError::from_status(status));
+        return Err(StartError::from_status(status, "StartTrace"));
     }
     // SAFETY: a session handle from StartTraceW and a GUID that outlives the
     // call.
@@ -677,7 +682,7 @@ fn start_session() -> Result<u64, StartError> {
     };
     if status != ERROR_SUCCESS {
         stop_session(Some(handle.Value));
-        return Err(StartError::from_status(status));
+        return Err(StartError::from_status(status, "EnableTraceEx2"));
     }
     Ok(handle.Value)
 }
@@ -700,7 +705,10 @@ fn open_trace(shared: &Arc<Shared>) -> Result<PROCESSTRACE_HANDLE, StartError> {
     let trace = unsafe { OpenTraceW(&raw mut logfile) };
     if trace.Value == u64::MAX {
         // SAFETY: plain call, right after the failure.
-        return Err(StartError::from_status(unsafe { GetLastError() }));
+        return Err(StartError::from_status(
+            unsafe { GetLastError() },
+            "OpenTrace",
+        ));
     }
     Ok(trace)
 }
@@ -766,9 +774,9 @@ fn consume(shared: &Arc<Shared>, first: PROCESSTRACE_HANDLE) {
             match connect(shared) {
                 Ok(trace) => break trace,
                 Err(StartError::Stopping) => return,
-                Err(StartError::AccessDenied) => {
+                Err(denied @ StartError::AccessDenied(_)) => {
                     log::warn!("events: Windows now refuses the session; giving up");
-                    shared.lock().gave_up = Some(StartError::AccessDenied);
+                    shared.lock().gave_up = Some(denied);
                     (shared.waker)();
                     return;
                 }
