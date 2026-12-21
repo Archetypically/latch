@@ -15,18 +15,24 @@ latch engages. Spend motion and accent color there and almost nowhere else.
 
 ## The mark
 
-A keeper (the strike plate: a bracket open on one side) and a bolt (a short
-rounded bar). The bolt's position is the state.
+An L (the frame) and a square (the block) that seats in the L's crook. The
+L stands for Latch and for the corner a thing fits into; the block is the
+state.
 
-- **Idle:** the bolt sits back, clear of the keeper.
-- **Engaged:** the bolt is thrown into the keeper. The bolt takes the accent.
-- **Attention:** a dimension failed or the config is broken. A small notch
-  marks the mark's corner in the attention color; the bolt keeps its
-  position, so you can still read idle or engaged.
+- **Idle:** the L alone; the crook is empty.
+- **Engaged:** the block is seated in the crook, one unit clear of the
+  frame, in the accent.
+- **Attention:** a dimension failed or the config is broken. The block sits
+  in the crook in the mark's attention red, whether or not a game is
+  running. The tray has one attention state, and in the flyout and the
+  settings window the headline already says whether a game is engaged.
 
-It must read at 16 px on light and dark taskbars. Draw it on a pixel grid,
-not as an illustration. The SVG source is `assets/latch.svg`; the tray
-renders state variants from `src/win/icon.rs` at the exact pixel size.
+On the 16-unit grid: stem x 2 to 6, foot y 10 to 14, both reaching 14;
+block x 7 to 14, y 2 to 9. Outer corners round at 0.75 units, the inner
+corner does not. It must read at 16 px on light and dark taskbars. Draw it
+on a pixel grid, not as an illustration. The SVG source is
+`assets/latch.svg`; the tray renders state variants from `src/win/icon.rs`
+at the exact pixel size.
 
 ## Color
 
@@ -44,6 +50,7 @@ Neutrals carry everything. Hue appears only as state.
 | Accent: brass (engaged) | `#D4AD62` | `#8C6A2C` |
 | Accent fill (engaged chip) | brass 16% | brass 14% |
 | Attention | `#F07060` | `#C2410C` |
+| Attention, the mark's block | `#D93A2B` | `#7A1A10` |
 
 Brass means "engaged". Do not use it for links, buttons or decoration. Focus
 rings are 1 px secondary text, like smolcast. Secondary text keeps at least
@@ -67,9 +74,10 @@ rings are 1 px secondary text, like smolcast. Secondary text keeps at least
 
 ## Motion
 
-- The throw: the bolt slides into the keeper over 180 ms,
-  `cubic-bezier(0.2, 0, 0, 1)`. Release slides back over 150 ms, same curve:
-  the exit is the faster of the two (Emil Kowalski's rule).
+- The throw: the block drops into the crook from 2 units up and to the
+  right, fading in, over 180 ms, `cubic-bezier(0.2, 0, 0, 1)`. Release lifts
+  it back out over 150 ms, same curve: the exit is the faster of the two
+  (Emil Kowalski's rule).
 - Arrivals: the flyout fades in and travels 6 px out of the taskbar edge
   over 160 ms, `cubic-bezier(0.23, 1, 0.32, 1)`. Closing is instant.
 - Switches: the knob slides on a critically damped spring (0.15 s response,
@@ -80,7 +88,7 @@ rings are 1 px secondary text, like smolcast. Secondary text keeps at least
   the switch's spring. Keys move it at once.
 - Setup: page content arrives in up to three parts, 240 ms each, 70 ms
   apart, rising 8 px. It is seen once, so it can take longer than settings.
-  The last page throws the bolt (install) or releases it (uninstall).
+  The last page drops the block in (install) or lifts it out (uninstall).
 - Grace notes in settings: a new or moved game's row slides in 6 px over
   200 ms; "Saved" fades in fast and out slowly; Remove's confirm window
   drains linearly along the button.

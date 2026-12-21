@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rasterize the PNG icons and the social card from public/latch.svg.
 
-There is no SVG renderer in the tool chain, so this reads the three symbols
-(#keeper, #bolt, #notch) straight out of latch.svg and draws them with Pillow.
+There is no SVG renderer in the tool chain, so this reads the two symbols
+(#frame, #block) straight out of latch.svg and draws them with Pillow.
 It understands what the mark uses: <rect> with rx, and <path> made of M, H, V,
 L and Z in absolute coordinates on the 16 x 16 grid. Run it after changing
 latch.svg:
@@ -26,7 +26,6 @@ from PIL import Image, ImageDraw, ImageFont
 PUBLIC = Path(__file__).resolve().parent.parent / "public"
 SVG_NS = "{http://www.w3.org/2000/svg}"
 GRID = 16
-THROW = 4  # units the bolt moves when engaged; matches --throw in tokens.css
 SUPERSAMPLE = 8
 
 # docs/DESIGN.md, dark column.
@@ -41,7 +40,7 @@ def read_symbols() -> dict[str, list[ET.Element]]:
     symbols = {}
     for symbol in tree.iter(f"{SVG_NS}symbol"):
         symbols[symbol.get("id")] = list(symbol)
-    for name in ("keeper", "bolt", "notch"):
+    for name in ("frame", "block"):
         if name not in symbols:
             raise SystemExit(f"latch.svg has no <symbol id='{name}'>")
     return symbols
@@ -74,9 +73,9 @@ def path_points(d: str) -> list[tuple[float, float]]:
     return points
 
 
-def draw_symbol(draw, shapes, colour, scale, ox, oy, dx=0.0):
+def draw_symbol(draw, shapes, colour, scale, ox, oy):
     def at(px, py):
-        return (ox + (px + dx) * scale, oy + py * scale)
+        return (ox + px * scale, oy + py * scale)
 
     for shape in shapes:
         tag = shape.tag.removeprefix(SVG_NS)
@@ -96,8 +95,9 @@ def draw_mark(img, symbols, box, engaged=True):
     draw = ImageDraw.Draw(ss)
     scale = size * SUPERSAMPLE / GRID
     ox, oy = left * SUPERSAMPLE, top * SUPERSAMPLE
-    draw_symbol(draw, symbols["keeper"], INK, scale, ox, oy)
-    draw_symbol(draw, symbols["bolt"], BRASS if engaged else INK, scale, ox, oy, THROW if engaged else 0)
+    draw_symbol(draw, symbols["frame"], INK, scale, ox, oy)
+    if engaged:
+        draw_symbol(draw, symbols["block"], BRASS, scale, ox, oy)
     ss = ss.resize(img.size, Image.LANCZOS)
     img.alpha_composite(ss)
 

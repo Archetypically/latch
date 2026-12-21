@@ -1,5 +1,5 @@
-/* Hallmark · shape: a short project page, hero then five sections · genre: modern-minimal · theme: custom · system: locked, docs/DESIGN.md · job: try · idea: "the page is a latch: idle until a game starts, then the bolt throws" · vibe: "quiet, precise, mechanical, good hardware"
- * paper: #f7f7f5 / #161616 (DESIGN.md) · accent: brass #8c6a2c / #d4ad62, engaged state only · display: Segoe UI Variable Display, system stack · body: Segoe UI Variable Text, system stack · hero: Stage, the head and download on the left, the simulated tray flyout on the right · nav: edge-aligned, the wordmark and four links with a theme toggle · footer: one row, the wordmark, the licence line and four project links · imagery: the product built, since the app has never run · signature: the throw, a switch that starts a pretend Overwatch and seats the bolt
+/* Hallmark · shape: a short project page, hero then five sections · genre: modern-minimal · theme: custom · system: locked, docs/DESIGN.md · job: try · idea: "the page is a latch: idle until a game starts, then the block drops into the L" · vibe: "quiet, precise, mechanical, good hardware"
+ * paper: #f7f7f5 / #161616 (DESIGN.md) · accent: brass #8c6a2c / #d4ad62, engaged state only · display: Segoe UI Variable Display, system stack · body: Segoe UI Variable Text, system stack · hero: Stage, the head and download on the left, the simulated tray flyout on the right · nav: edge-aligned, the wordmark and four links with a theme toggle · footer: one row, the wordmark, the licence line and four project links · imagery: the product built, since the app has never run · signature: the throw, a switch that starts a pretend Overwatch and seats the block
  * axes: light-dark/grotesk/warm · posture: restrained · contrast: pass, computed from tokens · fold: estimated, not rendered (no browser here) · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: P, a utility has little to argue; the page argues for doing less, shown by a switch and four rules rather than feature tiles. Cut to earn R5: a visible toast line under the flyout, a pixel grid behind the big marks */
 /* Hallmark · waive 26b · no form control can be disabled and nothing carries aria-disabled · the one input, the Overwatch switch, is always live, so no disabled state is drawn */
@@ -161,7 +161,7 @@ label {
   transform: none;
 }
 
-/* The mark: keeper and bolt, from latch.svg ------------------------------ */
+/* The mark: the frame (an L) and the block, from latch.svg -------------- */
 
 .mark {
   flex-shrink: 0;
@@ -169,37 +169,54 @@ label {
   overflow: visible;
 }
 
-.mark .bolt {
+/* As a logo (top bar, footer, 404) the block is always seated: muted while
+   idle, brass while the demo's game runs. */
+.mark .block {
+  color: var(--color-muted);
   transition:
     transform var(--dur-release) var(--ease-latch),
+    opacity var(--dur-release) var(--ease-latch),
     color var(--dur-micro) var(--ease-latch);
 }
 
-.mark .attention {
-  color: var(--color-attention);
+/* As the tray icon (the demo and the three states) the block is the state:
+   absent while idle, lifted up and to the right of the crook. */
+.demo-mark .block,
+.states .mark .block {
+  opacity: 0;
+  transform: translate(var(--drop), calc(-1 * var(--drop)));
 }
 
-/* Engaged: the bolt is thrown into the keeper and takes the brass. The
+/* Engaged: the block drops into the crook and takes the brass. The
    transition on the engaged rule times the throw; the base rule times the
    release. */
-.is-engaged .mark .bolt,
-.demo:has(#game:checked) .demo-mark .bolt,
-body:has(#game:checked) .topbar .mark .bolt {
+.is-engaged .mark .block,
+.demo:has(#game:checked) .demo-mark .block,
+body:has(#game:checked) .topbar .mark .block {
   color: var(--color-brass);
-  transform: translateX(var(--throw));
+  opacity: 1;
+  transform: none;
   transition:
     transform var(--dur-throw) var(--ease-latch),
-    color var(--dur-micro) var(--ease-latch) var(--dur-throw);
+    opacity var(--dur-throw) var(--ease-latch),
+    color var(--dur-micro) var(--ease-latch);
 }
 
-/* The keeper takes the bolt's arrival: half a unit, once, as it seats. */
-.demo:has(#game:checked) .demo-mark .keeper {
+/* Attention: the block, in place, in the mark's attention red. */
+.is-attention .mark .block {
+  color: var(--color-mark-attention);
+  opacity: 1;
+  transform: none;
+}
+
+/* The frame takes the block's arrival: half a unit, once, as it seats. */
+.demo:has(#game:checked) .demo-mark .frame {
   animation: seat var(--dur-micro) var(--ease-latch) calc(var(--dur-throw) - 20ms);
 }
 
 @keyframes seat {
   50% {
-    transform: translateX(0.4px);
+    transform: translateY(0.4px);
   }
 }
 
@@ -475,7 +492,7 @@ h1 {
   transform: translateY(-4px);
 }
 
-/* On engage, each setting changes after the bolt lands, one after the other,
+/* On engage, each setting changes after the block lands, one after the other,
    the way the app engages each dimension in turn. */
 .demo:has(#game:checked) .when-engaged {
   transition:
@@ -1035,18 +1052,23 @@ h3 {
   }
 }
 
-/* Reduced motion: every state still shows, without the slide. The bolt and
-   the knob jump to place, the labels fade without moving and the keeper does
-   not seat; colour and opacity keep their 120ms. */
+/* Reduced motion: every state still shows, without the movement. The block
+   and the knob fade or jump to place, the labels fade without moving and the
+   frame does not seat; colour and opacity keep their 120ms. */
 @media (prefers-reduced-motion: reduce) {
-  .mark .bolt,
-  .is-engaged .mark .bolt,
-  .demo:has(#game:checked) .demo-mark .bolt,
-  body:has(#game:checked) .topbar .mark .bolt {
-    transition: color var(--dur-micro) var(--ease-latch);
+  .mark .block,
+  .demo-mark .block,
+  .states .mark .block,
+  .is-engaged .mark .block,
+  .demo:has(#game:checked) .demo-mark .block,
+  body:has(#game:checked) .topbar .mark .block {
+    transform: none;
+    transition:
+      opacity var(--dur-micro) var(--ease-latch),
+      color var(--dur-micro) var(--ease-latch);
   }
 
-  .demo:has(#game:checked) .demo-mark .keeper {
+  .demo:has(#game:checked) .demo-mark .frame {
     animation: none;
   }
 

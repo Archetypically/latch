@@ -3,9 +3,9 @@
 //!
 //! Setup offers two ways in on its first page, Install (recommended) and
 //! Run without installing (portable), then one page of options, then the
-//! install itself, and ends with the mark's throw: the bolt slides into the
-//! keeper as Latch is in place. Uninstall mirrors it and ends with the bolt
-//! sliding back out. These windows run in their own short-lived gpui app,
+//! install itself, and ends with the mark's throw: the block drops into the
+//! L's crook as Latch is in place. Uninstall mirrors it and ends with the
+//! block lifting back out. These windows run in their own short-lived gpui app,
 //! before the tray exists; what happens after they close (starting the
 //! installed copy, deleting this exe) runs once gpui has returned.
 
@@ -42,7 +42,7 @@ const QUIT_WAIT: Duration = Duration::from_secs(10);
 /// The progress page stays at least this long, so a fast install reads as
 /// a step that happened rather than a flash.
 const MIN_WORKING: Duration = Duration::from_millis(600);
-/// A beat between the last page arriving and the bolt moving, so the eye
+/// A beat between the last page arriving and the block moving, so the eye
 /// lands on the mark first (Emil: choreograph, one lead at a time).
 const THROW_DELAY: Duration = Duration::from_millis(260);
 /// Page content arrives in up to three parts: the heading, the text, the
@@ -189,7 +189,7 @@ struct SetupView {
     started: Option<Instant>,
     guard: Option<InstanceGuard>,
     then: Arc<Mutex<Then>>,
-    /// The bolt's slide on the last page.
+    /// The block's drop on the last page.
     throw: Option<Throw>,
     focus: FocusHandle,
 }
@@ -404,8 +404,8 @@ impl SetupView {
         self.go(page, cx);
     }
 
-    /// The last page, then, a beat later, the bolt moves: into the keeper
-    /// for an install, back out for an uninstall.
+    /// The last page, then, a beat later, the block moves: into the L's
+    /// crook for an install, back out for an uninstall.
     fn finish(&mut self, engaged: bool, cx: &mut Context<Self>) {
         self.go(Page::Done, cx);
         cx.spawn(async move |this, cx| {
@@ -524,8 +524,8 @@ impl SetupView {
     }
 
     fn heading(&self, title: &str, theme: &Theme, cx: &App) -> AnyElement {
-        // Installed reads as engaged. Until the last page's throw, the bolt
-        // stays where the flow started: back for setup, in for uninstall.
+        // Installed reads as engaged. Until the last page's throw, the block
+        // stays where the flow started: out for setup, in for uninstall.
         let state = MarkState {
             engaged: self
                 .throw

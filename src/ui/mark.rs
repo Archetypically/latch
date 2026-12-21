@@ -1,20 +1,24 @@
-//! Latch's mark, drawn on its 16-unit pixel grid: a keeper open to the
-//! left and a bolt whose position is the state. The geometry matches the
-//! tray icon in `src/win/icon.rs`, which is the source of truth. The throw
-//! animates the bolt into the keeper (DESIGN.md: 180 ms in, 150 ms back, one
-//! curve); see [`super::Throw`] for how an interrupted slide turns around.
+//! Latch's mark, drawn on its 16-unit pixel grid: an L (the frame) and a
+//! square (the block) that seats in its crook when a game is engaged. The
+//! geometry matches the tray icon in `src/win/icon.rs`, which is the source
+//! of truth. The throw drops the block into the crook from up and to the
+//! right (DESIGN.md: 180 ms in, 150 ms back out, one curve); see
+//! [`super::Throw`] for how an interrupted drop turns around.
 
 use std::time::Instant;
 
-use gpui::{Animation, AnimationExt as _, AnyElement, App, ElementId, Hsla, div, prelude::*, px};
+use gpui::{Animation, AnimationExt as _, AnyElement, App, ElementId, div, prelude::*, px};
 
 use super::theme::Theme;
 use super::{Live, Throw};
 
-/// Bolt left edge, in grid units, when idle and when engaged.
-const BOLT_IDLE: f32 = 1.;
-const BOLT_ENGAGED: f32 = 5.;
-/// Corner radius of the bolt and the attention notch, in grid units.
+/// The block's place in the crook, its side, and how far up and right it
+/// starts when it drops in, all in grid units.
+const BLOCK_LEFT: f32 = 7.;
+const BLOCK_TOP: f32 = 2.;
+const BLOCK_SIDE: f32 = 7.;
+const DROP: f32 = 2.;
+/// Corner radius of the frame and the block, in grid units.
 const RADIUS: f32 = 0.75;
 
 /// What the mark shows.
@@ -26,8 +30,8 @@ pub struct MarkState {
 
 /// The mark at `size` logical pixels square. `key` keeps the animation
 /// state of two marks in one window apart. `opened` is the throw generation
-/// when the window opened: the bolt slides only for a change the window saw
-/// happen, so a window opened mid-slide draws where the bolt is going.
+/// when the window opened: the block drops only for a change the window saw
+/// happen, so a window opened mid-drop draws where the block is going.
 pub fn mark(
     key: &'static str,
     state: MarkState,
@@ -39,8 +43,8 @@ pub fn mark(
     mark_with(key, state, Live::get(cx).throw, opened, size, theme, cx)
 }
 
-/// The mark, sliding for `throw` instead of the app's idle/engaged change:
-/// setup throws the bolt when the install finishes.
+/// The mark, moving for `throw` instead of the app's idle/engaged change:
+/// setup drops the block in when the install finishes.
 pub fn mark_with(
     key: &'static str,
     state: MarkState,
@@ -52,13 +56,14 @@ pub fn mark_with(
 ) -> AnyElement {
     let unit = size / 16.;
     let u = |units: f32| px(units * unit);
-    let keeper = theme.text;
-    let (idle_bolt, engaged_bolt) = (theme.text_secondary, theme.brass);
+    let ink = theme.text;
 
     // Animate only a real idle/engaged change that happened while this
     // window was open, and only while the mark agrees with it. With
-    // "Animation effects" off the bolt is simply where it belongs.
-    let animating = throw.generation != opened
+    // "Animation effects" off the block is simply where it belongs.
+    // Attention shows the block in place, in the mark's attention red.
+    let animating = !state.attention
+        && throw.generation != opened
         && throw.engaged == state.engaged
         && !cx.reduce_motion()
         && throw.moving(Instant::now());
@@ -69,67 +74,56 @@ pub fn mark_with(
             .top(u(top))
             .w(u(width))
             .h(u(height))
-            .bg(keeper)
+            .rounded(u(RADIUS))
+            .bg(ink)
     };
-    let bolt = div()
+    let block = div()
         .absolute()
-        .top(u(6.))
-        .w(u(7.))
-        .h(u(4.))
-        .rounded(u(RADIUS));
-    let place = move |bolt: gpui::Div, at: f32| {
-        bolt.left(px((BOLT_IDLE + (BOLT_ENGAGED - BOLT_IDLE) * at) * unit))
-            .bg(mix(idle_bolt, engaged_bolt, at))
+        .size(u(BLOCK_SIDE))
+        .rounded(u(RADIUS))
+        .bg(if state.attention {
+            theme.mark_attention
+        } else {
+            theme.brass
+        });
+    // `at` runs from 0 (lifted out, unseen) to 1 (seated).
+    let place = move |block: gpui::Div, at: f32| {
+        let lift = DROP * (1. - at);
+        block
+            .left(px((BLOCK_LEFT + lift) * unit))
+            .top(px((BLOCK_TOP - lift) * unit))
+            .opacity(at)
     };
-    let bolt: AnyElement = if animating {
-        // The bolt's place comes from the clock of the change itself, not
+    let block: Option<AnyElement> = if animating {
+        // The block's place comes from the clock of the change itself, not
         // from when this element first drew: both windows agree, and a
-        // change that interrupts a slide carries on from the bolt's spot.
+        // change that interrupts a drop carries on from the block's spot.
         // Frames keep coming while `throw.moving()`: gpui's own clock for
         // this id starts at the first draw, which is never before the
         // throw's `at`, and runs the same duration, so it ends no earlier.
-        bolt.with_animation(
-            ElementId::NamedInteger(key.into(), throw.generation),
-            Animation::new(throw.duration()),
-            move |bolt, _| place(bolt, throw.position(Instant::now())),
+        Some(
+            block
+                .with_animation(
+                    ElementId::NamedInteger(key.into(), throw.generation),
+                    Animation::new(throw.duration()),
+                    move |block, _| place(block, throw.position(Instant::now())),
+                )
+                .into_any_element(),
         )
-        .into_any_element()
+    } else if state.engaged || state.attention {
+        Some(place(block, 1.).into_any_element())
     } else {
-        place(bolt, if state.engaged { 1. } else { 0. }).into_any_element()
+        None
     };
 
     div()
         .relative()
         .flex_shrink_0()
         .size(px(size))
-        // Keeper: back plate and two arms, open toward the bolt.
-        .child(bar(13., 3., 2., 10.))
-        .child(bar(10., 3., 5., 2.))
-        .child(bar(10., 11., 5., 2.))
-        .child(bolt)
-        .when(state.attention, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(u(1.))
-                    .top(u(11.))
-                    .size(u(4.))
-                    .rounded(u(RADIUS))
-                    .bg(theme.attention),
-            )
-        })
+        // Frame: the stem and the foot overlap at the corner, so the L
+        // reads as one shape with its inner corner square.
+        .child(bar(2., 2., 4., 12.))
+        .child(bar(2., 10., 12., 4.))
+        .children(block)
         .into_any_element()
-}
-
-/// Linear blend of two colors in HSLA (both are near-neutral, so hue
-/// interpolation does not matter).
-fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
-    let t = t.clamp(0., 1.);
-    let lerp = |x: f32, y: f32| x + (y - x) * t;
-    Hsla {
-        h: if a.s < 0.01 { b.h } else { a.h },
-        s: lerp(a.s, b.s),
-        l: lerp(a.l, b.l),
-        a: lerp(a.a, b.a),
-    }
 }

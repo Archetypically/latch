@@ -20,6 +20,9 @@
   /* Chip text: brass on its own fill is 4.2:1 in light, so light uses ink. */
   --color-chip-text: #1a1a19;
   --color-attention: #c2410c;
+  /* The mark's block when something needs a look: apart from brass in
+     lightness as well as hue, for red-green colour blindness. */
+  --color-mark-attention: #7a1a10;
   --color-focus: var(--color-muted);
   /* The page names no accent of its own; these two are Hallmark's accent
      contract, which sloplint reads for its contrast and theming checks. */
@@ -63,7 +66,7 @@
   --dur-throw: 180ms;
   --dur-release: 150ms;
   --dur-micro: 120ms;
-  --throw: 4px;
+  --drop: 2px;
 }
 
 @supports (color: light-dark(#000, #fff)) {
@@ -81,6 +84,7 @@
     --color-brass-fill: light-dark(rgb(140 106 44 / 14%), rgb(212 173 98 / 16%));
     --color-chip-text: light-dark(#1a1a19, #d4ad62);
     --color-attention: light-dark(#c2410c, #f07060);
+    --color-mark-attention: light-dark(#7a1a10, #d93a2b);
   }
 
   :root[data-theme="light"] {

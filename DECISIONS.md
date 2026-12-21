@@ -120,11 +120,10 @@ Built overnight Thursday, December 17th into Friday, December 18th, 2026.
 
 ## Tray and icon
 
-- **The mark:** a keeper bracket and a bolt on a 16-unit grid, hinted to
-  whole pixels at 16, 20, 24 and 32 px. Idle: bolt back. Engaged: bolt thrown
-  into the keeper, brass. Attention: a square notch, bottom left. I dropped a
-  knob on the bolt because at 16 px it read as a thumbs-up. The site and the
-  settings window use the same geometry.
+- **The mark:** replaced on December 21st by the Corner mark; see "The
+  Corner mark" below. (It was a keeper bracket and a sliding bolt.) Hinted
+  to whole pixels at 16, 20, 24 and 32 px; the site and the settings window
+  use the same geometry.
 - **Numeric icon id, not a GUID**, because a GUID ties the icon to the exe
   path, which self-update keeps but a moved exe would not. If Windows loses
   the icon's taskbar position across restarts, switch to a GUID.
@@ -133,8 +132,9 @@ Built overnight Thursday, December 17th into Friday, December 18th, 2026.
   by ordinal and harmless if missing.
 - **Hidden tool window, not message-only**, because message-only windows
   miss the TaskbarCreated and theme broadcasts.
-- `latch.ico` is in `assets/`, rendered by a throwaway resvg program; there is
-  no script for it in the repo yet.
+- `latch.ico` is in `assets/`, rendered by a throwaway script that mirrors
+  `small_app_svg` for 16 to 32 px and the master above that; there is no
+  script for it in the repo yet.
 
 ## Settings window and flyout
 
@@ -180,8 +180,8 @@ Built overnight Thursday, December 17th into Friday, December 18th, 2026.
 ## Website (`site/`)
 
 - **Locked to DESIGN.md**, Hallmark stamp in `styles.css`. The hero is a
-  simulated tray flyout with a switch that "starts Overwatch" and throws the
-  bolt, labelled as a simulation; it works without scripts and under reduced
+  simulated tray flyout with a switch that "starts Overwatch" and drops the
+  block into the mark, labelled as a simulation; it works without scripts and under reduced
   motion.
 - **No tracking, strict CSP, no third-party requests.** `wrangler.toml`
   mirrors smolcast (`pages_build_output_dir = "public"`). Not deployed.
@@ -387,8 +387,8 @@ and his own unslop skill (Archetypically/skills) on the copy.
 - **Autostart repoints only an entry whose exe is gone.** Before, a portable
   copy run once would take the Start with Windows entry from the installed
   copy.
-- **The installed mark is engaged.** Setup's last page throws the bolt into
-  the keeper (brass), uninstall's slides it back. That is the one place brass
+- **The installed mark is engaged.** Setup's last page drops the block into
+  the L (brass), uninstall's lifts it out. That is the one place brass
   appears outside a game, and it is the throw DESIGN.md calls the moment of
   delight.
 - **Switches drag.** The knob follows the pointer 1:1 while held (no spring
@@ -429,6 +429,46 @@ and his own unslop skill (Archetypically/skills) on the copy.
   polling interval, "the moment" became "as", and the site's install steps,
   admin-rights answer and process-list claim now match event detection and
   setup.
+
+## The Corner mark (Monday, December 21st, 2026)
+
+Evan ran kaankiziltug's logo-design skill on the mark. Round one refined the
+keeper and bolt; he asked for ideas as if that mark didn't exist, and picked
+Corner from round two, with attention shown as a red block. Sheets and the
+generators are in the project's files (`latch-logo/`), not in this repo.
+
+- **The mark:** an L (stem x 2 to 6, foot y 10 to 14) with a 7-unit block
+  seated in its crook (x 7 to 14, y 2 to 9), one unit clear. Idle: the L
+  alone. Engaged: the block in brass. Outer corners round at 0.75 units,
+  so 1 px at 16 px; the inner corner is square.
+- **Attention recolors the block, and shows it, idle or not.** The tray has
+  one attention state (attention beats engaged), so it can't say both, and
+  the flyout and settings headline say whether a game is engaged. A hollow
+  or smaller red block for "idle with a problem" would be a 1 px outline at
+  16 px, which I judged too faint to read. If you disagree: show attention
+  only when engaged and a red L when idle.
+- **The mark's red is its own, not the text attention color.** Simulated
+  deuteranopia and protanopia put `#F07060` vs brass at a color difference
+  of 11 and `#C2410C` vs light brass at 9, too close for a 7 px square. The
+  mark uses `#D93A2B` (dark taskbar) and `#7A1A10` (light), which differ from
+  brass in lightness: 21 to 32 on dark, 19 to 30 on light. Error text keeps
+  the old colors, which meet text contrast. On a light taskbar the
+  attention block reads dark red, close to the ink in lightness; the L and
+  the block stay apart by the one-unit gap.
+- **The throw is a drop:** the block comes in from 2 units up and right,
+  fading in, on the same 180/150 ms curve; `Throw` is unchanged. In setup
+  it drops in on the last page. On the site the logo placements (top bar,
+  footer, 404) keep the block seated, muted while idle, so the wordmark
+  doesn't read as "L Latch"; the demo and the three states follow the tray.
+- **App icon:** the tile is a cubic-cornered squircle, lighter at the top
+  (`#363634` to `#1B1B1A`) so it shows on a dark taskbar, with a 9% white
+  rim; at 32 px and below a 12% 1 px rim. The mark is scaled by 12 and sits
+  3 px above centre.
+- **Risk Evan accepted:** an L beside a square resembles a window-layout
+  icon. The skills ledgers (`docs/skills-ledger-*.md`) describe the old
+  bolt and are left as the record of that pass.
+- **Not verified:** how resvg draws the new tray at 20 and 24 px on Windows
+  (previewed with cairosvg here), and the gpui drop and fade.
 
 ## Review findings not acted on
 

@@ -31,6 +31,10 @@ pub struct Theme {
     pub brass: Hsla,
     pub brass_fill: Hsla,
     pub attention: Hsla,
+    /// The mark's block when something needs a look. Darker than `attention`
+    /// on dark and lighter-than-ink on light, so it differs from brass in
+    /// lightness, not only in hue (DESIGN.md "Color").
+    pub mark_attention: Hsla,
     /// The 1 px focus ring: secondary text, like smolcast.
     pub focus: Hsla,
     /// Text selection in fields.
@@ -80,6 +84,7 @@ impl Theme {
             brass,
             brass_fill: brass.opacity(0.16),
             attention: hex(0x00F0_7060),
+            mark_attention: hex(0x00D9_3A2B),
             focus: text_secondary,
             selection: white(0.18),
             shadow: black(0.40),
@@ -107,6 +112,7 @@ impl Theme {
             brass,
             brass_fill: brass.opacity(0.14),
             attention: hex(0x00C2_410C),
+            mark_attention: hex(0x007A_1A10),
             focus: text_secondary,
             selection: black(0.14),
             shadow: black(0.14),
@@ -158,9 +164,9 @@ pub mod motion {
 
     use gpui::SpringConfig;
 
-    /// The bolt sliding into the keeper.
+    /// The block dropping into the L's crook.
     pub const THROW: Duration = Duration::from_millis(180);
-    /// The bolt sliding back out: faster than the throw, since it is the exit.
+    /// The block lifting back out: faster than the throw, since it is the exit.
     pub const RELEASE: Duration = Duration::from_millis(150);
     /// Everything else: a dropdown fading in under its trigger.
     pub const MICRO: Duration = Duration::from_millis(120);
@@ -212,7 +218,7 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 {
 }
 
 /// The DESIGN.md curve, `cubic-bezier(0.2, 0, 0, 1)`: slow out of rest and
-/// slow into it, for the bolt, which moves on screen from one place to
+/// slow into it, for the block, which moves on screen from one place to
 /// another (Emil: ease-in-out for movement).
 pub fn standard_curve() -> impl Fn(f32) -> f32 {
     cubic_bezier(0.2, 0., 0., 1.)

@@ -1,9 +1,9 @@
 //! Latch's mark, drawn from SVG at the exact pixel size needed.
 //!
-//! The mark is a keeper (a bracket open to the left) and a bolt (a short
-//! rounded bar). The bolt's position is the state: back and clear of
-//! the keeper when idle, thrown into it when engaged. Attention adds a dot in
-//! the bottom-left corner and leaves the bolt where it is.
+//! The mark is an L (the frame) and a square (the block) that seats in the
+//! L's crook. The block is the state: absent when idle, brass and seated when
+//! engaged, and the attention color in the same place when something needs a
+//! look.
 //!
 //! The tray variants are laid out on a 16-unit grid and every edge is snapped
 //! to a whole pixel at the size being drawn, so the mark stays crisp at 16,
@@ -27,22 +27,23 @@ struct Palette {
     attention: &'static str,
 }
 
+// The attention reds here are the mark's own (DESIGN.md "Color"): set apart
+// from brass in lightness, so a red-green color-blind eye can still tell the
+// two blocks apart at 16 px.
 const DARK_TASKBAR: Palette = Palette {
     ink: "#ECECEA",
     brass: "#D4AD62",
-    attention: "#F07060",
+    attention: "#D93A2B",
 };
 
 const LIGHT_TASKBAR: Palette = Palette {
     ink: "#1A1A19",
     brass: "#8C6A2C",
-    attention: "#C2410C",
+    attention: "#7A1A10",
 };
 
 /// The design grid the tray mark is drawn on.
 const GRID: f32 = 16.0;
-/// How far the bolt travels when thrown, in grid units.
-const THROW: f32 = 4.0;
 
 /// RGBA pixels, `size` by `size`, straight alpha, for the tray in `state`.
 /// `light_taskbar` picks dark ink for a light taskbar.
@@ -89,50 +90,53 @@ impl Snap {
         (units * self.scale).round()
     }
 
-    /// The corner radius of the bolt and the attention notch.
+    /// The corner radius of the frame and the block.
     fn radius(self) -> f32 {
         (0.75 * self.scale).round().max(1.0)
-    }
-
-    /// A length that never collapses below one pixel.
-    fn len(self, units: f32) -> f32 {
-        (units * self.scale).round().max(1.0)
     }
 }
 
 /// The tray mark for `state` as an SVG document `px` pixels square.
 fn tray_svg(state: IconState, px: u32, palette: Palette) -> String {
-    let s = Snap::new(px);
     let mut svg = svg_open(px);
-    let engaged = state == IconState::Engaged;
-    push_mark(&mut svg, s, 0.0, engaged, palette);
-    if state == IconState::Attention {
-        let (left, top, side) = (s.at(1.0), s.at(11.0), s.len(4.0));
-        let _ = write!(
-            svg,
-            r#"<rect x="{left}" y="{top}" width="{side}" height="{side}" rx="{r}" fill="{c}"/>"#,
-            r = s.radius(),
-            c = palette.attention,
-        );
-    }
+    let block = match state {
+        IconState::Idle => None,
+        IconState::Engaged => Some(palette.brass),
+        IconState::Attention => Some(palette.attention),
+    };
+    push_mark(&mut svg, Snap::new(px), block, palette.ink);
     svg.push_str("</svg>");
     svg
 }
 
-/// The app icon redrawn for 32 px and below: no rim, the tile filling the
-/// square, and the mark centered on whole pixels, so it stays sharp where
-/// scaling [`APP_ICON_SVG`] down would blur it.
+/// The app icon redrawn for 32 px and below: no squircle, the tile filling
+/// the square with a faint rim so it holds on a dark taskbar, and the mark on
+/// whole pixels, so it stays sharp where scaling [`APP_ICON_SVG`] down would
+/// blur it. The mark is drawn smaller than the tray's so the tile shows
+/// around it.
 fn small_app_svg(px: u32) -> String {
-    let s = Snap::new(px);
     let mut svg = svg_open(px);
+    #[allow(clippy::cast_precision_loss)] // icon sizes are far below 2^24
+    let size = px as f32;
+    let r = (size / 4.0).round();
     let _ = write!(
         svg,
-        r##"<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2A29"/><stop offset="1" stop-color="#161616"/></linearGradient></defs><rect width="{px}" height="{px}" rx="{r}" fill="url(#t)"/>"##,
-        r = s.at(4.0),
+        r##"<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#363634"/><stop offset="1" stop-color="#1B1B1A"/></linearGradient></defs><rect width="{px}" height="{px}" rx="{r}" fill="url(#t)"/><rect x="0.5" y="0.5" width="{w}" height="{w}" rx="{ri}" fill="none" stroke="#FFFFFF" stroke-opacity="0.12"/>"##,
+        w = size - 1.0,
+        ri = r - 0.5,
     );
-    // The engaged mark spans grid columns 5 to 15; shift it to center.
-    push_mark(&mut svg, s, -2.0, true, DARK_TASKBAR);
-    svg.push_str("</svg>");
+    // Above 16 px the mark is drawn on a smaller grid inset by whole pixels,
+    // so the tile shows around it. At 16 px there is no room for that: the
+    // mark keeps its own 2 px margin.
+    let inset = if px <= 16 { 0 } else { (px + 4) / 8 };
+    let _ = write!(svg, r#"<g transform="translate({inset} {inset})">"#);
+    push_mark(
+        &mut svg,
+        Snap::new(px - 2 * inset),
+        Some(DARK_TASKBAR.brass),
+        DARK_TASKBAR.ink,
+    );
+    svg.push_str("</g></svg>");
     svg
 }
 
@@ -142,31 +146,36 @@ fn svg_open(px: u32) -> String {
     )
 }
 
-/// Draws the keeper and the bolt, shifted `dx` grid units to the right.
-fn push_mark(svg: &mut String, s: Snap, dx: f32, engaged: bool, palette: Palette) {
-    // Keeper: one closed path so the corners join cleanly.
-    let (kl, kr, kt, kb) = (s.at(10.0 + dx), s.at(15.0 + dx), s.at(3.0), s.at(13.0));
-    let arm = s.len(2.0);
+/// Draws the frame and, when `block` names a color, the block in its crook.
+fn push_mark(svg: &mut String, s: Snap, block: Option<&str>, ink: &str) {
+    // Frame: one path, so the stem and the foot join cleanly. The outer
+    // corners are rounded; the inner corner, where the block seats, is not.
+    let (left, stem, right) = (s.at(2.0), s.at(6.0), s.at(14.0));
+    let (top, foot, bottom) = (s.at(2.0), s.at(10.0), s.at(14.0));
+    let r = s.radius();
     let _ = write!(
         svg,
-        r#"<path d="M{kl} {kt}H{kr}V{kb}H{kl}V{inner_b}H{back}V{inner_t}H{kl}Z" fill="{ink}"/>"#,
-        inner_b = kb - arm,
-        inner_t = kt + arm,
-        back = kr - s.len(2.0),
-        ink = palette.ink,
+        "<path d=\"M{a} {top}H{b}A{r} {r} 0 0 1 {stem} {c}V{foot}H{d}A{r} {r} 0 0 1 {right} {e}\
+         V{f}A{r} {r} 0 0 1 {d} {bottom}H{a}A{r} {r} 0 0 1 {left} {f}V{c}A{r} {r} 0 0 1 {a} {top}Z\" \
+         fill=\"{ink}\"/>",
+        a = left + r,
+        b = stem - r,
+        c = top + r,
+        d = right - r,
+        e = foot + r,
+        f = bottom - r,
     );
 
-    // Bolt: a rounded bar, brass once thrown.
-    let x = dx + if engaged { THROW } else { 0.0 };
-    let fill = if engaged { palette.brass } else { palette.ink };
-    let (left, right, top, bottom) = (s.at(1.0 + x), s.at(8.0 + x), s.at(6.0), s.at(10.0));
-    let _ = write!(
-        svg,
-        r#"<rect x="{left}" y="{top}" width="{w}" height="{h}" rx="{r}" fill="{fill}"/>"#,
-        w = right - left,
-        h = bottom - top,
-        r = s.radius(),
-    );
+    // Block: a square seated in the crook, one unit clear of the frame and
+    // never closer than a pixel, whatever the rounding.
+    if let Some(fill) = block {
+        let (x, y) = (s.at(7.0).max(stem + 1.0), top);
+        let side = (right - x).min(foot - 1.0 - y);
+        let _ = write!(
+            svg,
+            r#"<rect x="{x}" y="{y}" width="{side}" height="{side}" rx="{r}" fill="{fill}"/>"#,
+        );
+    }
 }
 
 /// Draws `svg` scaled to `size` by `size` and returns straight-alpha RGBA.

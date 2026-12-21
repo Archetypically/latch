@@ -74,15 +74,15 @@ impl Live {
 /// The last change between idle and engaged, so the mark can animate it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Throw {
-    /// Where the bolt is going.
+    /// Where the block is going.
     pub engaged: bool,
     /// Bumped on every change; part of the animation's element id, so each
     /// change plays once. A window records it when it opens and animates
     /// only later changes.
     pub generation: u64,
     pub at: Option<Instant>,
-    /// Where the bolt was when this change began: 0 idle, 1 engaged. A
-    /// change that interrupts a slide starts from the bolt's spot, not from
+    /// Where the block was when this change began: 0 idle, 1 engaged. A
+    /// change that interrupts a drop starts from the block's spot, not from
     /// the far end.
     pub from: f32,
 }
@@ -92,8 +92,8 @@ impl Throw {
         if self.engaged { 1. } else { 0. }
     }
 
-    /// The full slide's duration (DESIGN.md), shortened in proportion when
-    /// an interrupted slide has less distance left to cover.
+    /// The full drop's duration (DESIGN.md), shortened in proportion when
+    /// an interrupted drop has less distance left to cover.
     pub fn duration(&self) -> Duration {
         let full = if self.engaged {
             theme::motion::THROW
@@ -103,7 +103,7 @@ impl Throw {
         full.mul_f32((self.target() - self.from).abs().clamp(0., 1.))
     }
 
-    /// The bolt's position at `now`: 0 idle, 1 engaged.
+    /// The block's position at `now`: 0 idle, 1 engaged.
     pub fn position(&self, now: Instant) -> f32 {
         let Some(at) = self.at else {
             return self.target();
@@ -117,7 +117,7 @@ impl Throw {
         self.from + (self.target() - self.from) * eased
     }
 
-    /// The bolt is still sliding at `now`.
+    /// The block is still moving at `now`.
     pub fn moving(&self, now: Instant) -> bool {
         self.at
             .is_some_and(|at| now.saturating_duration_since(at) < self.duration())
