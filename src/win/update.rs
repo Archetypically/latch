@@ -62,8 +62,7 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 const STALE_PENDING: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(100);
 
-const OLD_EXE: &str = "latch.old.exe";
-const FAILED_EXE: &str = "latch.failed.exe";
+use crate::core::setup::{FAILED_EXE, OLD_EXE};
 
 /// What `pending.json` records while an update is between swap and first start.
 #[derive(Debug, Serialize, Deserialize)]

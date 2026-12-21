@@ -199,9 +199,8 @@ pub struct SettingsView {
     confirm_remove: Option<(String, Instant)>,
     /// Counts Remove confirmations, so each one's countdown plays once.
     confirm_generation: u64,
-    /// Files dragged over the window: the exe names a drop would add, and
-    /// how many dragged files were not games.
-    file_drag: Option<(Vec<String>, usize)>,
+    /// Files dragged over the window: what a drop would do.
+    file_drag: Option<FileDrag>,
     /// When the last change was saved, for "Saved" in the status bar, and
     /// a count so each one fades in once.
     saved: Option<(Instant, u64)>,
@@ -209,6 +208,17 @@ pub struct SettingsView {
     /// slides in once.
     arrived: Option<(String, u64)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Files dragged over the settings window, sorted by what a drop does.
+#[derive(Debug, Clone)]
+struct FileDrag {
+    /// Exe names not in the list yet: a drop adds them.
+    new: Vec<String>,
+    /// Exe names already listed: a drop shows them.
+    listed: Vec<String>,
+    /// Files that are neither an .exe nor a shortcut to one.
+    skipped: usize,
 }
 
 /// A game being dragged in the rail.
@@ -2459,17 +2469,20 @@ impl SettingsView {
     }
 
     /// Over the window while files are dragged onto it: what a drop adds.
-    fn render_drop(exes: &[String], skipped: usize, theme: &Theme) -> impl IntoElement {
-        let (title, detail): (SharedString, Option<SharedString>) = match exes {
-            [] => (
-                "Latch adds games by their .exe file".into(),
-                Some("Drop the game's .exe, or a shortcut to it.".into()),
-            ),
-            [one] => (format!("Drop to add {one}").into(), None),
-            many => (format!("Drop to add {} games", many.len()).into(), None),
-        };
+    fn render_drop(drag: &FileDrag, theme: &Theme) -> impl IntoElement {
+        let (title, detail): (SharedString, Option<SharedString>) =
+            match (drag.new.as_slice(), drag.listed.as_slice()) {
+                ([], []) => (
+                    "Latch adds games by their .exe file".into(),
+                    Some("Drop the game's .exe, or a shortcut to it.".into()),
+                ),
+                ([], [one]) => (format!("{one} is already in the list").into(), None),
+                ([], _) => ("These games are already in the list".into(), None),
+                ([one], _) => (format!("Drop to add {one}").into(), None),
+                (many, _) => (format!("Drop to add {} games", many.len()).into(), None),
+            };
         let detail = detail.or_else(|| {
-            (skipped > 0 && !exes.is_empty())
+            (drag.skipped > 0)
                 .then(|| "Latch skips files that are not an .exe or a shortcut to one.".into())
         });
         div()
@@ -2537,7 +2550,15 @@ impl Render for SettingsView {
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
                     if this.file_drag.is_none() {
-                        this.file_drag = Some(Self::games_in(event.drag(cx).paths()));
+                        let (exes, skipped) = Self::games_in(event.drag(cx).paths());
+                        let (listed, new) = exes
+                            .into_iter()
+                            .partition(|exe| this.game(&exe.to_lowercase()).is_some());
+                        this.file_drag = Some(FileDrag {
+                            new,
+                            listed,
+                            skipped,
+                        });
                         cx.notify();
                     }
                 }),
@@ -2590,7 +2611,7 @@ impl Render for SettingsView {
             ))
             .when_some(
                 self.file_drag.clone().filter(|_| self.config.is_ok()),
-                |d, (exes, skipped)| d.child(Self::render_drop(&exes, skipped, &theme)),
+                |d, drag| d.child(Self::render_drop(&drag, &theme)),
             )
     }
 }

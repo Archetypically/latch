@@ -21,9 +21,9 @@ use windows::core::{GUID, HSTRING, Interface, PCWSTR};
 use windows_registry::CURRENT_USER;
 
 use crate::core::setup::{
-    self, AFTER_SETUP_FLAG, CREATED_FOLDER_VALUE, EXE_NAME, FirstStart, INSTALLED_FILES,
-    PORTABLE_MARKER, PORTABLE_NOTE, RegValue, SETUP_FLAG, SHORTCUT_NAME, UNINSTALL_KEY,
-    UNINSTALLED_MARKER,
+    self, AFTER_SETUP_FLAG, CREATED_FOLDER_VALUE, EXE_NAME, FirstStart, INSTALLED_FILES, NEW_EXE,
+    OLD_EXE, OPEN_SETTINGS_FLAG, PORTABLE_MARKER, PORTABLE_NOTE, RegValue, SETUP_FLAG,
+    SHORTCUT_NAME, UNINSTALL_KEY, UNINSTALLED_MARKER,
 };
 use crate::win::{autostart, paths, update};
 
@@ -153,8 +153,8 @@ pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<Path
 /// Copy `source` over `target`. A `target` still in use is renamed aside
 /// first, as the updater does, and the old copy removed.
 fn copy_exe(source: &Path, target: &Path) -> Result<(), String> {
-    let new = target.with_file_name(INSTALLED_FILES[3]);
-    let old = target.with_file_name(INSTALLED_FILES[1]);
+    let new = target.with_file_name(NEW_EXE);
+    let old = target.with_file_name(OLD_EXE);
     let failed = |e: std::io::Error| format!("Latch could not copy latch.exe: {e}");
     std::fs::copy(source, &new).map_err(failed)?;
     let _ = std::fs::remove_file(&old);
@@ -173,8 +173,9 @@ fn copy_exe(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// "Run without installing": a marker beside the exe keeps it portable. A
-/// folder that cannot be written only means setup is offered again.
+/// "Run without installing": a marker beside the exe keeps it portable. In
+/// a folder that cannot be written there is no marker, but the copy's first
+/// run creates Latch's data folder, so setup is not offered again anyway.
 pub fn keep_portable() {
     if let Some(dir) = exe_dir()
         && let Err(e) = std::fs::write(dir.join(PORTABLE_MARKER), PORTABLE_NOTE)
@@ -184,11 +185,14 @@ pub fn keep_portable() {
 }
 
 /// Start `exe` to take over from this process. It waits for this one to
-/// exit (the single-instance mutex), then opens settings.
-pub fn start(exe: &Path) -> Result<(), String> {
+/// exit (the single-instance mutex), then opens settings if asked.
+pub fn start(exe: &Path, open_settings: bool) -> Result<(), String> {
     let mut command = Command::new(exe);
+    command.arg(AFTER_SETUP_FLAG);
+    if open_settings {
+        command.arg(OPEN_SETTINGS_FLAG);
+    }
     command
-        .arg(AFTER_SETUP_FLAG)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -236,6 +240,18 @@ fn write_uninstall_entry(values: &[(&str, RegValue)]) -> windows_registry::Resul
         }
     }
     Ok(())
+}
+
+/// Why `dir` cannot hold the installed exe: it is one of Latch's own data
+/// folders, which uninstall may delete as settings.
+pub fn unusable_dir(dir: &str) -> Option<&'static str> {
+    let config = paths::config_path();
+    let folders = [config.parent().map(Path::to_owned), Some(paths::data_dir())];
+    folders
+        .into_iter()
+        .flatten()
+        .any(|folder| setup::within(dir, &folder.to_string_lossy()))
+        .then_some("That is where Latch keeps its settings and log. Pick another folder.")
 }
 
 /// Whether this exe is the installed copy: `latch.exe` in the folder the

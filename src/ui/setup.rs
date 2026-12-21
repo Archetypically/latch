@@ -60,18 +60,19 @@ const SWEEP: Duration = Duration::from_millis(1100);
 enum Then {
     #[default]
     Nothing,
-    /// Start this exe, which opens settings.
-    Start(PathBuf),
+    /// Start this exe in the tray; `true` opens its settings too.
+    Start(PathBuf, bool),
     /// Delete this exe once it has exited, then this folder if empty.
     RemoveSelf(Option<PathBuf>),
 }
 
-/// Show the setup or uninstall window and return when it closes.
-pub fn run(mode: Mode) -> ExitCode {
+/// Show the setup or uninstall window and return when it closes. `asked`:
+/// setup was opened on purpose (`--setup`), not offered on a first start.
+pub fn run(mode: Mode, asked: bool) -> ExitCode {
     // Setup holds the single-instance mutex while it is open: a second
     // double-click opens nothing, and the copy setup starts waits for it.
     let guard = instance::acquire(Duration::ZERO);
-    if guard.is_none() && mode == Mode::Install && !asked_for_setup() {
+    if guard.is_none() && mode == Mode::Install && !asked {
         log::info!("setup: another Latch is running; exiting");
         return ExitCode::SUCCESS;
     }
@@ -91,8 +92,8 @@ pub fn run(mode: Mode) -> ExitCode {
     let then = std::mem::take(&mut *then.lock().unwrap_or_else(PoisonError::into_inner));
     match then {
         Then::Nothing => {}
-        Then::Start(exe) => {
-            if let Err(e) = win_setup::start(&exe) {
+        Then::Start(exe, open_settings) => {
+            if let Err(e) = win_setup::start(&exe, open_settings) {
                 log::warn!("setup: {e}");
                 return ExitCode::FAILURE;
             }
@@ -104,10 +105,6 @@ pub fn run(mode: Mode) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
-}
-
-fn asked_for_setup() -> bool {
-    std::env::args().any(|a| a == crate::core::setup::SETUP_FLAG)
 }
 
 fn open(cx: &mut App, mode: Mode, guard: Option<InstanceGuard>, then: Arc<Mutex<Then>>) {
@@ -185,6 +182,9 @@ struct SetupView {
     access_granted: bool,
     step: Option<Step>,
     error: Option<String>,
+    /// Uninstall was started from a copy that is not the installed one, so
+    /// it must not act: it would quit the running Latch and remove nothing.
+    refused: bool,
     installed: Option<PathBuf>,
     started: Option<Instant>,
     guard: Option<InstanceGuard>,
@@ -205,13 +205,26 @@ impl SetupView {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        // Nothing closes the window while files are being moved.
+        // Nothing closes the window while files are being moved. Closing the
+        // install's last page starts Latch in the tray, as Close does.
         let view = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
-            view.upgrade()
-                .is_none_or(|view| view.read(cx).page != Page::Working)
+            let Some(view) = view.upgrade() else {
+                return true;
+            };
+            let this = view.read(cx);
+            if this.page == Page::Working {
+                return false;
+            }
+            if this.page == Page::Done
+                && let Some(exe) = this.installed.clone()
+            {
+                this.set_then(Then::Start(exe, false));
+            }
+            true
         });
         let access_granted = mode == Mode::Uninstall && event_access::granted_any();
+        let refused = mode == Mode::Uninstall && !win_setup::is_installed_copy();
         Self {
             mode,
             mica,
@@ -230,7 +243,12 @@ impl SetupView {
             remove_access: access_granted,
             access_granted,
             step: None,
-            error: None,
+            error: refused.then(|| {
+                "This copy of Latch is not the installed one, so it has nothing to remove. \
+                 Uninstall Latch from Installed apps in Windows Settings."
+                    .to_owned()
+            }),
+            refused,
             installed: None,
             started: None,
             guard,
@@ -250,11 +268,12 @@ impl SetupView {
         *self.then.lock().unwrap_or_else(PoisonError::into_inner) = then;
     }
 
-    /// Write the portable marker and start this same exe in the tray.
+    /// Write the portable marker and start this same exe, with settings
+    /// open so the choice shows something.
     fn run_portable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         win_setup::keep_portable();
         if let Ok(exe) = std::env::current_exe() {
-            self.set_then(Then::Start(exe));
+            self.set_then(Then::Start(exe, true));
         }
         window.remove_window();
         cx.quit();
@@ -275,8 +294,13 @@ impl SetupView {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.choices.dir = install_dir_in(&picked);
-                this.error = None;
+                let dir = install_dir_in(&picked);
+                if let Some(problem) = win_setup::unusable_dir(&dir) {
+                    this.error = Some(problem.to_owned());
+                } else {
+                    this.choices.dir = dir;
+                    this.error = None;
+                }
                 cx.notify();
             });
         })
@@ -284,6 +308,9 @@ impl SetupView {
     }
 
     fn start_work(&mut self, cx: &mut Context<Self>) {
+        if self.refused {
+            return;
+        }
         self.error = None;
         self.step = None;
         self.started = Some(Instant::now());
@@ -396,9 +423,11 @@ impl SetupView {
         .detach();
     }
 
-    fn open_latch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Leave the install's last page: Latch starts in the tray either way,
+    /// since the page says it runs there; Open Latch also opens settings.
+    fn leave_installed(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(exe) = self.installed.clone() {
-            self.set_then(Then::Start(exe));
+            self.set_then(Then::Start(exe, open));
         }
         window.remove_window();
         cx.quit();
@@ -420,7 +449,9 @@ impl SetupView {
         match (event.keystroke.key.as_str(), self.page) {
             ("enter", Page::Welcome) => self.go(Page::Options, cx),
             ("enter", Page::Options | Page::Confirm) => self.start_work(cx),
-            ("enter", Page::Done) if self.mode == Mode::Install => self.open_latch(window, cx),
+            ("enter" | "escape", Page::Done) if self.mode == Mode::Install => {
+                self.leave_installed(event.keystroke.key == "enter", window, cx);
+            }
             ("escape", Page::Options) => self.go(Page::Welcome, cx),
             ("escape" | "enter", Page::Done) | ("escape", Page::Welcome | Page::Confirm) => {
                 Self::close(window, cx);
@@ -636,7 +667,8 @@ impl SetupView {
                             )),
                         )
                         .child(controls::secondary(
-                            "Portable leaves latch.exe where it is and adds nothing to Start.",
+                            "Portable runs latch.exe where it is, with no shortcuts and no \
+                             entry in Installed apps.",
                             theme,
                         )),
                 ),
@@ -731,7 +763,7 @@ impl SetupView {
                         .child(toggle(
                             "desktop",
                             "Desktop shortcut",
-                            "An icon on the desktop that opens Latch's settings.",
+                            "An icon on the desktop that starts Latch, or opens its settings while it runs.",
                             self.choices.desktop,
                             |this, on| this.choices.desktop = on,
                             cx,
@@ -907,6 +939,12 @@ impl SetupView {
                             .on_click(cx.listener(|this, _, _, cx| this.start_work(cx))),
                     );
             }
+            (Page::Confirm, _) if self.refused => {
+                buttons = buttons.child(
+                    controls::button("close", "Close", Tone::Primary, false, theme)
+                        .on_click(|_, window, cx| Self::close(window, cx)),
+                );
+            }
             (Page::Confirm, _) => {
                 buttons = buttons
                     .child(
@@ -922,13 +960,16 @@ impl SetupView {
             (Page::Done, Mode::Install) => {
                 buttons = buttons
                     .child(
-                        controls::button("close", "Close", Tone::Quiet, false, theme)
-                            .on_click(|_, window, cx| Self::close(window, cx)),
+                        controls::button("close", "Close", Tone::Quiet, false, theme).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.leave_installed(false, window, cx);
+                            }),
+                        ),
                     )
                     .child(
                         controls::button("open", "Open Latch", Tone::Primary, false, theme)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_latch(window, cx);
+                                this.leave_installed(true, window, cx);
                             })),
                     );
             }

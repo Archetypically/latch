@@ -211,10 +211,11 @@ pub fn run(args: &[String]) -> ExitCode {
     // folder (which marks Latch as used before, so a cancelled setup would
     // never be offered again), and uninstall may be deleting that folder.
     if args.iter().any(|a| a == setup::UNINSTALL_FLAG) {
-        return ui::run_setup(ui::SetupMode::Uninstall);
+        return ui::run_setup(ui::SetupMode::Uninstall, false);
     }
-    if setup::offer_setup(win_setup::first_start(args)) {
-        return ui::run_setup(ui::SetupMode::Install);
+    let start = win_setup::first_start(args);
+    if setup::offer_setup(start) {
+        return ui::run_setup(ui::SetupMode::Install, start.asked);
     }
 
     crate::core::logger::init(&paths::log_path(), log::LevelFilter::Info);
@@ -224,7 +225,9 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let after_setup = args.iter().any(|a| a == setup::AFTER_SETUP_FLAG);
-    let wait = if args.iter().any(|a| a == update::RESTARTED_FLAG) {
+    let restarted = args.iter().any(|a| a == update::RESTARTED_FLAG);
+    let open_settings = args.iter().any(|a| a == setup::OPEN_SETTINGS_FLAG);
+    let wait = if restarted {
         update::RESTARTED_WAIT
     } else if after_setup {
         // Setup holds the mutex until its window has closed.
@@ -233,9 +236,13 @@ pub fn run(args: &[String]) -> ExitCode {
         Duration::ZERO
     };
     let Some(_instance) = instance::acquire(wait) else {
-        // Started again from Start or a shortcut: bring up the running one.
-        log::info!("another Latch is running; asking it to open settings");
-        instance::show_running();
+        if restarted || after_setup {
+            log::info!("another Latch is still running; exiting");
+        } else {
+            // Started again from Start or a shortcut: bring up the running one.
+            log::info!("another Latch is running; asking it to open settings");
+            instance::show_running();
+        }
         return ExitCode::SUCCESS;
     };
 
@@ -326,7 +333,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 tray.update(&hub.snapshot, &hub.status);
             }
             update::mark_started();
-            if after_setup {
+            if open_settings {
                 ui::open_settings(cx);
             }
             cx.spawn(async move |cx: &mut AsyncApp| {

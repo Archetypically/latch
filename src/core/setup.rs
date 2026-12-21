@@ -23,9 +23,11 @@ pub const UNINSTALLED_MARKER: &str = "uninstalled";
 pub const SETUP_FLAG: &str = "--setup";
 /// The command Settings > Apps runs: confirm, then remove the installed copy.
 pub const UNINSTALL_FLAG: &str = "--uninstall";
-/// Passed by setup to the copy it starts: wait for setup to exit, then open
-/// settings instead of starting quietly in the tray.
+/// Passed by setup to the copy it starts: wait for setup's window to close
+/// (setup holds the single-instance mutex until then).
 pub const AFTER_SETUP_FLAG: &str = "--after-setup";
+/// With [`AFTER_SETUP_FLAG`]: open settings instead of starting quietly.
+pub const OPEN_SETTINGS_FLAG: &str = "--open-settings";
 /// The per-user Uninstall entry, under `HKEY_CURRENT_USER`.
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Latch";
 /// Our own value in the Uninstall entry: 1 when setup created the install
@@ -35,16 +37,17 @@ pub const CREATED_FOLDER_VALUE: &str = "LatchCreatedFolder";
 pub const SHORTCUT_NAME: &str = "Latch.lnk";
 /// The installed exe's name, whatever the download was called.
 pub const EXE_NAME: &str = "latch.exe";
+/// The updater's previous binary, kept until the new one has started.
+pub const OLD_EXE: &str = "latch.old.exe";
+/// A new binary that failed to start, set aside by the updater's rollback.
+pub const FAILED_EXE: &str = "latch.failed.exe";
+/// Setup's copy before it is renamed into place.
+pub const NEW_EXE: &str = "latch.exe.new";
 /// Files setup may put in the install folder, and the only ones uninstall
 /// deletes there: the exe, the updater's leftovers and setup's own temporary
 /// copy. The folder goes only if setup created it and it is then empty, so
 /// picking an existing folder never loses anything.
-pub const INSTALLED_FILES: [&str; 4] = [
-    EXE_NAME,
-    "latch.old.exe",
-    "latch.failed.exe",
-    "latch.exe.new",
-];
+pub const INSTALLED_FILES: [&str; 4] = [EXE_NAME, OLD_EXE, FAILED_EXE, NEW_EXE];
 
 /// What a start knows before deciding whether to offer setup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,6 +94,17 @@ pub fn same_path(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// Whether `path` is `folder` or inside it, comparing as Windows does.
+pub fn within(path: &str, folder: &str) -> bool {
+    let norm = |p: &str| {
+        p.trim_end_matches(['\\', '/'])
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    let (path, folder) = (norm(path), norm(folder));
+    path == folder || path.starts_with(&format!("{folder}\\"))
+}
+
 /// A registry value in the Uninstall entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegValue {
@@ -108,9 +122,9 @@ pub fn uninstall_values(
 ) -> Vec<(&'static str, RegValue)> {
     let exe = format!("{dir}\\{EXE_NAME}");
     let text = |s: &str| RegValue::Text(s.to_owned());
-    vec![
+    let mut values = refreshed_values(exe_bytes);
+    values.extend([
         ("DisplayName", text("Latch")),
-        ("DisplayVersion", text(env!("CARGO_PKG_VERSION"))),
         ("Publisher", text(env!("CARGO_PKG_AUTHORS"))),
         ("DisplayIcon", RegValue::Text(format!("{exe},0"))),
         ("InstallLocation", text(dir)),
@@ -120,18 +134,18 @@ pub fn uninstall_values(
         ),
         ("URLInfoAbout", text(env!("CARGO_PKG_HOMEPAGE"))),
         ("HelpLink", text(env!("CARGO_PKG_REPOSITORY"))),
-        ("EstimatedSize", RegValue::Number(size_kib(exe_bytes))),
         ("NoModify", RegValue::Number(1)),
         ("NoRepair", RegValue::Number(1)),
         (
             CREATED_FOLDER_VALUE,
             RegValue::Number(created_folder.into()),
         ),
-    ]
+    ]);
+    values
 }
 
-/// The values the installed copy rewrites on each start, since updates
-/// replace the exe without setup.
+/// The values that change with each version: the installed copy rewrites
+/// them on each start, since updates replace the exe without setup.
 pub fn refreshed_values(exe_bytes: u64) -> Vec<(&'static str, RegValue)> {
     vec![
         (

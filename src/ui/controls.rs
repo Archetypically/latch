@@ -158,9 +158,14 @@ pub fn switch(
         .try_global::<HeldSwitch>()
         .and_then(|held| held.0.as_ref())
         .filter(|drag| drag.id == id && !disabled);
-    let caused_by_user = cx.try_global::<SwitchIntent>().is_some_and(|intent| {
-        intent.id == id && intent.on == on && intent.at.elapsed() < motion::INTENT
-    });
+    // A change the user just made shows at once, even where the value comes
+    // back later (Start with Windows goes through the app): the knob heads
+    // for the intended side instead of snapping back in between.
+    let intent = cx
+        .try_global::<SwitchIntent>()
+        .filter(|intent| intent.id == id && intent.at.elapsed() < motion::INTENT)
+        .map(|intent| intent.on);
+    let shown = intent.unwrap_or(on);
     // Held: the knob is wherever the pointer put it, with no spring between
     // (a spring would trail the finger). Released: it springs from there.
     let spring = match held {
@@ -168,8 +173,8 @@ pub fn switch(
             .to(AnimationPhase(drag.at))
             .playback(SpringPlayback::Completed),
         None => SpringAnimation::new(motion::SWITCH)
-            .to(AnimationPhase::from(on))
-            .playback(if caused_by_user {
+            .to(AnimationPhase::from(shown))
+            .playback(if intent.is_some() {
                 SpringPlayback::Running
             } else {
                 SpringPlayback::Completed
@@ -227,8 +232,8 @@ pub fn switch(
     }
     let (hover, pressed, focus) = (theme.hover, theme.pressed, theme.focus);
     let press_id = id.clone();
-    let key_id = id.clone();
-    let key_toggle = on_toggle.clone();
+    let click_id = id.clone();
+    let click_toggle = on_toggle.clone();
     wrapper
         .tab_index(0)
         .cursor_pointer()
@@ -246,12 +251,20 @@ pub fn switch(
             })));
             window.refresh();
         })
-        // Enter and Space. A pointer press is handled on release, below.
+        // Enter and Space. A pointer press settles on release, in
+        // `follow_pointer`; a tap so quick that the release came before that
+        // listener was drawn lands here instead.
         .on_click(move |event, window, cx| {
-            if event.is_keyboard() {
-                record_switch(&key_id, !on, cx);
-                key_toggle(&!on, window, cx);
+            if !event.is_keyboard() {
+                let held = cx.default_global::<HeldSwitch>();
+                if !held.0.as_ref().is_some_and(|drag| drag.id == click_id) {
+                    return;
+                }
+                held.0 = None;
+                window.refresh();
             }
+            record_switch(&click_id, !on, cx);
+            click_toggle(&!on, window, cx);
         })
         .when(held.is_some(), |d| {
             d.child(follow_pointer(id.clone(), on, on_toggle))
@@ -264,16 +277,21 @@ fn follow_pointer(id: ElementId, on: bool, on_toggle: OnToggle) -> impl IntoElem
     gpui::canvas(
         |_, _, _| {},
         move |_, (), window, _| {
+            let move_id = id.clone();
+            let move_toggle = on_toggle.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture {
+                    return;
+                }
+                // The button came up where no release reached us (focus
+                // went to another window mid-press): settle as a release.
+                if event.pressed_button != Some(MouseButton::Left) {
+                    settle(&move_id, on, &move_toggle, window, cx);
                     return;
                 }
                 let Some(drag) = cx.global_mut::<HeldSwitch>().0.as_mut() else {
                     return;
                 };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    return;
-                }
                 let dx = f32::from(event.position.x - drag.start_x);
                 drag.dragged |= dx.abs() > TAP_SLOP;
                 drag.at = (drag.start + dx / KNOB_TRAVEL).clamp(0., 1.);
@@ -282,28 +300,31 @@ fn follow_pointer(id: ElementId, on: bool, on_toggle: OnToggle) -> impl IntoElem
             let id = id.clone();
             let on_toggle = on_toggle.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-                    return;
-                }
-                let Some(drag) = cx.global_mut::<HeldSwitch>().0.take() else {
-                    return;
-                };
-                window.refresh();
-                if drag.id != id {
-                    return;
-                }
-                // A tap flips it. A drag lands on the nearer side; a drag
-                // that ends where it began changes nothing.
-                let next = if drag.dragged { drag.at >= 0.5 } else { !on };
-                record_switch(&id, next, cx);
-                if next != on {
-                    on_toggle(&next, window, cx);
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    settle(&id, on, &on_toggle, window, cx);
                 }
             });
         },
     )
     .absolute()
     .size_0()
+}
+
+/// The held switch is let go: a tap flips it, a drag lands on the nearer
+/// side, and a drag that ends where it began changes nothing.
+fn settle(id: &ElementId, on: bool, on_toggle: &OnToggle, window: &mut Window, cx: &mut App) {
+    let Some(drag) = cx.default_global::<HeldSwitch>().0.take() else {
+        return;
+    };
+    window.refresh();
+    if drag.id != *id {
+        return;
+    }
+    let next = if drag.dragged { drag.at >= 0.5 } else { !on };
+    record_switch(id, next, cx);
+    if next != on {
+        on_toggle(&next, window, cx);
+    }
 }
 
 fn record_switch(id: &ElementId, on: bool, cx: &mut App) {

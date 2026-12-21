@@ -412,6 +412,18 @@ and his own unslop skill (Archetypically/skills) on the copy.
 - **Not done:** page transitions in settings (rail clicks are frequent; Jakub
   keeps tab content instant), hover transitions and press scale (gpui has
   no transitions or transforms on divs).
+- **Review fixes** (an independent reviewer read the change): a switch tap
+  whose release arrived before the drag listener was drawn now lands in the
+  switch's click instead of flipping the switch on the next click anywhere;
+  closing setup's last page starts Latch in the tray (Open Latch also opens
+  settings, via `--open-settings`); uninstall from a copy that is not the
+  installed one refuses before it quits Latch or removes event access; a
+  picked install folder cannot be Latch's own settings or data folder; a
+  second start opens settings only when it is not an update or setup
+  handoff; the drop overlay says when a game is already listed.
+- **Not done from the review:** the Start menu shortcut has no
+  AppUserModelID, so a pinned shortcut and Latch's windows may group apart on
+  the taskbar. Toasts use the app id the app sets for itself.
 - **Copy:** Evan's unslop skill. Descriptions became whole sentences with an
   actor ("Latch watches for this file name."), "lag slightly" became the
   polling interval, "the moment" became "as", and the site's install steps,
