@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use gpui::{Animation, AnimationExt as _, AnyElement, App, ElementId, Hsla, div, prelude::*, px};
 
-use super::Live;
 use super::theme::Theme;
+use super::{Live, Throw};
 
 /// Bolt left edge, in grid units, when idle and when engaged.
 const BOLT_IDLE: f32 = 1.;
@@ -36,12 +36,25 @@ pub fn mark(
     theme: &Theme,
     cx: &App,
 ) -> AnyElement {
+    mark_with(key, state, Live::get(cx).throw, opened, size, theme, cx)
+}
+
+/// The mark, sliding for `throw` instead of the app's idle/engaged change:
+/// setup throws the bolt when the install finishes.
+pub fn mark_with(
+    key: &'static str,
+    state: MarkState,
+    throw: Throw,
+    opened: u64,
+    size: f32,
+    theme: &Theme,
+    cx: &App,
+) -> AnyElement {
     let unit = size / 16.;
     let u = |units: f32| px(units * unit);
     let keeper = theme.text;
     let (idle_bolt, engaged_bolt) = (theme.text_secondary, theme.brass);
 
-    let throw = Live::get(cx).throw;
     // Animate only a real idle/engaged change that happened while this
     // window was open, and only while the mark agrees with it. With
     // "Animation effects" off the bolt is simply where it belongs.

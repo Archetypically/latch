@@ -12,6 +12,8 @@ Usage: latch [OPTIONS]
 Options:
   -h, --help       Print this help and exit
   -V, --version    Print the version and exit
+      --setup      Open setup, to install a portable copy
+      --uninstall  Remove the installed copy (Settings > Apps runs this)
 
 With no options Latch starts in the notification area. Its config lives in
 %APPDATA%\\Latch\\config.toml and its log in %LOCALAPPDATA%\\Latch\\latch.log.";

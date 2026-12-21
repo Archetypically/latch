@@ -5,11 +5,13 @@
 //! Focus is a 1 px ring in secondary text (DESIGN.md), drawn on a border
 //! that is transparent until the control has keyboard focus.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Div, ElementId, FocusHandle, FontWeight, Global, Hsla,
+    AnimationExt as _, AnimationPhase, AnyElement, App, Bounds, DispatchPhase, Div, ElementId,
+    FocusHandle, FontWeight, Global, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
     SharedString, SpringAnimation, SpringPlayback, Stateful, Window, div, prelude::*, px,
 };
 
@@ -80,8 +82,8 @@ pub fn button(
         .focus_visible(move |s| s.border_color(focus))
 }
 
-/// The switch the user last clicked, the value the click asked for, and
-/// when. A switch slides its knob only for the change its own click caused.
+/// The switch the user last changed, the value it changed to, and when. A
+/// switch slides its knob only for a change its own click or drag caused.
 struct SwitchIntent {
     id: ElementId,
     on: bool,
@@ -90,18 +92,47 @@ struct SwitchIntent {
 
 impl Global for SwitchIntent {}
 
+/// The switch under a held pointer: where the press began, where the knob
+/// is now (0 off, 1 on), and whether the pointer has moved enough to count
+/// as a drag rather than a tap.
+struct SwitchDrag {
+    id: ElementId,
+    start_x: Pixels,
+    start: f32,
+    at: f32,
+    dragged: bool,
+}
+
+/// At most one switch is held at a time.
+#[derive(Default)]
+struct HeldSwitch(Option<SwitchDrag>);
+
+impl Global for HeldSwitch {}
+
 /// Knob travel inside the track: 40 wide, less a 1 px border and 4 px of
 /// padding each side, less the 12 px knob.
 const KNOB_TRAVEL: f32 = 18.;
+const KNOB: f32 = 12.;
+/// How much wider the knob grows while pressed: the switch gives under the
+/// finger, the way a physical toggle does before it flips.
+const KNOB_STRETCH: f32 = 4.;
+/// Pointer travel, in px, below which a press and release is a tap.
+const TAP_SLOP: f32 = 3.;
 
-/// An on/off switch. The visible label sits beside it; `label` names it
-/// for screen readers. Add `.on_click` to change the value.
+/// Called with the switch's new value.
+pub type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
+/// An on/off switch. The visible label sits beside it; `label` names it for
+/// screen readers. `on_toggle` gets the new value.
 ///
-/// The knob slides when a click (or Enter or Space on the focused switch)
-/// changes the value, and turns around from where it is if clicked again
-/// mid-slide. A change with no click behind it, a window opening, a config
-/// reload, another game's page, draws the new state at once. Track and
-/// knob colors follow the knob, so the switch is one object in motion.
+/// Tap it, press Enter or Space on it, or drag the knob: while the pointer
+/// is down the knob follows it 1:1 (Emil's track phase), and on release it
+/// settles on the nearer side with the spring. A press widens the knob a
+/// little, so the switch answers the press before it flips. The knob slides
+/// only for the switch's own change; a window opening, a config reload or
+/// another game's page draws the new state at once. Track and knob colors
+/// follow the knob, so the switch is one object in motion.
+#[allow(clippy::too_many_lines)] // one control: its drawing and its three ways in
 pub fn switch(
     id: impl Into<ElementId>,
     on: bool,
@@ -109,6 +140,7 @@ pub fn switch(
     label: impl Into<SharedString>,
     theme: &Theme,
     cx: &App,
+    on_toggle: OnToggle,
 ) -> Stateful<Div> {
     let id = id.into();
     let (on_ink, off_ink) = if disabled {
@@ -122,17 +154,31 @@ pub fn switch(
     let (edge_off, edge_on) = (off_ink, on_ink);
     let (knob_off, knob_on) = (off_ink, theme.background);
 
-    let caused_by_click = cx.try_global::<SwitchIntent>().is_some_and(|intent| {
+    let held = cx
+        .try_global::<HeldSwitch>()
+        .and_then(|held| held.0.as_ref())
+        .filter(|drag| drag.id == id && !disabled);
+    let caused_by_user = cx.try_global::<SwitchIntent>().is_some_and(|intent| {
         intent.id == id && intent.on == on && intent.at.elapsed() < motion::INTENT
     });
-    let spring = SpringAnimation::new(motion::SWITCH)
-        .to(on)
-        .with_epsilon(motion::SWITCH_EPSILON)
-        .playback(if caused_by_click {
-            SpringPlayback::Running
-        } else {
-            SpringPlayback::Completed
-        });
+    // Held: the knob is wherever the pointer put it, with no spring between
+    // (a spring would trail the finger). Released: it springs from there.
+    let spring = match held {
+        Some(drag) => SpringAnimation::new(motion::SWITCH)
+            .to(AnimationPhase(drag.at))
+            .playback(SpringPlayback::Completed),
+        None => SpringAnimation::new(motion::SWITCH)
+            .to(AnimationPhase::from(on))
+            .playback(if caused_by_user {
+                SpringPlayback::Running
+            } else {
+                SpringPlayback::Completed
+            }),
+    }
+    .with_epsilon(motion::SWITCH_EPSILON);
+    let press = SpringAnimation::new(motion::SWITCH)
+        .to(held.is_some())
+        .with_epsilon(motion::SWITCH_EPSILON);
     let toggle = div()
         .flex()
         .items_center()
@@ -143,17 +189,22 @@ pub fn switch(
         .border_1()
         .with_spring("switch-knob", spring, move |track, phase| {
             let at = phase.clamp(0.0..=1.0);
+            let knob = div()
+                .relative()
+                .h(px(KNOB))
+                .rounded_full()
+                .bg(at.interpolate(knob_off, knob_on))
+                .with_spring("switch-press", press, move |knob, pressed| {
+                    // Grows toward the middle of the track, so it never
+                    // leaves the track at either end.
+                    let stretch = KNOB_STRETCH * pressed.clamp(0.0..=1.0).0;
+                    knob.w(px(KNOB + stretch))
+                        .left(px((KNOB_TRAVEL - stretch) * at.0))
+                });
             track
                 .border_color(at.interpolate(edge_off, edge_on))
                 .bg(at.interpolate(track_off, track_on))
-                .child(
-                    div()
-                        .relative()
-                        .left(px(KNOB_TRAVEL * at.0))
-                        .size(px(12.))
-                        .rounded_full()
-                        .bg(at.interpolate(knob_off, knob_on)),
-                )
+                .child(knob)
         });
     let wrapper = div()
         .id(id.clone())
@@ -164,6 +215,7 @@ pub fn switch(
         } else {
             gpui::Toggled::False
         })
+        .relative()
         .flex_shrink_0()
         .p(px(2.))
         .rounded_full()
@@ -174,38 +226,227 @@ pub fn switch(
         return wrapper;
     }
     let (hover, pressed, focus) = (theme.hover, theme.pressed, theme.focus);
+    let press_id = id.clone();
+    let key_id = id.clone();
+    let key_toggle = on_toggle.clone();
     wrapper
         .tab_index(0)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         .focus_visible(move |s| s.border_color(focus))
-        // Runs beside the caller's own click handler, which flips the value.
-        .on_click(move |_, _, cx| {
-            cx.set_global(SwitchIntent {
-                id: id.clone(),
-                on: !on,
-                at: Instant::now(),
-            });
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let start = if on { 1. } else { 0. };
+            cx.set_global(HeldSwitch(Some(SwitchDrag {
+                id: press_id.clone(),
+                start_x: event.position.x,
+                start,
+                at: start,
+                dragged: false,
+            })));
+            window.refresh();
+        })
+        // Enter and Space. A pointer press is handled on release, below.
+        .on_click(move |event, window, cx| {
+            if event.is_keyboard() {
+                record_switch(&key_id, !on, cx);
+                key_toggle(&!on, window, cx);
+            }
+        })
+        .when(held.is_some(), |d| {
+            d.child(follow_pointer(id.clone(), on, on_toggle))
         })
 }
 
+/// While a switch is held, follow the pointer anywhere in the window, and
+/// settle the switch when the button comes up, inside the switch or not.
+fn follow_pointer(id: ElementId, on: bool, on_toggle: OnToggle) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let Some(drag) = cx.global_mut::<HeldSwitch>().0.as_mut() else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    return;
+                }
+                let dx = f32::from(event.position.x - drag.start_x);
+                drag.dragged |= dx.abs() > TAP_SLOP;
+                drag.at = (drag.start + dx / KNOB_TRAVEL).clamp(0., 1.);
+                window.refresh();
+            });
+            let id = id.clone();
+            let on_toggle = on_toggle.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                    return;
+                }
+                let Some(drag) = cx.global_mut::<HeldSwitch>().0.take() else {
+                    return;
+                };
+                window.refresh();
+                if drag.id != id {
+                    return;
+                }
+                // A tap flips it. A drag lands on the nearer side; a drag
+                // that ends where it began changes nothing.
+                let next = if drag.dragged { drag.at >= 0.5 } else { !on };
+                record_switch(&id, next, cx);
+                if next != on {
+                    on_toggle(&next, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+fn record_switch(id: &ElementId, on: bool, cx: &mut App) {
+    cx.set_global(SwitchIntent {
+        id: id.clone(),
+        on,
+        at: Instant::now(),
+    });
+}
+
+/// Where each segment of a segmented control sat in the last frame, by the
+/// control's id, so the selection can slide between them.
+#[derive(Default)]
+struct Segments(HashMap<&'static str, Vec<Bounds<Pixels>>>);
+
+impl Global for Segments {}
+
+/// The segmented control the user last clicked, the option, and when.
+struct SegmentIntent {
+    id: &'static str,
+    index: usize,
+    at: Instant,
+}
+
+impl Global for SegmentIntent {}
+
 /// One choice among a few short options, like Leave alone / On / Off.
+///
+/// The selection is one fill that slides to the clicked option on the
+/// switch's spring (Jakub: a tab indicator travels between tabs), so the
+/// eye follows the choice. Keys, a reload or another game's page move it at
+/// once. The first frame, before the segments have been measured, draws the
+/// fill under the selected option directly.
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)] // one control; a handful of options
 pub fn segmented(
     id: &'static str,
     options: &[&'static str],
     selected: usize,
     disabled: bool,
     theme: &Theme,
+    cx: &App,
     on_select: &OnSelect,
 ) -> Div {
     let theme = *theme;
+    let measured = cx
+        .try_global::<Segments>()
+        .and_then(|m| m.0.get(id))
+        .filter(|bounds| bounds.len() == options.len())
+        .cloned();
+    let caused_by_click = cx.try_global::<SegmentIntent>().is_some_and(|intent| {
+        intent.id == id && intent.index == selected && intent.at.elapsed() < motion::INTENT
+    });
+    let target = AnimationPhase(selected as f32);
+    let indicator = match (&measured, disabled) {
+        (Some(bounds), false) => {
+            let spring = SpringAnimation::new(motion::SWITCH)
+                .to(target)
+                .with_epsilon(motion::SWITCH_EPSILON)
+                .playback(if caused_by_click {
+                    SpringPlayback::Running
+                } else {
+                    SpringPlayback::Completed
+                });
+            let bounds = bounds.clone();
+            div()
+                .absolute()
+                .top_0()
+                .rounded(space::RADIUS_CHIP)
+                .bg(theme.selected)
+                .with_spring("segment-fill", spring, move |fill, at| {
+                    let last = bounds.len() - 1;
+                    let at = at.0.clamp(0., last as f32);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let low = (at.floor() as usize).min(last);
+                    let high = (low + 1).min(last);
+                    let t = at - at.floor();
+                    let origin = bounds[0].origin.x;
+                    let left = AnimationPhase(t)
+                        .interpolate(bounds[low].origin.x, bounds[high].origin.x)
+                        - origin;
+                    let width = AnimationPhase(t)
+                        .interpolate(bounds[low].size.width, bounds[high].size.width);
+                    fill.left(left).w(width).h(bounds[low].size.height)
+                })
+                .into_any_element()
+        }
+        _ => div().absolute().into_any_element(),
+    };
+    let slides = measured.is_some() && !disabled;
+    let segments = options.iter().enumerate().map(|(index, option)| {
+        let is_selected = index == selected;
+        let ink = match (disabled, is_selected) {
+            (true, _) => theme.text_disabled,
+            (false, true) => theme.text,
+            (false, false) => theme.text_secondary,
+        };
+        let segment = div()
+            .id((id, index))
+            .aria_label(*option)
+            .role(gpui::Role::RadioButton)
+            .aria_selected(is_selected)
+            .flex()
+            .items_center()
+            .h_full()
+            .px(px(12.))
+            .rounded(space::RADIUS_CHIP)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .text_size(size::BODY)
+            .whitespace_nowrap()
+            .text_color(ink)
+            // Selection is fill and ink, not weight: a bolder label is
+            // wider, and the segments would shift as the choice moves.
+            .when(is_selected && !slides, |d| d.bg(theme.selected))
+            .child(*option);
+        if disabled {
+            return segment;
+        }
+        let on_select = on_select.clone();
+        segment
+            .tab_index(0)
+            .cursor_pointer()
+            .when(!is_selected, |d| {
+                d.hover(move |s| s.bg(theme.hover).text_color(theme.text))
+            })
+            .active(move |s| s.bg(theme.pressed))
+            .focus_visible(move |s| s.border_color(theme.focus))
+            .on_click(move |event, window, cx| {
+                if !event.is_keyboard() {
+                    cx.set_global(SegmentIntent {
+                        id,
+                        index,
+                        at: Instant::now(),
+                    });
+                }
+                on_select(index, window, cx);
+            })
+    });
     div()
         .flex()
         .flex_shrink_0()
         .h(space::CONTROL)
         .p(px(2.))
-        .gap(px(2.))
         .rounded(space::RADIUS_CONTROL)
         .border_1()
         .border_color(if disabled {
@@ -213,45 +454,23 @@ pub fn segmented(
         } else {
             theme.control_border
         })
-        .children(options.iter().enumerate().map(|(index, option)| {
-            let is_selected = index == selected;
-            let ink = match (disabled, is_selected) {
-                (true, _) => theme.text_disabled,
-                (false, true) => theme.text,
-                (false, false) => theme.text_secondary,
-            };
-            let segment = div()
-                .id((id, index))
-                .aria_label(*option)
-                .role(gpui::Role::RadioButton)
-                .aria_selected(is_selected)
+        .child(
+            div()
+                .relative()
                 .flex()
-                .items_center()
-                .px(px(12.))
-                .rounded(space::RADIUS_CHIP)
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .text_size(size::BODY)
-                .whitespace_nowrap()
-                .text_color(ink)
-                // Selection is fill and ink, not weight: a bolder label is
-                // wider, and the segments would shift as the choice moves.
-                .when(is_selected, |d| d.bg(theme.selected))
-                .child(*option);
-            if disabled {
-                return segment;
-            }
-            let on_select = on_select.clone();
-            segment
-                .tab_index(0)
-                .cursor_pointer()
-                .when(!is_selected, |d| {
-                    d.hover(move |s| s.bg(theme.hover).text_color(theme.text))
-                })
-                .active(move |s| s.bg(theme.pressed))
-                .focus_visible(move |s| s.border_color(theme.focus))
-                .on_click(move |_, window, cx| on_select(index, window, cx))
-        }))
+                .h_full()
+                .gap(px(2.))
+                // The fill first, so the labels draw over it.
+                .child(indicator)
+                .children(segments)
+                .on_children_prepainted(move |bounds, _, cx| {
+                    let segments: Vec<Bounds<Pixels>> = bounds.into_iter().skip(1).collect();
+                    let store = cx.default_global::<Segments>();
+                    if store.0.get(id) != Some(&segments) {
+                        store.0.insert(id, segments);
+                    }
+                }),
+        )
 }
 
 /// The closed state of a dropdown: the current choice and a chevron.

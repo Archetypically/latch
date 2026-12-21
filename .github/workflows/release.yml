@@ -1,6 +1,7 @@
 name: Release
 
-# Every merge to main builds latch.exe and publishes it as a GitHub Release.
+# Every merge to main builds latch.exe and publishes it as a GitHub Release,
+# with latch-portable.zip beside it (the same exe and the portable marker).
 # The version is Cargo.toml's when that has no tag yet (a hand bump);
 # otherwise it is the highest v-tag with the patch number raised by one. The
 # bump is written into Cargo.toml in the runner only, so the binary reports
@@ -88,11 +89,16 @@ jobs:
         run: |
           $out = & target/release/latch.exe --version | Out-String
           if ($out.Trim() -ne "latch ${{ steps.version.outputs.version }}") { throw "unexpected: $out" }
+      # The same exe beside the portable marker: it never offers setup.
+      - name: Package the portable zip
+        if: steps.version.outputs.exists == 'false'
+        shell: pwsh
+        run: ./.github/scripts/portable.ps1 -Exe target/release/latch.exe -Out latch-portable.zip
       - name: Publish
         if: steps.version.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create "v${{ steps.version.outputs.version }}" target/release/latch.exe `
+          gh release create "v${{ steps.version.outputs.version }}" target/release/latch.exe latch-portable.zip `
             --title "Latch ${{ steps.version.outputs.version }}" --generate-notes --target "${{ github.sha }}"

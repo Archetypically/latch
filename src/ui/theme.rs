@@ -267,6 +267,8 @@ pub mod glyph {
     pub const MAXIMIZE: &str = "\u{E922}";
     pub const RESTORE: &str = "\u{E923}";
     pub const CLOSE: &str = "\u{E8BB}";
+    pub const DOWNLOAD: &str = "\u{E896}";
+    pub const FOLDER: &str = "\u{E8B7}";
 }
 
 /// Width of the settings rail.

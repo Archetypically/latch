@@ -21,6 +21,7 @@ use gpui::{App, AsyncApp, QuitMode, SystemNotification};
 
 use crate::core::config;
 use crate::core::runtime::{Runtime, Sink};
+use crate::core::setup;
 use crate::core::state::{
     AccessStep, AppStatus, Command, Detection, Fallback, GrantStatus, Notice, Snapshot,
     UpdateStatus,
@@ -28,6 +29,7 @@ use crate::core::state::{
 use crate::ui::{self, Services};
 use crate::win::events::{Waker, WinDetector};
 use crate::win::hdr::{self, DisplayInfo, Hdr};
+use crate::win::setup as win_setup;
 use crate::win::sonar::{self, Sonar};
 use crate::win::tray::{Tray, TrayAction};
 use crate::win::{autostart, event_access, instance, paths, process::WinProcessControl, update};
@@ -44,6 +46,8 @@ const UPDATE_RETRY: Duration = Duration::from_mins(10);
 /// How long the tray thread holds a Quit (at sign-out, Windows ends the
 /// process once it returns) waiting for the release to finish.
 const RELEASE_WAIT: Duration = Duration::from_secs(4);
+/// How long the copy setup starts waits for setup's window to close.
+const AFTER_SETUP_WAIT: Duration = Duration::from_secs(30);
 
 /// Everything other threads tell the main thread.
 #[derive(Debug)]
@@ -201,15 +205,30 @@ struct Hub {
 }
 
 /// Start Latch. Returns when the user quits.
+#[allow(clippy::too_many_lines)] // the startup sequence, in order
 pub fn run(args: &[String]) -> ExitCode {
+    // Setup and uninstall run without the log: the log would create the data
+    // folder (which marks Latch as used before, so a cancelled setup would
+    // never be offered again), and uninstall may be deleting that folder.
+    if args.iter().any(|a| a == setup::UNINSTALL_FLAG) {
+        return ui::run_setup(ui::SetupMode::Uninstall);
+    }
+    if setup::offer_setup(win_setup::first_start(args)) {
+        return ui::run_setup(ui::SetupMode::Install);
+    }
+
     crate::core::logger::init(&paths::log_path(), log::LevelFilter::Info);
     log::info!("latch {} starting", env!("CARGO_PKG_VERSION"));
 
     if !update::on_startup(args) {
         return ExitCode::SUCCESS;
     }
+    let after_setup = args.iter().any(|a| a == setup::AFTER_SETUP_FLAG);
     let wait = if args.iter().any(|a| a == update::RESTARTED_FLAG) {
         update::RESTARTED_WAIT
+    } else if after_setup {
+        // Setup holds the mutex until its window has closed.
+        AFTER_SETUP_WAIT
     } else {
         Duration::ZERO
     };
@@ -217,6 +236,8 @@ pub fn run(args: &[String]) -> ExitCode {
         log::info!("another Latch is running; exiting");
         return ExitCode::SUCCESS;
     };
+
+    win_setup::refresh_uninstall_entry();
 
     let config_path = paths::config_path();
     let first = config::load_or_create(&config_path);
@@ -245,6 +266,12 @@ pub fn run(args: &[String]) -> ExitCode {
     });
 
     let tray = spawn_tray(events.clone(), Arc::clone(&releaser));
+    // Setup and uninstall ask a running Latch to quit, so it can release
+    // its game settings before its file is replaced or removed.
+    let quit_events = events.clone();
+    instance::listen_for_quit(move || {
+        let _ = quit_events.send_blocking(AppEvent::Tray(TrayAction::Quit));
+    });
 
     if let Some(tray) = &tray {
         *releaser.tray.lock().unwrap_or_else(PoisonError::into_inner) = Some(tray.clone());
@@ -293,6 +320,9 @@ pub fn run(args: &[String]) -> ExitCode {
                 tray.update(&hub.snapshot, &hub.status);
             }
             update::mark_started();
+            if after_setup {
+                ui::open_settings(cx);
+            }
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let mut hub = hub;
                 while let Ok(event) = event_rx.recv().await {

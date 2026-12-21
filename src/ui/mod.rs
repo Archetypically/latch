@@ -10,6 +10,7 @@ mod flyout;
 mod mark;
 mod platform;
 mod settings;
+mod setup;
 mod text_input;
 mod theme;
 
@@ -23,6 +24,8 @@ use crate::core::state::{AppStatus, Command, Snapshot};
 use crate::win::hdr::DisplayInfo;
 
 use self::theme::{Fonts, Theme};
+
+pub use self::setup::{Mode as SetupMode, run as run_setup};
 
 /// What the windows need from the rest of the app. Every method may block
 /// briefly (HTTP to GG, display queries): call the slow ones from

@@ -32,9 +32,46 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
     }
 }
 
+/// Setup's choice for the copy it installed at `exe`. Also records the first
+/// launch, so the installed copy keeps this choice instead of registering.
+pub fn set_for(exe: &Path, enabled: bool) -> Result<(), String> {
+    if enabled {
+        write_entry(exe)?;
+    } else if run_entry().is_some_and(|entry| is_latch_exe(&entry)) {
+        remove_entry()?;
+    }
+    mark_first_run_done();
+    Ok(())
+}
+
+/// Uninstall: remove the Run entry if it starts `exe`.
+pub fn remove_if_starts(exe: &Path) -> Result<(), String> {
+    if run_entry().is_some_and(|entry| same_path(&entry, exe)) {
+        remove_entry()?;
+    }
+    Ok(())
+}
+
+/// Uninstall that deletes settings: the next Latch counts as a first launch.
+pub fn forget_first_run() {
+    if let Ok(key) = CURRENT_USER.create(LATCH_KEY) {
+        let _ = key.remove_value(FIRST_RUN_DONE);
+    }
+}
+
+fn mark_first_run_done() {
+    if let Err(e) = CURRENT_USER
+        .create(LATCH_KEY)
+        .and_then(|key| key.set_u32(FIRST_RUN_DONE, 1))
+    {
+        log::warn!("autostart: could not record the first launch: {e}");
+    }
+}
+
 /// On the very first launch, register; later launches respect the user's choice.
-/// If the entry exists but points at an old location (the exe was moved),
-/// update it quietly.
+/// If the entry points at a Latch that is no longer there (the exe was
+/// moved), point it here quietly. An entry for a Latch that still exists,
+/// such as the installed copy while a portable one runs, is left alone.
 pub fn register_on_first_launch() {
     let Some(exe) = current_exe() else {
         log::warn!("autostart: could not find the running exe");
@@ -46,18 +83,14 @@ pub fn register_on_first_launch() {
             Ok(()) => log::info!("autostart: enabled on first launch"),
             Err(e) => log::warn!("autostart: {e}"),
         }
-        if let Err(e) = CURRENT_USER
-            .create(LATCH_KEY)
-            .and_then(|key| key.set_u32(FIRST_RUN_DONE, 1))
-        {
-            log::warn!("autostart: could not record the first launch: {e}");
-        }
+        mark_first_run_done();
         return;
     }
 
     if let Some(entry) = run_entry()
         && !same_path(&entry, &exe)
         && is_latch_exe(&entry)
+        && !entry.exists()
     {
         match write_entry(&exe) {
             Ok(()) => log::info!(

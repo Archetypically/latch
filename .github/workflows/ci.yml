@@ -50,8 +50,13 @@ jobs:
           if (-not $v.StartsWith("latch ")) { throw "unexpected --version output: $v" }
           & target/release/latch.exe --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "--help exited with $LASTEXITCODE" }
+      - name: Package the portable zip
+        shell: pwsh
+        run: ./.github/scripts/portable.ps1 -Exe target/release/latch.exe -Out latch-portable.zip
       - uses: actions/upload-artifact@v4
         with:
           name: latch-${{ github.sha }}
-          path: target/release/latch.exe
+          path: |
+            target/release/latch.exe
+            latch-portable.zip
           retention-days: 14

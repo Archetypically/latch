@@ -12,10 +12,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId, Entity,
-    FocusHandle, FontWeight, KeyDownEvent, SharedString, Subscription, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions,
-    anchored, deferred, div, point, prelude::*, px, size,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId,
+    Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, SharedString, Subscription,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px, relative, size,
 };
 
 use super::controls::{self, OnSelect, PickerItem, Tone};
@@ -31,7 +31,7 @@ use crate::core::state::{
     AccessStep, Command, Detection, Fallback, GrantStatus, IconState, Snapshot, UpdateStatus,
 };
 use crate::win::hdr::DisplayInfo;
-use crate::win::paths;
+use crate::win::{paths, setup as win_setup};
 
 /// How long "Click again" waits for the second click on Remove.
 const CONFIRM_FOR: Duration = Duration::from_secs(4);
@@ -44,6 +44,12 @@ const RUNNING_LIMIT: usize = 60;
 const FIELD_WIDTH: f32 = 248.;
 /// Width of a caption button (minimize, maximize, close), as Windows draws them.
 const CAPTION_WIDTH: f32 = 46.;
+/// How long "Saved" shows in the status bar after a change: it fades in
+/// fast, holds, and fades out slowly, so it confirms without asking to be
+/// read (Emil: exits may be slower when nothing waits on them).
+const SAVED_FOR: Duration = Duration::from_millis(2200);
+/// A game just added, or moved, arrives in the rail over this long.
+const ROW_ARRIVE: Duration = Duration::from_millis(200);
 
 pub fn open(cx: &mut App) {
     open_with(cx, None);
@@ -191,7 +197,57 @@ pub struct SettingsView {
 
     /// The game waiting for its second click on Remove, and since when.
     confirm_remove: Option<(String, Instant)>,
+    /// Counts Remove confirmations, so each one's countdown plays once.
+    confirm_generation: u64,
+    /// Files dragged over the window: the exe names a drop would add, and
+    /// how many dragged files were not games.
+    file_drag: Option<(Vec<String>, usize)>,
+    /// When the last change was saved, for "Saved" in the status bar, and
+    /// a count so each one fades in once.
+    saved: Option<(Instant, u64)>,
+    /// A game that just arrived in the rail (added or moved), so its row
+    /// slides in once.
+    arrived: Option<(String, u64)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A game being dragged in the rail.
+#[derive(Debug, Clone)]
+struct GameDrag {
+    key: String,
+    name: SharedString,
+}
+
+/// What follows the pointer while a game is dragged: the row, lifted.
+struct GameDragView {
+    name: SharedString,
+}
+
+impl Render for GameDragView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = super::theme(window, cx);
+        div()
+            .flex()
+            .items_center()
+            .w(RAIL_WIDTH - px(16.))
+            .h(space::CONTROL + px(4.))
+            .px(px(12.))
+            .rounded(space::RADIUS_CONTROL)
+            .border_1()
+            .border_color(theme.hairline)
+            .bg(theme.surface)
+            .shadow(vec![gpui::BoxShadow {
+                color: theme.shadow,
+                offset: point(px(0.), px(6.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .font_family(Fonts::global(cx).ui.clone())
+            .text_size(type_size::BODY)
+            .text_color(theme.text)
+            .child(div().truncate().child(self.name.clone()))
+    }
 }
 
 /// Capitalize the first letter and end with a period.
@@ -398,6 +454,10 @@ impl SettingsView {
             picker_fade: false,
             opened_throw: Live::get(cx).throw.generation,
             confirm_remove: None,
+            confirm_generation: 0,
+            file_drag: None,
+            saved: None,
+            arrived: None,
             _subscriptions: subscriptions,
         };
         this.sync_inputs(window, cx);
@@ -544,6 +604,7 @@ impl SettingsView {
                 self.disk_text = fs::read_to_string(&self.path).ok();
                 self.problem = None;
                 Live::get(cx).services.send(Command::ReloadConfig);
+                self.note_saved(cx);
                 cx.notify();
                 true
             }
@@ -580,6 +641,29 @@ impl SettingsView {
             self.sync_inputs(window, cx);
         }
         saved
+    }
+
+    /// Show "Saved" in the status bar. A save while it still shows keeps the
+    /// one on screen instead of blinking it out and in again.
+    fn note_saved(&mut self, cx: &mut Context<Self>) {
+        let showing = self
+            .saved
+            .is_some_and(|(at, _)| at.elapsed() < SAVED_FOR.mul_f32(0.7));
+        if showing {
+            return;
+        }
+        let generation = self.saved.map_or(1, |(_, g)| g.wrapping_add(1));
+        self.saved = Some((Instant::now(), generation));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVED_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.saved.is_some_and(|(_, g)| g == generation) {
+                    this.saved = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Put the config's values into the text fields, except one being
@@ -677,7 +761,95 @@ impl SettingsView {
             self.add_input
                 .update(cx, |input, cx| input.set_text("", cx));
             self.add_filter.clear();
+            self.arrive(&key);
             self.select(Page::Game(key), window, cx);
+        }
+    }
+
+    fn arrive(&mut self, key: &str) {
+        let generation = self.arrived.as_ref().map_or(1, |(_, g)| g.wrapping_add(1));
+        self.arrived = Some((key.to_owned(), generation));
+    }
+
+    /// The exe names in dragged files: an `.exe`, or the exe a shortcut
+    /// opens. The second number counts files that were neither.
+    fn games_in(paths: &[PathBuf]) -> (Vec<String>, usize) {
+        let mut exes: Vec<String> = Vec::new();
+        let mut other = 0;
+        for path in paths {
+            let ext = |p: &Path| {
+                p.extension()
+                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            };
+            let exe = match ext(path).as_deref() {
+                Some("exe") => Some(path.clone()),
+                Some("lnk") => win_setup::shortcut_target(path)
+                    .filter(|target| ext(target).as_deref() == Some("exe")),
+                _ => None,
+            };
+            match exe.and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned())) {
+                Some(name) if !exes.iter().any(|e| e.eq_ignore_ascii_case(&name)) => {
+                    exes.push(name);
+                }
+                Some(_) => {}
+                None => other += 1,
+            }
+        }
+        (exes, other)
+    }
+
+    /// Files dropped on the window: add each game not listed yet, in one
+    /// save, and show the last one.
+    fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_drag = None;
+        cx.notify();
+        if self.config.is_err() {
+            return;
+        }
+        let (exes, _) = Self::games_in(paths.paths());
+        let fresh: Vec<String> = exes
+            .iter()
+            .filter(|exe| self.game(&exe.to_lowercase()).is_none())
+            .cloned()
+            .collect();
+        let Some(last) = exes.last().map(|exe| exe.to_lowercase()) else {
+            self.select(Page::Add, window, cx);
+            self.set_problem(
+                Field::Add,
+                "Drop a game's .exe file, or a shortcut to one.".to_owned(),
+                cx,
+            );
+            return;
+        };
+        if fresh.is_empty() {
+            self.select(Page::Game(last), window, cx);
+            return;
+        }
+        let added = fresh.clone();
+        if self.save(Field::Page, cx, move |c| {
+            c.games.extend(added.into_iter().map(Game::new));
+        }) {
+            let shown = fresh.last().map_or(last, |exe| exe.to_lowercase());
+            self.arrive(&shown);
+            self.select(Page::Game(shown), window, cx);
+        }
+    }
+
+    /// Move a game to `to` in the list (the rail's order, and the file's).
+    fn move_game(&mut self, key: &str, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.games().iter().position(|g| g.key() == key) else {
+            return;
+        };
+        let to = to.min(self.games().len().saturating_sub(1));
+        if from == to {
+            return;
+        }
+        if self.save(Field::Page, cx, |c| {
+            let game = c.games.remove(from);
+            c.games.insert(to, game);
+        }) {
+            self.arrive(key);
+            self.select(Page::Game(key.to_owned()), window, cx);
         }
     }
 
@@ -691,6 +863,7 @@ impl SettingsView {
             .is_some_and(|(k, at)| *k == key && at.elapsed() < CONFIRM_FOR);
         if !confirmed {
             self.confirm_remove = Some((key, Instant::now()));
+            self.confirm_generation = self.confirm_generation.wrapping_add(1);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(CONFIRM_FOR).await;
                 let _ = this.update(cx, |this, cx| {
@@ -773,6 +946,23 @@ impl SettingsView {
     }
 
     fn on_rail_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Alt+Up and Alt+Down move the selected game: the keyboard's way to
+        // do what dragging a row does.
+        if event.keystroke.modifiers.alt
+            && let Page::Game(key) = self.page.clone()
+            && let Some(at) = self.games().iter().position(|g| g.key() == key)
+        {
+            let to = match event.keystroke.key.as_str() {
+                "up" => at.checked_sub(1),
+                "down" => Some(at + 1),
+                _ => None,
+            };
+            if let Some(to) = to {
+                cx.stop_propagation();
+                self.move_game(&key, to, window, cx);
+                return;
+            }
+        }
         let pages = self.rail_pages();
         let last = pages.len() - 1;
         let current = pages.iter().position(|p| *p == self.page).unwrap_or(0);
@@ -871,6 +1061,19 @@ impl SettingsView {
             }))
     }
 
+    /// A row that just arrived in the rail (added, dropped in or moved)
+    /// fades in and slides a few px from the left, once, so the eye finds
+    /// it. With "Animation effects" off it is simply there.
+    fn slide_in(row: gpui::Stateful<Div>, generation: u64) -> AnyElement {
+        row.with_animation(
+            ElementId::NamedInteger("arrived".into(), generation),
+            Animation::new(ROW_ARRIVE).with_easing(enter_curve()),
+            |row, t| row.opacity(t).relative().left(px(-6. * (1. - t))),
+        )
+        .into_any_element()
+    }
+
+    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render_rail(
         &self,
         theme: &Theme,
@@ -922,16 +1125,41 @@ impl SettingsView {
                     .children(games.into_iter().enumerate().map(|(i, (key, name, exe))| {
                         let dot = active_key.as_deref() == Some(key.as_str());
                         let note = (!name.eq_ignore_ascii_case(&exe)).then(|| exe.into());
-                        self.rail_item(
-                            i,
-                            Page::Game(key),
-                            name.into(),
-                            note,
-                            dot,
-                            theme,
-                            window,
-                            cx,
-                        )
+                        let arrived = self
+                            .arrived
+                            .as_ref()
+                            .filter(|(k, _)| *k == key)
+                            .map(|(_, generation)| *generation);
+                        let drag = GameDrag {
+                            key: key.clone(),
+                            name: name.clone().into(),
+                        };
+                        let over = theme.selected;
+                        let row = self
+                            .rail_item(
+                                i,
+                                Page::Game(key),
+                                name.into(),
+                                note,
+                                dot,
+                                theme,
+                                window,
+                                cx,
+                            )
+                            // Drag a game onto another to put it there.
+                            .on_drag(drag, |drag, _, _, cx| {
+                                cx.new(|_| GameDragView {
+                                    name: drag.name.clone(),
+                                })
+                            })
+                            .drag_over::<GameDrag>(move |style, _, _, _| style.bg(over))
+                            .on_drop(cx.listener(move |this, drag: &GameDrag, window, cx| {
+                                this.move_game(&drag.key, i, window, cx);
+                            }));
+                        match arrived {
+                            Some(generation) => Self::slide_in(row, generation),
+                            None => row.into_any_element(),
+                        }
                     }))
                     .child(self.rail_item(
                         count,
@@ -1328,6 +1556,7 @@ impl SettingsView {
                     hdr_index(game.hdr),
                     false,
                     theme,
+                    cx,
                     &on_hdr,
                 ),
                 theme,
@@ -1374,14 +1603,13 @@ impl SettingsView {
                     "Compatibility restart",
                     theme,
                     cx,
-                )
-                .when(!compat_disabled, |d| {
-                    d.on_click(cx.listener(|this, _, window, cx| {
+                    Rc::new(cx.listener(|this, on: &bool, window, cx| {
+                        let on = *on;
                         this.save_game(Field::Page, window, cx, |g| {
-                            g.compatibility_restart = !g.compatibility_restart;
+                            g.compatibility_restart = on;
                         });
-                    }))
-                }),
+                    })),
+                ),
                 theme,
             ))
             .children(self.page_problem(theme))
@@ -1403,6 +1631,10 @@ impl SettingsView {
                             false,
                             theme,
                         )
+                        .relative()
+                        .when(confirming, |d| {
+                            d.child(Self::countdown(self.confirm_generation, theme))
+                        })
                         .on_click(cx.listener(|this, _, window, cx| this.remove_game(window, cx))),
                     )
                     .when(confirming, |d| {
@@ -1416,6 +1648,28 @@ impl SettingsView {
                     }),
             )
             .into_any_element()
+    }
+
+    /// The time left to click Remove again: a hairline along the button's
+    /// foot that drains linearly (it shows time passing, so no easing).
+    fn countdown(generation: u64, theme: &Theme) -> impl IntoElement {
+        div()
+            .absolute()
+            .left(px(8.))
+            .right(px(8.))
+            .bottom(px(3.))
+            .h(px(1.))
+            .child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .bg(theme.attention.opacity(0.6))
+                    .with_animation(
+                        ElementId::NamedInteger("confirm".into(), generation),
+                        Animation::new(CONFIRM_FOR),
+                        |bar, t| bar.w(relative(1. - t)),
+                    ),
+            )
     }
 
     #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
@@ -1574,6 +1828,7 @@ impl SettingsView {
                     hdr_index(config.desktop.hdr),
                     false,
                     theme,
+                    cx,
                     &on_hdr,
                 ),
                 theme,
@@ -1688,13 +1943,17 @@ impl SettingsView {
                 "Show toasts",
                 Some("A notification when a game engages or releases.".into()),
                 !editable,
-                controls::switch("toasts", toasts, !editable, "Show toasts", theme, cx).when(
-                    editable,
-                    |d| {
-                        d.on_click(cx.listener(|this, _, _, cx| {
-                            this.save(Field::Page, cx, |c| c.general.toasts = !c.general.toasts);
-                        }))
-                    },
+                controls::switch(
+                    "toasts",
+                    toasts,
+                    !editable,
+                    "Show toasts",
+                    theme,
+                    cx,
+                    Rc::new(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.save(Field::Page, cx, |c| c.general.toasts = on);
+                    })),
                 ),
                 theme,
             ))
@@ -1702,10 +1961,17 @@ impl SettingsView {
                 "Start with Windows",
                 Some("Latch starts in the tray when you sign in.".into()),
                 false,
-                controls::switch("autostart", autostart, false, "Start with Windows", theme, cx)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        Live::get(cx).services.set_autostart(!autostart);
-                    })),
+                controls::switch(
+                    "autostart",
+                    autostart,
+                    false,
+                    "Start with Windows",
+                    theme,
+                    cx,
+                    Rc::new(|on: &bool, _: &mut Window, cx: &mut App| {
+                        Live::get(cx).services.set_autostart(*on);
+                    }),
+                ),
                 theme,
             ))
             .child(controls::row(
@@ -1719,14 +1985,11 @@ impl SettingsView {
                     "Check for updates daily",
                     theme,
                     cx,
-                )
-                .when(editable, |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| {
-                        this.save(Field::Page, cx, |c| {
-                            c.general.check_updates = !c.general.check_updates;
-                        });
-                    }))
-                }),
+                    Rc::new(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.save(Field::Page, cx, |c| c.general.check_updates = on);
+                    })),
+                ),
                 theme,
             ))
             .child(controls::row(
@@ -1809,6 +2072,7 @@ impl SettingsView {
                 usize::from(mode == DetectionMode::Polling),
                 false,
                 theme,
+                cx,
                 &on_mode,
             ),
             theme,
@@ -2083,6 +2347,7 @@ impl SettingsView {
     fn render_status(
         snapshot: &Snapshot,
         opened: u64,
+        saved: Option<(Instant, u64)>,
         theme: &Theme,
         cx: &App,
     ) -> impl IntoElement {
@@ -2148,6 +2413,99 @@ impl SettingsView {
                     .gap_y(px(2.))
                     .children(facts),
             )
+            .when_some(saved, |d, (_, generation)| {
+                d.child(Self::saved_note(generation, theme, cx))
+            })
+    }
+
+    /// "Saved", for a moment after each change: every change saves at once,
+    /// with no button to press, so this says it took. It fades in fast and
+    /// out slowly. With "Animation effects" off it shows, then goes.
+    fn saved_note(generation: u64, theme: &Theme, cx: &App) -> AnyElement {
+        let note = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.))
+            .text_size(type_size::SECONDARY)
+            .line_height(px(16.))
+            .text_color(theme.text_secondary)
+            .child(
+                div()
+                    .font_family(Fonts::global(cx).icons.clone())
+                    .text_size(type_size::GLYPH)
+                    .child(glyph::CHECK),
+            )
+            .child("Saved");
+        if cx.reduce_motion() {
+            return note.into_any_element();
+        }
+        note.with_animation(
+            ElementId::NamedInteger("saved".into(), generation),
+            Animation::new(SAVED_FOR),
+            |note, t| {
+                let opacity = if t < 0.06 {
+                    t / 0.06
+                } else if t < 0.7 {
+                    1.
+                } else {
+                    (1. - t) / 0.3
+                };
+                note.opacity(opacity)
+            },
+        )
+        .into_any_element()
+    }
+
+    /// Over the window while files are dragged onto it: what a drop adds.
+    fn render_drop(exes: &[String], skipped: usize, theme: &Theme) -> impl IntoElement {
+        let (title, detail): (SharedString, Option<SharedString>) = match exes {
+            [] => (
+                "Latch adds games by their .exe file".into(),
+                Some("Drop the game's .exe, or a shortcut to it.".into()),
+            ),
+            [one] => (format!("Drop to add {one}").into(), None),
+            many => (format!("Drop to add {} games", many.len()).into(), None),
+        };
+        let detail = detail.or_else(|| {
+            (skipped > 0 && !exes.is_empty())
+                .then(|| "Files that are not games are left out.".into())
+        });
+        div()
+            .absolute()
+            .top(TITLEBAR)
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .p(px(12.))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(theme.focus)
+                    .bg(theme.background.opacity(0.94))
+                    .child(
+                        div()
+                            .text_size(type_size::BODY)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(title),
+                    )
+                    .when_some(detail, |d, detail| {
+                        d.child(controls::secondary(detail, theme))
+                    }),
+            )
+            .with_animation(
+                "drop-overlay",
+                Animation::new(motion::MICRO).with_easing(enter_curve()),
+                gpui::Styled::opacity,
+            )
     }
 }
 
@@ -2174,6 +2532,23 @@ impl Render for SettingsView {
             .on_key_down(cx.listener(Self::on_root_key))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
+            // Drop a game's .exe or its shortcut anywhere on the window.
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    if this.file_drag.is_none() {
+                        this.file_drag = Some(Self::games_in(event.drag(cx).paths()));
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.drop_files(paths, window, cx);
+            }))
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                this.file_drag = None;
+                cx.notify();
+            }))
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -2208,8 +2583,13 @@ impl Render for SettingsView {
             .child(Self::render_status(
                 &snapshot,
                 self.opened_throw,
+                self.saved,
                 &theme,
                 cx,
             ))
+            .when_some(
+                self.file_drag.clone().filter(|_| self.config.is_ok()),
+                |d, (exes, skipped)| d.child(Self::render_drop(&exes, skipped, &theme)),
+            )
     }
 }
