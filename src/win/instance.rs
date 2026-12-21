@@ -1,5 +1,6 @@
-//! One Latch per user session, enforced with a named mutex, and a named
-//! event another Latch (setup or uninstall) sets to ask it to quit.
+//! One Latch per user session, enforced with a named mutex, and two named
+//! events another Latch sets: one asks the running Latch to quit (setup and
+//! uninstall), one to open settings (starting Latch again, say from Start).
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,10 +12,12 @@ use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
     WaitForSingleObject,
 };
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::{PCWSTR, w};
 
 const MUTEX_NAME: PCWSTR = w!("Local\\Latch.SingleInstance");
 const QUIT_NAME: PCWSTR = w!("Local\\Latch.Quit");
+const SHOW_NAME: PCWSTR = w!("Local\\Latch.Show");
 
 const RETRY_STEP: Duration = Duration::from_millis(100);
 
@@ -73,28 +76,59 @@ fn try_acquire() -> windows::core::Result<Option<InstanceGuard>> {
 /// another Latch asks this one to quit ([`take_over`]). Quitting this way
 /// releases every dimension first, like Quit in the tray menu.
 pub fn listen_for_quit(on_quit: impl Fn() + Send + 'static) {
+    listen(QUIT_NAME, "latch-quit", on_quit);
+}
+
+/// Call once the app runs: `on_show` runs each time Latch is started again
+/// while this one runs ([`show_running`]).
+pub fn listen_for_show(on_show: impl Fn() + Send + 'static) {
+    listen(SHOW_NAME, "latch-show", on_show);
+}
+
+/// Ask the running Latch to open settings: what starting Latch from Start
+/// or a shortcut should do when it already runs.
+pub fn show_running() {
+    // This process was started by the user, so Windows lets it hand the
+    // right to come to the front to the running Latch.
+    // SAFETY: no pointers; failure only means the window may not come forward.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    signal(SHOW_NAME);
+}
+
+fn listen(name: PCWSTR, thread: &str, on_signal: impl Fn() + Send + 'static) {
     // SAFETY: default security, auto-reset, not signalled, a static name.
-    let event = match unsafe { CreateEventW(None, false, false, QUIT_NAME) } {
+    let event = match unsafe { CreateEventW(None, false, false, name) } {
         Ok(event) => event,
         Err(e) => {
-            log::warn!("could not create the quit event: {e}");
+            log::warn!("could not create the {thread} event: {e}");
             return;
         }
     };
     // The handle lives as long as the process; a HANDLE is not Send.
     let raw = event.0 as usize;
-    let spawned = thread::Builder::new()
-        .name("latch-quit".into())
-        .spawn(move || {
-            let event = HANDLE(raw as *mut std::ffi::c_void);
-            // SAFETY: the event handle is never closed while the process runs.
-            while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
-                log::info!("another Latch asked this one to quit");
-                on_quit();
-            }
-        });
+    let spawned = thread::Builder::new().name(thread.into()).spawn(move || {
+        let event = HANDLE(raw as *mut std::ffi::c_void);
+        // SAFETY: the event handle is never closed while the process runs.
+        while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
+            on_signal();
+        }
+    });
     if let Err(e) = spawned {
-        log::warn!("could not start the quit listener: {e}");
+        log::warn!("could not start the {thread} listener: {e}");
+    }
+}
+
+/// Set a running Latch's event. False when no Latch listens for it.
+fn signal(name: PCWSTR) -> bool {
+    // SAFETY: a static name; only the right to set the event is asked for.
+    let Ok(event) = (unsafe { OpenEventW(EVENT_MODIFY_STATE, false, name) }) else {
+        return false;
+    };
+    // SAFETY: the handle came from OpenEventW and is closed once.
+    unsafe {
+        let set = SetEvent(event).is_ok();
+        let _ = CloseHandle(event);
+        set
     }
 }
 
@@ -106,18 +140,10 @@ pub fn take_over(wait: Duration) -> Option<InstanceGuard> {
     if let Some(guard) = acquire(Duration::ZERO) {
         return Some(guard);
     }
-    // SAFETY: a static name; only the right to set the event is asked for.
-    match unsafe { OpenEventW(EVENT_MODIFY_STATE, false, QUIT_NAME) } {
-        Ok(event) => {
-            // SAFETY: the handle came from OpenEventW and is closed once.
-            unsafe {
-                if let Err(e) = SetEvent(event) {
-                    log::warn!("could not ask the running Latch to quit: {e}");
-                }
-                let _ = CloseHandle(event);
-            }
-        }
-        Err(e) => log::info!("the running Latch does not listen for quit: {e}"),
+    if signal(QUIT_NAME) {
+        log::info!("asked the running Latch to quit");
+    } else {
+        log::info!("the running Latch does not listen for quit");
     }
     acquire(wait)
 }

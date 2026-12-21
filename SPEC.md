@@ -290,6 +290,31 @@ whole product surface.
   itself within a day. CI must run `cargo test`, `cargo clippy -D warnings`,
   and `cargo fmt --check` on every PR so green means mergeable.
 
+## Install and portable use
+
+One exe serves both ways of running Latch; nothing else is built.
+
+- **First start offers setup.** When no config and no data folder exist yet
+  and no `latch.portable` sits beside the exe, Latch opens its own setup
+  window before the tray: Install (recommended) or Run without installing.
+  `latch.exe --setup` opens it on purpose, for a portable copy.
+- **Install** copies the exe to `%LOCALAPPDATA%\Programs\Latch` (or a folder
+  the user picks, with `Latch` inside it), adds a Start menu shortcut, a
+  desktop shortcut if asked, an entry in Settings > Apps > Installed apps
+  under `HKCU`, and the Start with Windows choice, then starts the installed
+  copy, which opens settings. No admin rights. The installed copy refreshes
+  its Installed apps version on each start, since updates swap the exe.
+- **Run without installing** writes `latch.portable` beside the exe and
+  starts Latch there. Releases also ship `latch-portable.zip`: the same exe
+  with the marker, which never offers setup.
+- **Uninstall** (`latch.exe --uninstall`, which Installed apps runs) asks the
+  running Latch to quit, so it releases a game's settings first, optionally
+  removes event access (one admin prompt) and the settings and log, removes
+  the shortcuts, the Start with Windows entry and the files setup added, and
+  deletes the exe after its window closes.
+- **Starting Latch again** while it runs (from Start, a shortcut, or the
+  exe) opens settings in the running copy.
+
 ## Engineering bar
 
 - Rust, stable toolchain, edition 2021 or later. `windows` crate for Win32.

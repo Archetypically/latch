@@ -11,6 +11,15 @@ See [SPEC.md](SPEC.md) for the design and acceptance criteria,
 [docs/DESIGN.md](docs/DESIGN.md) for the visual language, and
 [DECISIONS.md](DECISIONS.md) for the choices made while building it.
 
+## Install
+
+Download `latch.exe` from the
+[latest release](https://github.com/Archetypically/latch/releases/latest)
+and run it. Its first start offers to install it in your user folder, with
+a Start menu shortcut and an entry in Installed apps, or to run where it is.
+`latch-portable.zip` holds the same exe with a `latch.portable` marker
+beside it, so it never offers to install. No admin rights either way.
+
 ## Development
 
 [Task](https://taskfile.dev) is the entry point. `task` lists everything.

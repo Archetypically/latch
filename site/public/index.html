@@ -136,7 +136,7 @@
             </label>
             <p class="visually-hidden" role="status" id="demo-status"></p>
           </div>
-          <figcaption>A simulation. Flip the switch; nothing on your PC changes.</figcaption>
+          <figcaption>This is a simulation. Flip the switch, and nothing on your PC changes.</figcaption>
         </figure>
       </section>
 
@@ -170,8 +170,11 @@
         <h2 id="rules-title">Only starts and exits count</h2>
         <dl class="rules">
           <div>
-            <dt>It watches the process list</dt>
-            <dd>Every second or two, matching the executable names in your config.</dd>
+            <dt>It watches for the games in your config</dt>
+            <dd>
+              Windows tells Latch as each program starts. Without Latch's one-time admin step, it checks the process
+              list every second or two instead.
+            </dd>
           </div>
           <div>
             <dt>Alt-tab does nothing</dt>
@@ -246,7 +249,7 @@
             Latch writes a commented example on first run. Saved edits apply without a restart. After a broken edit,
             Latch keeps the last good config and the tray menu says so.
           </p>
-          <p>Prefer a form? The settings window edits the same file.</p>
+          <p>The settings window edits the same file, if you prefer a form.</p>
         </div>
         <figure class="code">
           <figcaption><code>%APPDATA%\Latch\config.toml</code></figcaption>
@@ -282,14 +285,30 @@ sonar_preset = "Overwatch"
               Download <code>latch.exe</code> from the
               <a href="https://github.com/Archetypically/latch/releases/latest">latest release</a>.
             </li>
-            <li>Put it in a folder you can write to and run it. There is no installer.</li>
+            <li>
+              Run it. Latch offers to install itself in your user folder, with a Start menu entry and an uninstaller, or
+              to run where it is.
+            </li>
             <li>SmartScreen may warn, because the build is unsigned. Choose More info, then Run anyway.</li>
-            <li>Latch starts with Windows from then on. Turn that off in the tray menu.</li>
+            <li>
+              Want nothing installed? Download <code>latch-portable.zip</code> from the same release and unzip it
+              anywhere. That copy never offers to install.
+            </li>
           </ol>
           <dl class="faq">
             <div>
               <dt>Does it need admin rights?</dt>
-              <dd>No. It runs as you, with no service and no UAC prompt.</dd>
+              <dd>
+                Not to install or run it. It runs as you, with no service. Event-driven detection asks once for an admin
+                step, and without it Latch checks the process list on a timer.
+              </dd>
+            </div>
+            <div>
+              <dt>How do I remove it?</dt>
+              <dd>
+                Open Windows Settings, then Apps, then Installed apps, and uninstall Latch. A portable copy is one file:
+                quit Latch from the tray and delete the folder.
+              </dd>
             </div>
             <div>
               <dt>How does it update?</dt>

@@ -492,7 +492,7 @@ impl SetupView {
         .into_any_element()
     }
 
-    fn heading(&self, title: &str, detail: Option<&str>, theme: &Theme, cx: &App) -> AnyElement {
+    fn heading(&self, title: &str, theme: &Theme, cx: &App) -> AnyElement {
         // Installed reads as engaged. Until the last page's throw, the bolt
         // stays where the flow started: back for setup, in for uninstall.
         let state = MarkState {
@@ -516,21 +516,12 @@ impl SetupView {
                 .child(mark_with("setup-mark", state, throw, 0, 40., theme, cx))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
                         .min_w_0()
-                        .child(
-                            div()
-                                .text_size(type_size::TITLE)
-                                .line_height(px(28.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child(title.to_owned()),
-                        )
-                        .when_some(detail, |d, detail| {
-                            d.child(controls::secondary(detail.to_owned(), theme))
-                        }),
+                        .text_size(type_size::TITLE)
+                        .line_height(px(28.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title.to_owned()),
                 ),
         )
     }
@@ -601,12 +592,7 @@ impl SetupView {
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(self.heading(
-                "Install Latch",
-                Some("HDR and Sonar that follow your games"),
-                theme,
-                cx,
-            ))
+            .child(self.heading("Install Latch", theme, cx))
             .child(self.arrive(
                 1,
                 Self::body(
@@ -726,7 +712,7 @@ impl SetupView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(self.heading("Install options", None, theme, cx))
+            .child(self.heading("Install options", theme, cx))
             .child(
                 self.arrive(
                     1,
@@ -745,7 +731,7 @@ impl SetupView {
                         .child(toggle(
                             "desktop",
                             "Desktop shortcut",
-                            "An icon on the desktop that opens settings.",
+                            "An icon on the desktop that opens Latch's settings.",
                             self.choices.desktop,
                             |this, on| this.choices.desktop = on,
                             cx,
@@ -768,7 +754,7 @@ impl SetupView {
     fn render_confirm(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mut choices = div().flex().flex_col().child(controls::row(
             "Delete settings and log",
-            Some("Your game list and Latch's log. Keep them to start where you left off.".into()),
+            Some("Your game list and Latch's log. Keep them, and a later install starts with the same games.".into()),
             false,
             controls::switch(
                 "remove-data",
@@ -787,7 +773,7 @@ impl SetupView {
         if self.access_granted {
             choices = choices.child(controls::row(
                 "Remove event access",
-                Some("Takes back Latch's admin step. Windows asks you to approve.".into()),
+                Some("Removes what Latch's admin step added to Windows. Windows asks you to approve.".into()),
                 false,
                 controls::switch(
                     "remove-access",
@@ -808,7 +794,7 @@ impl SetupView {
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(self.heading("Uninstall Latch", None, theme, cx))
+            .child(self.heading("Uninstall Latch", theme, cx))
             .child(self.arrive(
                 1,
                 Self::body(
@@ -854,7 +840,7 @@ impl SetupView {
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(self.heading(title, None, theme, cx))
+            .child(self.heading(title, theme, cx))
             .child(
                 self.arrive(
                     1,
@@ -881,18 +867,18 @@ impl SetupView {
         let (title, text) = match self.mode {
             Mode::Install => (
                 "Latch is installed",
-                "It lives in the notification area. Open it to add your first game.",
+                "Latch runs from the notification area. Open it to choose your games.",
             ),
             Mode::Uninstall => (
                 "Latch is uninstalled",
-                "latch.exe is deleted when you close this window.",
+                "Latch deletes latch.exe when you close this window.",
             ),
         };
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(self.heading(title, None, theme, cx))
+            .child(self.heading(title, theme, cx))
             .child(self.arrive(1, Self::body(text, theme)))
     }
 

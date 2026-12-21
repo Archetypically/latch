@@ -73,7 +73,17 @@ rings are 1 px secondary text, like smolcast. Secondary text keeps at least
 - Arrivals: the flyout fades in and travels 6 px out of the taskbar edge
   over 160 ms, `cubic-bezier(0.23, 1, 0.32, 1)`. Closing is instant.
 - Switches: the knob slides on a critically damped spring (0.15 s response,
-  about 150 ms, no bounce), only when the user flips it.
+  about 150 ms, no bounce), only when the user flips it. Held, the knob
+  follows the pointer 1:1 and widens 4 px; released, it springs to the
+  nearer side.
+- Segmented controls: the selection fill slides to the clicked option on
+  the switch's spring. Keys move it at once.
+- Setup: page content arrives in up to three parts, 240 ms each, 70 ms
+  apart, rising 8 px. It is seen once, so it can take longer than settings.
+  The last page throws the bolt (install) or releases it (uninstall).
+- Grace notes in settings: a new or moved game's row slides in 6 px over
+  200 ms; "Saved" fades in fast and out slowly; Remove's confirm window
+  drains linearly along the button.
 - Everything else: 120 ms opacity or position, never bounce, never animate
   layout size.
 - Respect reduced motion: state changes still show, without the slide.

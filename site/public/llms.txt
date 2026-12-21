@@ -3,11 +3,11 @@
 > Latch is a small Windows tray app, written in Rust, that engages per-game settings when a game starts and releases them when it ends. Today it does two things: it turns Windows HDR on or off per game, and it switches the SteelSeries Sonar Game channel to a named preset, then restores both to desktop defaults when the game quits. It is personal software for one PC, open source under MIT or Apache-2.0.
 
 Source: https://github.com/Archetypically/latch
-Download: https://github.com/Archetypically/latch/releases/latest (latch.exe, unsigned)
+Download: https://github.com/Archetypically/latch/releases/latest (latch.exe, or latch-portable.zip; unsigned)
 
 ## How it works
 
-- Polls the process list every 1 to 2 seconds and matches configured executable names, case-insensitive. Focus changes do nothing; only game start and exit count.
+- Hears about games starting from Windows process events (ETW), after a one-time admin step; without it, polls the process list every 1 to 2 seconds. Matches configured executable names, case-insensitive. Focus changes do nothing; only game start and exit count.
 - If two configured games run at once, the most recently started wins; when it ends, Latch falls back to the other or to desktop defaults.
 - Every change is read back to verify it. If one setting fails (for example SteelSeries GG is not running), the tray shows it and the others keep working.
 - HDR uses the Windows DisplayConfig API. Sonar uses SteelSeries GG's unofficial local HTTP API, which a GG update can change.
@@ -30,8 +30,8 @@ sonar_preset = "Overwatch"
 
 ## Install and updates
 
-- Windows only. Single executable, no installer, no admin rights, no service, no UAC prompt.
+- Windows only. One executable. Its first run offers to install it per user (in %LOCALAPPDATA%\Programs\Latch, with a Start menu shortcut and an entry in Installed apps; no admin rights) or to run portable. latch-portable.zip holds the same exe with a latch.portable marker, so it never offers to install. No service.
 - The build is unsigned, so SmartScreen may warn on first run of a new version.
-- Registers itself to start with Windows (current user), toggleable from the tray menu.
+- Starts with Windows (current user) unless turned off in setup, settings or the tray menu.
 - Checks GitHub Releases once a day, swaps in the new latch.exe and restarts, rolling back if the new build fails to start.
 - Logs to %LOCALAPPDATA%\Latch\latch.log, rotated at 1 MB.

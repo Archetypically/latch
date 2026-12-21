@@ -357,6 +357,67 @@ Overwatch (and any anti-cheat game) allows a `SYNCHRONIZE` handle; and that
 `cargo clippy -D warnings` on the Windows target and the Linux core, rustfmt,
 the site lint, and `task up` run twice, on Linux.
 
+## Setup, portable zip and interactions (Monday, December 21st, 2026)
+
+Evan asked for a styled installer like smolcast's that keeps a portable
+option, an interaction pass with Emil Kowalski's and Jakub Krehel's skills,
+and his own unslop skill (Archetypically/skills) on the copy.
+
+- **Setup lives in latch.exe**, as smolcast's PR 43 does: no Inno, NSIS or
+  WiX (their pages are Win32 dialogs, so the styling stops at a banner), no
+  second binary, and the updater keeps replacing one `latch.exe`. The marker
+  file makes portability a fact about a folder, so updates keep a portable
+  copy portable. Ported from smolcast: the offer rules, the Uninstall entry
+  values, the copy-aside install, the PowerShell self-delete. Not ported:
+  the license page (MIT/Apache need no click-through) and killing other
+  copies with `TerminateProcess`, which would skip Latch's release and leave
+  a game's HDR on.
+- **A running Latch is asked to quit** through a named event
+  (`Local\Latch.Quit`); it quits as from the tray menu, releasing first.
+  Setup and uninstall wait 10 seconds. A version from before this change does
+  not listen, so setup says to quit it from the tray. A second event
+  (`Local\Latch.Show`) opens settings when Latch is started again, so the
+  Start menu shortcut does something while Latch runs.
+- **Setup and uninstall do not write the log.** The log creates the data
+  folder, which marks Latch as used, so a cancelled setup would never be
+  offered again; and uninstall may delete that folder while the log holds it
+  open.
+- **A picked folder gets `Latch` inside it**, as installers do, unless it is
+  already named Latch.
+- **Autostart repoints only an entry whose exe is gone.** Before, a portable
+  copy run once would take the Start with Windows entry from the installed
+  copy.
+- **The installed mark is engaged.** Setup's last page throws the bolt into
+  the keeper (brass), uninstall's slides it back. That is the one place brass
+  appears outside a game, and it is the throw DESIGN.md calls the moment of
+  delight.
+- **Switches drag.** The knob follows the pointer 1:1 while held (no spring
+  during the drag, Emil's gestures rule) and springs to the nearer side on
+  release; a tap flips it. A press widens the knob 4 px. The release spring
+  has no bounce: the drag is short and the knob small.
+- **The segmented fill slides** on the switch's spring between measured
+  segment positions. The first pass rejected this for unequal widths; gpui's
+  `on_children_prepainted` gives the widths, and Jakub allows an indicator
+  that travels between tabs. Keys and reloads move it at once.
+- **Rail rows drag to reorder** (Alt+Up and Alt+Down from the keyboard).
+  Order is cosmetic: the newest game running still wins.
+- **Drop a game's .exe or shortcut on settings to add it.** Shortcuts resolve
+  through `IShellLinkW`. Steam's `.url` shortcuts carry no exe and are
+  skipped.
+- **"Saved" in the status bar** after each change: every change saves at
+  once with no button, so this says it took. A save while it shows does not
+  restart it.
+- **Remove's second-click window drains** along the button, linearly, since
+  it shows time.
+- **Not done:** page transitions in settings (rail clicks are frequent; Jakub
+  keeps tab content instant), hover transitions and press scale (gpui has
+  no transitions or transforms on divs).
+- **Copy:** Evan's unslop skill. Descriptions became whole sentences with an
+  actor ("Latch watches for this file name."), "lag slightly" became the
+  polling interval, "the moment" became "as", and the site's install steps,
+  admin-rights answer and process-list claim now match event detection and
+  setup.
+
 ## Review findings not acted on
 
 An independent Opus reviewer (not the authors) reviewed each area. 31
@@ -373,6 +434,11 @@ findings held up and were fixed. Not acted on:
 - **Pause releases** (see Architecture).
 
 ## Not verified (nothing has run on Windows)
+
+New on December 21st: the setup and uninstall windows, shortcuts, the
+Installed apps entry, the self-delete, the quit and show events, the folder
+picker, file drop and `.lnk` resolution, rail drag, the switch drag, and the
+segmented fill's measured positions.
 
 Everything at runtime. Specifically: HDR switching and the struct layouts on
 real drivers; Sonar against a live GG (routes, JSON shapes, TLS to its

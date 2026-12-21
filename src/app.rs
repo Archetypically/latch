@@ -233,7 +233,9 @@ pub fn run(args: &[String]) -> ExitCode {
         Duration::ZERO
     };
     let Some(_instance) = instance::acquire(wait) else {
-        log::info!("another Latch is running; exiting");
+        // Started again from Start or a shortcut: bring up the running one.
+        log::info!("another Latch is running; asking it to open settings");
+        instance::show_running();
         return ExitCode::SUCCESS;
     };
 
@@ -271,6 +273,10 @@ pub fn run(args: &[String]) -> ExitCode {
     let quit_events = events.clone();
     instance::listen_for_quit(move || {
         let _ = quit_events.send_blocking(AppEvent::Tray(TrayAction::Quit));
+    });
+    let show_events = events.clone();
+    instance::listen_for_show(move || {
+        let _ = show_events.send_blocking(AppEvent::Tray(TrayAction::OpenSettings));
     });
 
     if let Some(tray) = &tray {
