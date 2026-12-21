@@ -3,8 +3,8 @@
     The Latch mark, drawn on a 16 px grid (docs/DESIGN.md, "The mark").
     The site uses this one file three ways:
       1. As the favicon: the visible group below, engaged.
-      2. As symbols: the page places #frame and #block with <use> and moves
-         the block itself, so the drop can animate.
+      2. As symbols: the page places #frame and #block (or #block-attention)
+         with <use> and moves the block itself, so the drop can animate.
       3. As the source for the PNG icons: scripts/make-images.py.
     The geometry matches the tray icon (assets/tray-*.svg, src/win/icon.rs):
     keep them in step.
@@ -27,6 +27,14 @@
          attention red when something needs a look, absent when idle. -->
     <symbol id="block" viewBox="0 0 16 16">
       <rect fill="currentColor" x="7" y="2" width="7" height="7" rx="0.75" />
+    </symbol>
+    <!-- The block for attention: its top-right corner notched out (3 units),
+         so the state reads without relying on the red. -->
+    <symbol id="block-attention" viewBox="0 0 16 16">
+      <path
+        fill="currentColor"
+        d="M7.75 2H11V5H14V8.25A0.75 0.75 0 0 1 13.25 9H7.75A0.75 0.75 0 0 1 7 8.25V2.75A0.75 0.75 0 0 1 7.75 2Z"
+      />
     </symbol>
   </defs>
   <use href="#frame" class="ink" />

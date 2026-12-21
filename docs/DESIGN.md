@@ -23,12 +23,14 @@ state.
 - **Engaged:** the block is seated in the crook, one unit clear of the
   frame, in the accent.
 - **Attention:** a dimension failed or the config is broken. The block sits
-  in the crook in the mark's attention red, whether or not a game is
-  running. The tray has one attention state, and in the flyout and the
+  in the crook in the mark's attention red with its top-right corner
+  notched out (3 units), whether or not a game is running. The notch
+  carries the state without color. The tray has one attention state, and in the flyout and the
   settings window the headline already says whether a game is engaged.
 
 On the 16-unit grid: stem x 2 to 6, foot y 10 to 14, both reaching 14;
-block x 7 to 14, y 2 to 9. Outer corners round at 0.75 units, the inner
+block x 7 to 14, y 2 to 9; the attention notch takes x 11 to 14, y 2 to 5,
+with square edges. Outer corners round at 0.75 units, the inner
 corner does not. It must read at 16 px on light and dark taskbars. Draw it
 on a pixel grid, not as an illustration. The SVG source is
 `assets/latch.svg`; the tray renders state variants from `src/win/icon.rs`

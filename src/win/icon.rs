@@ -2,8 +2,8 @@
 //!
 //! The mark is an L (the frame) and a square (the block) that seats in the
 //! L's crook. The block is the state: absent when idle, brass and seated when
-//! engaged, and the attention color in the same place when something needs a
-//! look.
+//! engaged, and in the attention color with its top-right corner notched out
+//! when something needs a look. The notch carries attention without color.
 //!
 //! The tray variants are laid out on a 16-unit grid and every edge is snapped
 //! to a whole pixel at the size being drawn, so the mark stays crisp at 16,
@@ -101,8 +101,8 @@ fn tray_svg(state: IconState, px: u32, palette: Palette) -> String {
     let mut svg = svg_open(px);
     let block = match state {
         IconState::Idle => None,
-        IconState::Engaged => Some(palette.brass),
-        IconState::Attention => Some(palette.attention),
+        IconState::Engaged => Some(Block::Seated(palette.brass)),
+        IconState::Attention => Some(Block::Notched(palette.attention)),
     };
     push_mark(&mut svg, Snap::new(px), block, palette.ink);
     svg.push_str("</svg>");
@@ -133,7 +133,7 @@ fn small_app_svg(px: u32) -> String {
     push_mark(
         &mut svg,
         Snap::new(px - 2 * inset),
-        Some(DARK_TASKBAR.brass),
+        Some(Block::Seated(DARK_TASKBAR.brass)),
         DARK_TASKBAR.ink,
     );
     svg.push_str("</g></svg>");
@@ -146,8 +146,19 @@ fn svg_open(px: u32) -> String {
     )
 }
 
-/// Draws the frame and, when `block` names a color, the block in its crook.
-fn push_mark(svg: &mut String, s: Snap, block: Option<&str>, ink: &str) {
+/// The block in the crook: plain when engaged, notched for attention.
+#[derive(Debug, Clone, Copy)]
+enum Block {
+    Seated(&'static str),
+    Notched(&'static str),
+}
+
+/// The attention notch's side, in grid units: 3 of the block's 7, so it is
+/// a clean 3 px step at 16 px rather than something rounding could hide.
+const NOTCH: f32 = 3.0;
+
+/// Draws the frame and, when there is one, the block in its crook.
+fn push_mark(svg: &mut String, s: Snap, block: Option<Block>, ink: &str) {
     // Frame: one path, so the stem and the foot join cleanly. The outer
     // corners are rounded; the inner corner, where the block seats, is not.
     let (left, stem, right) = (s.at(2.0), s.at(6.0), s.at(14.0));
@@ -168,13 +179,33 @@ fn push_mark(svg: &mut String, s: Snap, block: Option<&str>, ink: &str) {
 
     // Block: a square seated in the crook, one unit clear of the frame and
     // never closer than a pixel, whatever the rounding.
-    if let Some(fill) = block {
-        let (x, y) = (s.at(7.0).max(stem + 1.0), top);
-        let side = (right - x).min(foot - 1.0 - y);
-        let _ = write!(
-            svg,
-            r#"<rect x="{x}" y="{y}" width="{side}" height="{side}" rx="{r}" fill="{fill}"/>"#,
-        );
+    let Some(block) = block else { return };
+    let (x, y) = (s.at(7.0).max(stem + 1.0), top);
+    let side = (right - x).min(foot - 1.0 - y);
+    match block {
+        Block::Seated(fill) => {
+            let _ = write!(
+                svg,
+                r#"<rect x="{x}" y="{y}" width="{side}" height="{side}" rx="{r}" fill="{fill}"/>"#,
+            );
+        }
+        // The notch's edges are square, so the step stays crisp.
+        Block::Notched(fill) => {
+            let notch = s.at(NOTCH).max(1.0);
+            let _ = write!(
+                svg,
+                "<path d=\"M{a} {y}H{b}V{c}H{x1}V{d}A{r} {r} 0 0 1 {e} {y1}H{a}A{r} {r} 0 0 1 {x} {d}\
+                 V{f}A{r} {r} 0 0 1 {a} {y}Z\" fill=\"{fill}\"/>",
+                a = x + r,
+                b = x + side - notch,
+                c = y + notch,
+                d = y + side - r,
+                e = x + side - r,
+                f = y + r,
+                x1 = x + side,
+                y1 = y + side,
+            );
+        }
     }
 }
 

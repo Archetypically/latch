@@ -18,6 +18,8 @@ const BLOCK_LEFT: f32 = 7.;
 const BLOCK_TOP: f32 = 2.;
 const BLOCK_SIDE: f32 = 7.;
 const DROP: f32 = 2.;
+/// The attention notch cut from the block's top-right corner (`src/win/icon.rs`).
+const NOTCH: f32 = 3.;
 /// Corner radius of the frame and the block, in grid units.
 const RADIUS: f32 = 0.75;
 
@@ -61,7 +63,7 @@ pub fn mark_with(
     // Animate only a real idle/engaged change that happened while this
     // window was open, and only while the mark agrees with it. With
     // "Animation effects" off the block is simply where it belongs.
-    // Attention shows the block in place, in the mark's attention red.
+    // Attention shows the block in place, notched, in the mark's red.
     let animating = !state.attention
         && throw.generation != opened
         && throw.engaged == state.engaged
@@ -77,15 +79,40 @@ pub fn mark_with(
             .rounded(u(RADIUS))
             .bg(ink)
     };
-    let block = div()
-        .absolute()
-        .size(u(BLOCK_SIDE))
-        .rounded(u(RADIUS))
-        .bg(if state.attention {
-            theme.mark_attention
-        } else {
-            theme.brass
-        });
+    let block = if state.attention {
+        // Notched: two overlapping bars leave the top-right corner open,
+        // with square edges at the step. The notch carries attention
+        // without relying on the red.
+        let fill = theme.mark_attention;
+        div()
+            .absolute()
+            .size(u(BLOCK_SIDE))
+            .child(
+                div()
+                    .absolute()
+                    .w(u(BLOCK_SIDE - NOTCH))
+                    .h(u(BLOCK_SIDE))
+                    .rounded_tl(u(RADIUS))
+                    .rounded_bl(u(RADIUS))
+                    .bg(fill),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(u(NOTCH))
+                    .w(u(BLOCK_SIDE))
+                    .h(u(BLOCK_SIDE - NOTCH))
+                    .rounded_bl(u(RADIUS))
+                    .rounded_br(u(RADIUS))
+                    .bg(fill),
+            )
+    } else {
+        div()
+            .absolute()
+            .size(u(BLOCK_SIDE))
+            .rounded(u(RADIUS))
+            .bg(theme.brass)
+    };
     // `at` runs from 0 (lifted out, unseen) to 1 (seated).
     let place = move |block: gpui::Div, at: f32| {
         let lift = DROP * (1. - at);

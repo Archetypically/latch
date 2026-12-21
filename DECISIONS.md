@@ -455,6 +455,11 @@ generators are in the project's files (`latch-logo/`), not in this repo.
   the old colors, which meet text contrast. On a light taskbar the
   attention block reads dark red, close to the ink in lightness; the L and
   the block stay apart by the one-unit gap.
+- **Attention also has a shape (Evan's call):** a 3-unit notch cut from the
+  block's top-right corner, square-edged, so it is a clean 3 px step at
+  16 px. Simulated red-green color blindness on a light taskbar left the
+  brass and red blocks only slightly apart in darkness; the notch reads
+  either way. A 2-unit notch was too faint at real size.
 - **The throw is a drop:** the block comes in from 2 units up and right,
   fading in, on the same 180/150 ms curve; `Throw` is unchanged. In setup
   it drops in on the last page. On the site the logo placements (top bar,
