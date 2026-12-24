@@ -250,7 +250,7 @@ if ($LASTEXITCODE -ne 0) { throw 'could not build the dummy game' }
 # Latch keeps two things outside its folders, in HKCU\Software\Latch and the
 # Run key. Saying it has run before keeps it from adding itself to startup.
 $latchKey = 'HKCU:\Software\Latch'
-$firstRun = (Get-ItemProperty $latchKey -ErrorAction SilentlyContinue)?.PSObject.Properties['FirstRunDone']
+$firstRun = (Get-Item $latchKey -ErrorAction SilentlyContinue)?.GetValue('FirstRunDone')
 if (-not $firstRun) {
     if (-not (Test-Path $latchKey)) { New-Item $latchKey | Out-Null }
     Set-ItemProperty $latchKey FirstRunDone 1 -Type DWord
