@@ -80,6 +80,14 @@ tasks:
       - cmd: echo "Latch runs on Windows only." && exit 1
         platforms: [linux, darwin]
 
+  smoke:
+    desc: Run the release latch.exe on this desktop and check the tray, game detection and windows (Windows, as admin)
+    cmds:
+      - cmd: pwsh -NoProfile -File .github/scripts/smoke.ps1 -Exe target/release/latch.exe
+        platforms: [windows]
+      - cmd: echo "Latch runs on Windows only. CI runs the smoke job on windows-latest." && exit 1
+        platforms: [linux, darwin]
+
   test:
     desc: Run the tests
     cmds:

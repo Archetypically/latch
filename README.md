@@ -31,6 +31,7 @@ task style:fix   # fix what can be fixed, then check again
 task test
 task run         # start Latch in the tray (Windows)
 task build       # release latch.exe (Windows)
+task smoke       # run that latch.exe on this desktop and check it (Windows, as admin)
 task site:serve  # the site on http://localhost:8788
 ```
 
@@ -48,9 +49,11 @@ Decline, and Latch polls every 1.5 seconds, so changes can lag slightly.
 Switch modes, or remove the access, in Settings > General.
 [SPEC.md](SPEC.md#game-detection) has the details.
 
-CI runs `task style`, `task test` and `task build`, then smoke-tests
-`latch.exe`, on `windows-latest` for every push to `develop`. A merge to `main` publishes a GitHub Release, which running copies
-install within a day. The website lives in [`site/`](site/README.md).
+CI runs `task style`, `task test`, `task build` and `task smoke` on
+`windows-latest` for every push to `develop`. `task smoke` opens setup, checks
+the tray icon, times how fast Latch sees a dummy `Overwatch.exe` start and
+exit, and saves screenshots with the run. A merge to `main` publishes a GitHub
+Release, which running copies install within a day. The website lives in [`site/`](site/README.md).
 
 ## License
 

@@ -323,8 +323,8 @@ One exe serves both ways of running Latch; nothing else is built.
 - [Task](https://taskfile.dev) is the entry point: `task up` installs the
   toolchain, crates and site tools and builds (idempotent); `task style`
   checks rustfmt, clippy and the site; `task style:fix` fixes what it can;
-  `task test`, `task build`, `task run`, `task site:serve`. CI runs the same
-  tasks.
+  `task test`, `task build`, `task run`, `task smoke`, `task site:serve`. CI
+  runs the same tasks. `task smoke` runs the built exe on a real desktop.
 - Single binary, no installer. Logs to `%LOCALAPPDATA%\Latch\latch.log`,
   rotated at 1 MB. Log every engage, release, failure, and update.
 - Tests: config parsing and validation, game/profile resolution, the

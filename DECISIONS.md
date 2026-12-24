@@ -475,6 +475,40 @@ generators are in the project's files (`latch-logo/`), not in this repo.
 - **Not verified:** how resvg draws the new tray at 20 and 24 px on Windows
   (previewed with cairosvg here), and the gpui drop and fade.
 
+## The smoke job (Thursday, December 24th, 2026)
+
+Evan asked for a CI job that runs Latch. `.github/scripts/smoke.ps1` runs the
+built exe on the `windows-latest` desktop (Windows Server 2025), as `task
+smoke` and as the `smoke` job in `ci.yml`. Screenshots, `latch.log` and the
+timings are uploaded with each run.
+
+- **Checked:** setup opens on a first start, the taskbar has the tray icon,
+  the ETW session starts, five starts and exits of a dummy `Overwatch.exe` are
+  seen by event, setup, settings and the flyout draw, Latch stays up, and Quit
+  exits with code 0 and stops the session.
+- **Not covered:** HDR (the runner has no HDR display), Sonar (no SteelSeries
+  GG), the admin prompt and the event access grant (the runner is already
+  admin), Mica and anti-cheat games.
+- **The time limit is 500 ms for the median**, not the 100 ms in SPEC.md. It
+  fails if events fall back to ETW's one-second flush. If you disagree: lower
+  `LimitMs`.
+- **Errors in the log are reported, not failed on**, because the flyout logs
+  two today (below).
+
+What the first runs showed:
+
+- A start is usually seen about 200 ms after Windows creates the process (133
+  to 206 ms over 30 starts), up to twice what SPEC.md says. An exit is seen in
+  2 to 6 ms.
+- The flyout's right side is cut off. Its window ends up 306 px wide for a
+  320 px layout, and gpui logs `RefCell already borrowed` for the move and
+  resize that `fit_flyout` makes.
+- Without SteelSeries GG, the tray shows attention after the first game, even
+  though no Sonar preset is set: `transition` releases Sonar anyway and
+  records the error.
+- `latch.exe` has no embedded icon (there is no resource step and nothing uses
+  `assets/latch.ico`), so its taskbar button shows Windows' generic one.
+
 ## Review findings not acted on
 
 An independent Opus reviewer (not the authors) reviewed each area. 31
@@ -490,7 +524,10 @@ findings held up and were fixed. Not acted on:
   Low impact.
 - **Pause releases** (see Architecture).
 
-## Not verified (nothing has run on Windows)
+## Not verified (before the smoke job)
+
+This list is from before December 24th. "The smoke job" above says what has
+run on Windows since.
 
 New on December 21st: the setup and uninstall windows, shortcuts, the
 Installed apps entry, the self-delete, the quit and show events, the folder
