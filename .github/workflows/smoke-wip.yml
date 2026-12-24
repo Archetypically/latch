@@ -1,0 +1,38 @@
+name: smoke wip
+on:
+  push:
+    branches: [wip/smoke-job]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50832707415
+          github-token: ${{ github.token }}
+          pattern: latch-*
+          merge-multiple: true
+      - name: Smoke
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Filter latch.exe | Select-Object FullName, Length
+          ./.github/scripts/smoke.ps1 -Exe target/release/latch.exe -Out smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: smoke
