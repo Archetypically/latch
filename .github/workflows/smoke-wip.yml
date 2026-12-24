@@ -36,3 +36,9 @@ jobs:
         with:
           name: smoke
           path: smoke
+      - name: Dump
+        if: always()
+        shell: bash
+        run: |
+          cat smoke/latch.log || true
+          cd smoke && for f in *.png; do echo "PNG-BEGIN $f"; base64 -w 4000 "$f"; echo "PNG-END"; done

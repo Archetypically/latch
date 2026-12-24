@@ -78,6 +78,22 @@ public static class Desk {
         return found;
     }
 
+    /// Every top-level window of `pid`, for the log when one is missing.
+    public static string[] List(int pid) {
+        var lines = new List<string>();
+        EnumWindows((hwnd, _) => {
+            uint owner;
+            GetWindowThreadProcessId(hwnd, out owner);
+            if (owner == pid) {
+                var f = Frame(hwnd);
+                lines.Add(Text(hwnd, GetClassName) + " \"" + Title(hwnd) + "\" " + (IsWindowVisible(hwnd) ? "visible" : "hidden")
+                    + " " + f.Left + "," + f.Top + " to " + f.Right + "," + f.Bottom);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return lines.ToArray();
+    }
+
     public static string Title(IntPtr hwnd) { return Text(hwnd, GetWindowText); }
 
     public static Rect Frame(IntPtr hwnd) {
@@ -156,7 +172,7 @@ public class LogTail {
 /// created or ended the process, or -1 if Latch did not log it.
 public class Round {
     public int Pid;
-    public double Started = -1, Engaged = -1, Ended = -1, Released = -1;
+    public double Launched, Started = -1, Engaged = -1, Ended = -1, Released = -1;
 
     static double Since(long from, long seen) { return seen == 0 ? -1 : Math.Round((seen - from) / 10000.0, 1); }
 
@@ -166,6 +182,7 @@ public class Round {
         var info = new ProcessStartInfo(game) { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
         using (var process = Process.Start(info)) {
             round.Pid = process.Id;
+            round.Launched = Since(process.StartTime.ToFileTimeUtc(), Desk.Now());
             var seen = tail.Wait(new[] { "events: overwatch.exe started (pid " + process.Id + ")", "engage Overwatch (" }, timeoutMs);
             long created = process.StartTime.ToFileTimeUtc();
             round.Started = Since(created, seen[0]);
@@ -272,7 +289,10 @@ try {
     if ($window) {
         Save-Window 'setup' $window
         [Desk]::Close($window)
-    } else { Save-Desktop 'setup-missing' }
+    } else {
+        [Desk]::List($latch.Id) | ForEach-Object { Write-Host "  window: $_" }
+        Save-Desktop 'setup-missing'
+    }
     Check 'closing setup ends Latch' ($latch.WaitForExit(10000)) "exit code $($latch.HasExited ? $latch.ExitCode : 'none')"
     if (-not $latch.HasExited) { $latch.Kill(); $latch.WaitForExit() }
 
@@ -302,7 +322,7 @@ try {
         for ($i = 1; $i -le $Rounds; $i++) {
             $round = [Round]::Run($game, $log, 10000)
             $results += $round
-            Write-Host "round ${i}: start seen $($round.Started) ms, engaged $($round.Engaged) ms; exit seen $($round.Ended) ms, released $($round.Released) ms"
+            Write-Host "round ${i}: launch returned $($round.Launched) ms, start seen $($round.Started) ms, engaged $($round.Engaged) ms; exit seen $($round.Ended) ms, released $($round.Released) ms"
             # Vary the phase against ETW's flush timer.
             Start-Sleep -Milliseconds (600 + (Get-Random -Maximum 300))
         }
@@ -318,7 +338,7 @@ try {
     # Windows puts a new icon behind the arrow; show it on the taskbar.
     $entry = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
         Where-Object { $_.GetValue('ExecutablePath') -eq $latchExe }
-    if ($entry) { $entry | Set-ItemProperty -Name IsPromoted -Value 1 -Type DWord }
+    foreach ($key in $entry) { Set-ItemProperty -LiteralPath $key.PSPath -Name IsPromoted -Value 1 -Type DWord }
     Start-Sleep -Seconds 2
     Save-Desktop 'tray-idle'
 
@@ -328,6 +348,7 @@ try {
     $window = Wait-For { $h = [Desk]::Find($latch.Id, $null); if ($h -ne [IntPtr]::Zero) { $h } }
     Check 'a second start opens settings in the first' ($null -ne $window -and $second.WaitForExit(5000))
     if ($window) { Save-Window 'settings' $window }
+    else { [Desk]::List($latch.Id) | ForEach-Object { Write-Host "  window: $_" } }
     Save-Desktop 'desktop-settings'
     if ($window) { [Desk]::Close($window); Start-Sleep -Seconds 1 }
 
