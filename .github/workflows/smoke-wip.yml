@@ -30,15 +30,15 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem -Recurse -Filter latch.exe | Select-Object FullName, Length
-          ./.github/scripts/smoke.ps1 -Exe target/release/latch.exe -Out smoke
+          ./.github/scripts/smoke.ps1 -Exe target/release/latch.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: smoke
-          path: smoke
+          path: target/smoke
       - name: Dump
         if: always()
         shell: bash
         run: |
-          cat smoke/latch.log || true
-          cd smoke && for f in *.png; do echo "PNG-BEGIN $f"; base64 -w 4000 "$f"; echo "PNG-END"; done
+          cat target/smoke/latch.log || true
+          cd target/smoke && for f in *.png; do echo "PNG-BEGIN $f"; base64 -w 4000 "$f"; echo "PNG-END"; done

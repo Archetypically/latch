@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, wip/smoke-job]
   pull_request:
   workflow_dispatch:
 
@@ -20,7 +20,8 @@ jobs:
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository is SHA-256.
-      - name: Check out
+      - &checkout
+        name: Check out
         shell: bash
         env:
           TOKEN: ${{ github.token }}
@@ -31,7 +32,8 @@ jobs:
           git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
       # The same entry points as on a dev machine: see Taskfile.yml.
-      - name: Install Task
+      - &task
+        name: Install Task
         run: npm install --global --no-fund --no-audit @go-task/cli@3.55.0
       # rust-toolchain.toml pins the version, components and target.
       - name: Install toolchain
@@ -59,4 +61,28 @@ jobs:
           path: |
             target/release/latch.exe
             latch-portable.zip
+          retention-days: 14
+
+  # Runs the exe the job above built on the runner's desktop: setup, the tray
+  # icon, event detection of a dummy Overwatch.exe, settings and the flyout.
+  # Not covered, because a runner has no HDR display, no SteelSeries GG and
+  # is already admin: HDR, Sonar, the admin prompt and the event access grant.
+  smoke:
+    name: smoke
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *task
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+      - name: Run Latch
+        run: task smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ github.sha }}
+          path: target/smoke
           retention-days: 14

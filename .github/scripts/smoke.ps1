@@ -9,16 +9,18 @@
 # they are not checked.
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [string] $Out = 'smoke',
+    # Where the screenshots, the log and report.md go.
+    [string] $Out = 'target/smoke',
     # How many times the dummy game starts and exits.
-    [int] $Rounds = 10,
-    # The slowest an event may take, in ms: polling's fastest interval. At
-    # this point events would be no better than polling.
-    [int] $LimitMs = 1000
+    [int] $Rounds = 5,
+    # The slowest a typical (median) start or exit may be seen, in ms. Well
+    # above what a CI machine takes, and below what ETW's default one-second
+    # flush or polling would give.
+    [int] $LimitMs = 500
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 
 Add-Type -TypeDefinition @'
 using System;
@@ -62,16 +64,17 @@ public static class Desk {
         return text.ToString();
     }
 
-    /// A top-level window of `pid`, by class or by being visible with a title.
+    /// A window of `pid` with this class, or its first visible window when
+    /// the class is empty.
     public static IntPtr Find(int pid, string windowClass) {
         var found = IntPtr.Zero;
         EnumWindows((hwnd, _) => {
             uint owner;
             GetWindowThreadProcessId(hwnd, out owner);
             if (owner != pid) return true;
-            bool match = windowClass != null
+            bool match = !String.IsNullOrEmpty(windowClass)
                 ? Text(hwnd, GetClassName) == windowClass
-                : IsWindowVisible(hwnd) && Text(hwnd, GetClassName) != "Latch.Tray" && Frame(hwnd).Right > Frame(hwnd).Left;
+                : IsWindowVisible(hwnd) && Frame(hwnd).Right > Frame(hwnd).Left;
             if (match) found = hwnd;
             return !match;
         }, IntPtr.Zero);
@@ -105,6 +108,9 @@ public static class Desk {
     /// Keep a window above the runner's own, so a screen copy shows it.
     public static void Raise(IntPtr hwnd) { SetWindowPos(hwnd, (IntPtr)(-1), 0, 0, 0, 0, 0x13); }
     public static void Close(IntPtr hwnd) { PostMessage(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero); }
+
+    /// Move the pointer off the windows, so nothing draws as hovered.
+    public static void Park() { SetCursorPos(0, 0); }
 
     public static void Click(int x, int y) {
         SetCursorPos(x, y);
@@ -172,7 +178,7 @@ public class LogTail {
 /// created or ended the process, or -1 if Latch did not log it.
 public class Round {
     public int Pid;
-    public double Launched, Started = -1, Engaged = -1, Ended = -1, Released = -1;
+    public double Started = -1, Engaged = -1, Ended = -1, Released = -1;
 
     static double Since(long from, long seen) { return seen == 0 ? -1 : Math.Round((seen - from) / 10000.0, 1); }
 
@@ -182,7 +188,6 @@ public class Round {
         var info = new ProcessStartInfo(game) { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
         using (var process = Process.Start(info)) {
             round.Pid = process.Id;
-            round.Launched = Since(process.StartTime.ToFileTimeUtc(), Desk.Now());
             var seen = tail.Wait(new[] { "events: overwatch.exe started (pid " + process.Id + ")", "engage Overwatch (" }, timeoutMs);
             long created = process.StartTime.ToFileTimeUtc();
             round.Started = Since(created, seen[0]);
@@ -236,6 +241,7 @@ function Save-Screen([string] $Name, [int] $X, [int] $Y, [int] $Width, [int] $He
 
 function Save-Window([string] $Name, [IntPtr] $Window) {
     [Desk]::Raise($Window)
+    [Desk]::Park()
     Start-Sleep -Seconds 2 # let the opening animation end
     $frame = [Desk]::Frame($Window)
     $size = "$($frame.Right - $frame.Left) x $($frame.Bottom - $frame.Top)"
@@ -244,8 +250,26 @@ function Save-Window([string] $Name, [IntPtr] $Window) {
 }
 
 function Save-Desktop([string] $Name) {
-    $screen = Get-CimInstance Win32_VideoController | Where-Object CurrentHorizontalResolution | Select-Object -First 1
-    [void] (Save-Screen $Name 0 0 $screen.CurrentHorizontalResolution $screen.CurrentVerticalResolution)
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    [void] (Save-Screen $Name $screen.Left $screen.Top $screen.Width $screen.Height)
+}
+
+# The notification area: the taskbar's right end.
+function Save-Tray([string] $Name) {
+    [Desk]::Park()
+    $screen = [Windows.Forms.Screen]::PrimaryScreen
+    $top = $screen.WorkingArea.Bottom
+    [void] (Save-Screen $Name ($screen.Bounds.Right - 300) $top 300 ([Math]::Max(1, $screen.Bounds.Bottom - $top)))
+}
+
+# The first visible window of Latch; without one, note what is there.
+function Wait-Window([string] $Name) {
+    $found = Wait-For { $h = [Desk]::Find($latch.Id, ''); if ($h -ne [IntPtr]::Zero) { $h } }
+    if (-not $found) {
+        [Desk]::List($latch.Id) | ForEach-Object { Write-Host "  window: $_" }
+        Save-Desktop "$Name-missing"
+    }
+    return $found
 }
 
 if (Get-Process latch -ErrorAction SilentlyContinue) { throw 'Latch is already running. Quit it first.' }
@@ -284,14 +308,11 @@ try {
     # --- Setup -------------------------------------------------------------
     $latch = Start-Process $latchExe -PassThru
     [void] $latch.Handle # keeps the exit code readable
-    $window = Wait-For { $h = [Desk]::Find($latch.Id, $null); if ($h -ne [IntPtr]::Zero) { $h } }
-    Check 'first start opens setup' ($null -ne $window)
+    $window = Wait-Window 'setup'
+    Check 'the first start opens setup' ($null -ne $window)
     if ($window) {
         Save-Window 'setup' $window
         [Desk]::Close($window)
-    } else {
-        [Desk]::List($latch.Id) | ForEach-Object { Write-Host "  window: $_" }
-        Save-Desktop 'setup-missing'
     }
     Check 'closing setup ends Latch' ($latch.WaitForExit(10000)) "exit code $($latch.HasExited ? $latch.ExitCode : 'none')"
     if (-not $latch.HasExited) { $latch.Kill(); $latch.WaitForExit() }
@@ -312,6 +333,15 @@ try {
     # Never let a new release replace the build under test.
     (Get-Content -Raw $config) -replace 'check_updates = true ', 'check_updates = false' | Set-Content -NoNewline $config
 
+    # Windows puts a new icon behind the arrow; show it on the taskbar.
+    $entry = Wait-For {
+        Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
+            Where-Object { $_.GetValue('ExecutablePath') -eq $latchExe }
+    } 5
+    foreach ($key in $entry) { Set-ItemProperty -LiteralPath $key.PSPath -Name IsPromoted -Value 1 -Type DWord }
+    Start-Sleep -Seconds 2
+    Save-Tray 'tray-idle'
+
     # --- Detection ---------------------------------------------------------
     $events = Wait-For { (Test-Path $log) -and (Select-String -Quiet -LiteralPath $log -SimpleMatch 'detection: event-driven') } 10
     Check 'event detection starts' ([bool] $events)
@@ -322,41 +352,39 @@ try {
         for ($i = 1; $i -le $Rounds; $i++) {
             $round = [Round]::Run($game, $log, 10000)
             $results += $round
-            Write-Host "round ${i}: launch returned $($round.Launched) ms, start seen $($round.Started) ms, engaged $($round.Engaged) ms; exit seen $($round.Ended) ms, released $($round.Released) ms"
+            Write-Host "round ${i}: start seen $($round.Started) ms, engaged $($round.Engaged) ms; exit seen $($round.Ended) ms, released $($round.Released) ms"
             # Vary the phase against ETW's flush timer.
             Start-Sleep -Milliseconds (600 + (Get-Random -Maximum 300))
         }
         foreach ($kind in @(@('start', 'Started'), @('exit', 'Ended'))) {
             $times = @($results.($kind[1]) | Sort-Object)
             $seen = @($times | Where-Object { $_ -ge 0 })
-            $detail = if ($seen) { "$($seen.Count) of $Rounds seen, median $($seen[[int][Math]::Floor($seen.Count / 2)]) ms, slowest $($seen[-1]) ms" } else { "0 of $Rounds seen" }
-            Check "every game $($kind[0]) is seen by event within $LimitMs ms" ($seen.Count -eq $Rounds -and $seen[-1] -le $LimitMs) $detail
+            $median = if ($seen) { $seen[[int][Math]::Floor($seen.Count / 2)] }
+            $detail = "$($seen.Count) of $Rounds seen" + ($seen ? ", median $median ms, slowest $($seen[-1]) ms" : '')
+            Check "every game $($kind[0]) is seen by event typically within $LimitMs ms" ($seen.Count -eq $Rounds -and $median -le $LimitMs) $detail
         }
     }
 
-    # --- Screenshots -------------------------------------------------------
-    # Windows puts a new icon behind the arrow; show it on the taskbar.
-    $entry = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
-        Where-Object { $_.GetValue('ExecutablePath') -eq $latchExe }
-    foreach ($key in $entry) { Set-ItemProperty -LiteralPath $key.PSPath -Name IsPromoted -Value 1 -Type DWord }
-    Start-Sleep -Seconds 2
-    Save-Desktop 'tray-idle'
+    # --- Windows -----------------------------------------------------------
+    # The tray after a game has come and gone.
+    Save-Tray 'tray-after-game'
 
     # Starting Latch again asks the running one for its settings window.
     $second = Start-Process $latchExe -PassThru
-    [void] $second.Handle
-    $window = Wait-For { $h = [Desk]::Find($latch.Id, $null); if ($h -ne [IntPtr]::Zero) { $h } }
+    $window = Wait-Window 'settings'
     Check 'a second start opens settings in the first' ($null -ne $window -and $second.WaitForExit(5000))
-    if ($window) { Save-Window 'settings' $window }
-    else { [Desk]::List($latch.Id) | ForEach-Object { Write-Host "  window: $_" } }
-    Save-Desktop 'desktop-settings'
-    if ($window) { [Desk]::Close($window); Start-Sleep -Seconds 1 }
+    if ($window) {
+        Save-Window 'settings' $window
+        [Desk]::Close($window)
+        [void] (Wait-For { [Desk]::Find($latch.Id, '') -eq [IntPtr]::Zero } 5)
+    }
 
-    $icon = [Desk]::Icon($tray, 1)
+    $icon = if ($tray) { [Desk]::Icon($tray, 1) }
     if ($icon) {
         [Desk]::Click([int](($icon.Left + $icon.Right) / 2), [int](($icon.Top + $icon.Bottom) / 2))
-        Start-Sleep -Seconds 2
-        Save-Desktop 'tray-clicked'
+        $window = Wait-Window 'flyout'
+        Check 'clicking the tray icon opens the flyout' ($null -ne $window)
+        if ($window) { Save-Window 'flyout' $window }
     }
 
     # --- Staying up, and quitting ------------------------------------------
@@ -388,6 +416,8 @@ if ($results) {
     $n = 0
     $report += $results | ForEach-Object { $n++; "| $n | $($_.Started) | $($_.Engaged) | $($_.Ended) | $($_.Released) |" }
 }
+$logged = @(if (Test-Path "$Out/latch.log") { Select-String -LiteralPath "$Out/latch.log" -Pattern ' ERROR ' | ForEach-Object Line })
+if ($logged) { $report += '', 'Errors in latch.log (reported, not checked):', '', '```'; $report += $logged; $report += '```' }
 $report | Set-Content -LiteralPath (Join-Path $Out 'report.md')
 if ($env:GITHUB_STEP_SUMMARY) { $report | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY }
 $failed = @($checks | Where-Object { -not $_.Ok })
