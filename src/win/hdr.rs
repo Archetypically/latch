@@ -123,6 +123,10 @@ impl Dimension for Hdr {
         })
     }
 
+    fn holds_engage(&self) -> bool {
+        self.engaged()
+    }
+
     fn release(&mut self, desktop: &Profile) -> Result<DimensionState, DimensionError> {
         // Latch only undoes what it did: with nothing engaged, leave every
         // display as the user has it, whatever the desktop profile says.

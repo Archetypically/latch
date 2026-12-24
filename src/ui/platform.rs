@@ -12,13 +12,14 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOZORDER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowPos, SystemParametersInfoW,
+    GetClientRect, GetCursorPos, GetWindowRect, IsWindow, SPI_GETCLIENTAREAANIMATION,
+    SWP_NOACTIVATE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
+    SetWindowPos, SystemParametersInfoW,
 };
 use windows::core::BOOL;
 
@@ -246,21 +247,53 @@ pub fn flyout_bounds(
     (Bounds::new(origin, size(width, height)), display, edge)
 }
 
-/// Move and resize the flyout so it is `content` tall, still by the anchor.
-pub fn fit_flyout(window: &Window, anchor: Option<Anchor>, content: Size<Pixels>) {
+/// Move and resize the flyout so its content area is `content` (logical
+/// px), still by the anchor.
+///
+/// The move runs on a later turn of the message loop, not now. `SetWindowPos`
+/// sends `WM_SIZE` straight to gpui's window procedure, which needs the App
+/// that a frame or an update holds, so a resize made from one never reached
+/// gpui: it logged `RefCell already borrowed` and kept laying out at the old
+/// size while Windows showed the new one, clipping the flyout.
+pub fn fit_flyout(window: &Window, anchor: Option<Anchor>, content: Size<Pixels>, cx: &App) {
     let Some(hwnd) = hwnd(window) else { return };
     let Placement { rect, .. } =
         placement(anchor, f32::from(content.width), f32::from(content.height));
-    // SAFETY: the window belongs to this thread; the flags keep z-order and
-    // activation as they are.
+    cx.spawn(async move |_| set_client_rect(hwnd, rect))
+        .detach();
+}
+
+/// Place `hwnd` so its client area covers `client` (physical px, screen
+/// coordinates). gpui's pop-up windows keep a frame Windows draws invisibly
+/// (7 px at 100% on the left, right and bottom), so the window rect has to
+/// be larger than the client rect by that frame.
+fn set_client_rect(hwnd: HWND, client: RECT) {
+    let (mut frame, mut inner, mut origin) = (RECT::default(), RECT::default(), POINT::default());
+    // SAFETY: plain calls on a window this thread owns (or one it owned:
+    // IsWindow catches a flyout closed before this ran); every pointer is a
+    // live local.
+    let measured = unsafe {
+        IsWindow(Some(hwnd)).as_bool()
+            && GetWindowRect(hwnd, &raw mut frame).is_ok()
+            && GetClientRect(hwnd, &raw mut inner).is_ok()
+            && ClientToScreen(hwnd, &raw mut origin).as_bool()
+    };
+    if !measured {
+        return;
+    }
+    let left = origin.x - frame.left;
+    let top = origin.y - frame.top;
+    let right = (frame.right - frame.left) - inner.right - left;
+    let bottom = (frame.bottom - frame.top) - inner.bottom - top;
+    // SAFETY: as above; the flags keep z-order and activation as they are.
     let _ = unsafe {
         SetWindowPos(
             hwnd,
             None,
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
+            client.left - left,
+            client.top - top,
+            (client.right - client.left) + left + right,
+            (client.bottom - client.top) + top + bottom,
             SWP_NOZORDER | SWP_NOACTIVATE,
         )
     };

@@ -173,6 +173,10 @@ impl Dimension for Sonar {
         Ok(DimensionState::new(target.name).engaged(true))
     }
 
+    fn holds_engage(&self) -> bool {
+        self.prior.is_some()
+    }
+
     fn release(&mut self, desktop: &Profile) -> Result<DimensionState, DimensionError> {
         // Latch only undoes what it did: with nothing engaged, leave the
         // preset the user picked, and skip the large `/configs` fetch.

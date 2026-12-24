@@ -48,6 +48,8 @@ public static class Desk {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, IntPtr extra);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect value, int size);
     [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId id, out Rect rect);
     [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long time);
@@ -98,6 +100,12 @@ public static class Desk {
     }
 
     public static string Title(IntPtr hwnd) { return Text(hwnd, GetWindowText); }
+
+    /// The window's scale: 1 at 96 DPI.
+    public static double Scale(IntPtr hwnd) { return GetDpiForWindow(hwnd) / 96.0; }
+
+    /// How many icons an exe or DLL carries.
+    public static uint IconCount(string file) { return ExtractIconEx(file, -1, null, null, 0); }
 
     public static Rect Frame(IntPtr hwnd) {
         Rect rect;
@@ -262,6 +270,14 @@ function Save-Tray([string] $Name) {
     [void] (Save-Screen $Name ($screen.Bounds.Right - 300) $top 300 ([Math]::Max(1, $screen.Bounds.Bottom - $top)))
 }
 
+# The whole taskbar, where a window's button shows the app's icon.
+function Save-Taskbar([string] $Name) {
+    [Desk]::Park()
+    $screen = [Windows.Forms.Screen]::PrimaryScreen
+    $top = $screen.WorkingArea.Bottom
+    [void] (Save-Screen $Name $screen.Bounds.Left $top $screen.Bounds.Width ([Math]::Max(1, $screen.Bounds.Bottom - $top)))
+}
+
 # The first visible window of Latch; without one, note what is there.
 function Wait-Window([string] $Name) {
     $found = Wait-For { $h = [Desk]::Find($latch.Id, ''); if ($h -ne [IntPtr]::Zero) { $h } }
@@ -280,6 +296,15 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) "latch-smoke-$PID"
 $app = New-Item -ItemType Directory -Force -Path (Join-Path $stage 'app')
 $latchExe = Join-Path $app 'latch.exe'
 Copy-Item -LiteralPath $Exe -Destination $latchExe
+# Explorer and the taskbar show the exe's first icon; without one, Windows'
+# generic one.
+$icons = [Desk]::IconCount($latchExe)
+Check 'latch.exe has an app icon' ($icons -gt 0) "$icons icon(s)"
+if ($icons -gt 0) {
+    $exeIcon = [Drawing.Icon]::ExtractAssociatedIcon($latchExe)
+    $exeIcon.ToBitmap().Save((Join-Path $Out 'exe-icon.png'), [Drawing.Imaging.ImageFormat]::Png)
+    $exeIcon.Dispose()
+}
 
 # A stand-in for the game in Latch's default config: it waits, then exits.
 $game = Join-Path $stage 'Overwatch.exe'
@@ -369,6 +394,10 @@ try {
     # --- Windows -----------------------------------------------------------
     # The tray after a game has come and gone.
     Save-Tray 'tray-after-game'
+    # Without SteelSeries GG, Sonar can't be read; with no Sonar preset set,
+    # that must not count as a failure (the tray would turn red).
+    $sonar = @(if (Test-Path $log) { Select-String -LiteralPath $log -Pattern 'Sonar (engage|release|retry) failed' })
+    Check 'a game with no Sonar preset records no Sonar failure' ($sonar.Count -eq 0) ($sonar ? $sonar[0].Line : '')
 
     # Starting Latch again asks the running one for its settings window.
     $second = Start-Process $latchExe -PassThru
@@ -376,6 +405,7 @@ try {
     Check 'a second start opens settings in the first' ($null -ne $window -and $second.WaitForExit(5000))
     if ($window) {
         Save-Window 'settings' $window
+        Save-Taskbar 'taskbar-with-settings'
         [Desk]::Close($window)
         [void] (Wait-For { [Desk]::Find($latch.Id, '') -eq [IntPtr]::Zero } 5)
     }
@@ -385,7 +415,15 @@ try {
         [Desk]::Click([int](($icon.Left + $icon.Right) / 2), [int](($icon.Top + $icon.Bottom) / 2))
         $window = Wait-Window 'flyout'
         Check 'clicking the tray icon opens the flyout' ($null -ne $window)
-        if ($window) { Save-Window 'flyout' $window }
+        if ($window) {
+            Save-Window 'flyout' $window
+            # The flyout lays out 320 px wide (FLYOUT_WIDTH); its window must
+            # show all of it.
+            $frame = [Desk]::Frame($window)
+            $want = [int][Math]::Round(320 * [Desk]::Scale($window))
+            $width = $frame.Right - $frame.Left
+            Check 'the flyout window is as wide as its layout' ([Math]::Abs($width - $want) -le 1) "$width px, layout $want px"
+        }
     }
 
     # --- Staying up, and quitting ------------------------------------------

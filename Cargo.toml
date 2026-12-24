@@ -62,6 +62,11 @@ windows = { version = "0.62.2", features = [
 ] }
 windows-registry = "0.6.1"
 
+# Embeds assets/latch.ico in latch.exe (see build.rs). Only compiles a
+# resource when building for Windows on Windows.
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
