@@ -49,6 +49,7 @@ public static class Desk {
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, IntPtr extra);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect value, int size);
     [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId id, out Rect rect);
@@ -103,6 +104,9 @@ public static class Desk {
 
     /// The window's scale: 1 at 96 DPI.
     public static double Scale(IntPtr hwnd) { return GetDpiForWindow(hwnd) / 96.0; }
+
+    /// The width of the window's client area, where gpui draws.
+    public static int ClientWidth(IntPtr hwnd) { Rect rect; GetClientRect(hwnd, out rect); return rect.Right - rect.Left; }
 
     /// How many icons an exe or DLL carries.
     public static uint IconCount(string file) { return ExtractIconEx(file, -1, null, null, 0); }
@@ -417,12 +421,11 @@ try {
         Check 'clicking the tray icon opens the flyout' ($null -ne $window)
         if ($window) {
             Save-Window 'flyout' $window
-            # The flyout lays out 320 px wide (FLYOUT_WIDTH); its window must
-            # show all of it.
-            $frame = [Desk]::Frame($window)
+            # The flyout lays out 320 px wide (FLYOUT_WIDTH); the client area,
+            # where gpui draws, must hold all of it.
             $want = [int][Math]::Round(320 * [Desk]::Scale($window))
-            $width = $frame.Right - $frame.Left
-            Check 'the flyout window is as wide as its layout' ([Math]::Abs($width - $want) -le 1) "$width px, layout $want px"
+            $width = [Desk]::ClientWidth($window)
+            Check 'the flyout window is as wide as its layout' ([Math]::Abs($width - $want) -le 1) "client $width px, layout $want px"
         }
     }
 
