@@ -306,6 +306,7 @@ $results = @()
 $latch = $null
 try {
     # --- Setup -------------------------------------------------------------
+    [Desk]::Park()
     $latch = Start-Process $latchExe -PassThru
     [void] $latch.Handle # keeps the exit code readable
     $window = Wait-Window 'setup'
@@ -423,3 +424,4 @@ if ($env:GITHUB_STEP_SUMMARY) { $report | Add-Content -LiteralPath $env:GITHUB_S
 $failed = @($checks | Where-Object { -not $_.Ok })
 if ($failed) { Write-Host "$($failed.Count) of $($checks.Count) checks failed."; exit 1 }
 Write-Host "All $($checks.Count) checks passed."
+exit 0 # not logman's exit code
