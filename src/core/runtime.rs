@@ -314,15 +314,13 @@ impl Runtime {
             title = format!("{} engaged", profile.name);
             for index in 0..self.dimensions.len() {
                 let kind = self.dimensions[index].kind();
-                let result = if profile.sets(kind) {
-                    self.dimensions[index].engage(&profile)
-                } else {
-                    self.dimensions[index].release(&desktop)
-                };
                 if profile.sets(kind) {
+                    let result = self.dimensions[index].engage(&profile);
                     changes.push(describe(kind, &result));
+                    self.record(kind, "engage", result);
+                } else {
+                    let _ = self.release(index, &desktop, "release");
                 }
-                self.record(kind, "engage", result);
             }
             self.active = Some((game.key(), profile));
         } else {
@@ -333,11 +331,10 @@ impl Runtime {
             title = format!("{} released", previous.name);
             for index in 0..self.dimensions.len() {
                 let kind = self.dimensions[index].kind();
-                let result = self.dimensions[index].release(&desktop);
+                let result = self.release(index, &desktop, "release");
                 if previous.sets(kind) {
                     changes.push(describe(kind, &result));
                 }
-                self.record(kind, "release", result);
             }
         }
         self.last_refresh = Instant::now();
@@ -352,10 +349,31 @@ impl Runtime {
     fn release_all(&mut self) {
         let desktop = Profile::desktop(&self.config.good.desktop);
         for index in 0..self.dimensions.len() {
-            let kind = self.dimensions[index].kind();
-            let result = self.dimensions[index].release(&desktop);
-            self.record(kind, "release", result);
+            let _ = self.release(index, &desktop, "release");
         }
+    }
+
+    /// Release dimension `index` and record the outcome. With nothing
+    /// engaged, a release only reads the state back (see
+    /// [`crate::core::dimension::Dimension::release`]), so a failure there
+    /// means the setting can't be read right now, not that Latch failed to
+    /// undo anything. That is logged as a refresh logs it, and raises no
+    /// attention: without SteelSeries GG, Sonar's read fails, and the tray
+    /// turned red after any game, though none sets a Sonar preset.
+    fn release(
+        &mut self,
+        index: usize,
+        desktop: &Profile,
+        verb: &str,
+    ) -> Result<DimensionState, crate::core::dimension::DimensionError> {
+        let kind = self.dimensions[index].kind();
+        let held = self.dimensions[index].holds_engage();
+        let result = self.dimensions[index].release(desktop);
+        match &result {
+            Err(e) if !held => log::debug!("{}: could not read state: {e}", kind.label()),
+            _ => self.record(kind, verb, result.clone()),
+        }
+        result
     }
 
     fn refresh_states(&mut self) {
@@ -381,11 +399,15 @@ impl Runtime {
                 // The last engage or release failed (say, GG was not running):
                 // try again, so the profile applies once the cause is gone. The
                 // attention icon stays until it succeeds.
-                let result = match &profile {
-                    Some(p) if p.sets(kind) => self.dimensions[index].engage(p),
-                    _ => self.dimensions[index].release(&desktop),
-                };
-                self.record(kind, "retry", result);
+                match &profile {
+                    Some(p) if p.sets(kind) => {
+                        let result = self.dimensions[index].engage(p);
+                        self.record(kind, "retry", result);
+                    }
+                    _ => {
+                        let _ = self.release(index, &desktop, "retry");
+                    }
+                }
                 continue;
             }
             match self.dimensions[index].current_state() {

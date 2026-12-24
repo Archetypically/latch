@@ -2,6 +2,8 @@
 //! state and the actions from the tray menu. It closes when it loses focus
 //! or on Escape.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -108,8 +110,9 @@ pub fn close(cx: &mut App) {
 pub struct FlyoutView {
     focus: FocusHandle,
     anchor: Option<Anchor>,
-    /// The content size the window was last fitted to.
-    fitted: Option<Size<Pixels>>,
+    /// The content size the window was last fitted to, shared with the
+    /// canvas that measures it.
+    fitted: Rc<Cell<Option<Size<Pixels>>>>,
     /// The throw generation when the flyout opened; the mark slides only
     /// for later changes.
     opened_throw: u64,
@@ -145,7 +148,7 @@ impl FlyoutView {
         Self {
             focus,
             anchor,
-            fitted: None,
+            fitted: Rc::default(),
             opened_throw: Live::get(cx).throw.generation,
             edge,
             _subscriptions: subscriptions,
@@ -336,8 +339,7 @@ impl Render for FlyoutView {
         let hairline = || div().h(px(1.)).my(px(8.)).bg(theme.hairline);
 
         let anchor = self.anchor;
-        let fitted = self.fitted;
-        let entity = cx.entity().downgrade();
+        let fitted = self.fitted.clone();
 
         div()
             .id("flyout")
@@ -407,16 +409,18 @@ impl Render for FlyoutView {
                 // Fit the window to the content, keeping it by the tray.
                 .child(
                     canvas(
-                        move |bounds, window, _| {
+                        move |bounds, window, cx| {
                             let content = size(FLYOUT_WIDTH, bounds.size.height.ceil());
-                            if fitted.is_some_and(|f| (f.height - content.height).abs() < px(1.)) {
+                            if fitted
+                                .get()
+                                .is_some_and(|f| (f.height - content.height).abs() < px(1.))
+                            {
                                 return;
                             }
-                            let entity = entity.clone();
-                            window.on_next_frame(move |window, cx| {
-                                platform::fit_flyout(window, anchor, content);
-                                let _ = entity.update(cx, |this, _| this.fitted = Some(content));
-                            });
+                            // Set now, so the frames before the fit runs ask
+                            // for it only once.
+                            fitted.set(Some(content));
+                            platform::fit_flyout(window, anchor, content, cx);
                         },
                         |_, (), _, _| {},
                     )

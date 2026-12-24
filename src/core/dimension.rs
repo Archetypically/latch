@@ -157,6 +157,11 @@ pub trait Dimension: Send {
     /// Read the state without changing anything.
     fn current_state(&mut self) -> Result<DimensionState, DimensionError>;
 
+    /// True while a prior state is remembered: an engage is in effect (or
+    /// half in effect), so [`Dimension::release`] has something to undo.
+    /// When false, release only reads the state.
+    fn holds_engage(&self) -> bool;
+
     /// True when the game must be relaunched for `profile` to take effect,
     /// because the game only reads this setting at startup. Only HDR says
     /// yes, and only when the profile wants HDR on and it is off now.
