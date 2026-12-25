@@ -107,6 +107,7 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
 $cfg = "$env:APPDATA\Latch\config.toml"
 $one = "[general]`ntoasts = false`ncheck_updates = false`n`n[[game]]`nexe = `"Overwatch.exe`"`nhdr = true`n"
 foreach ($a in $sheetExes) { try { Start-Process $a -WindowStyle Minimized } catch { "$_" } }
+Start-Sleep 12
 function Exes { ((Get-Content $cfg) -match '^(exe|name)') -join ' | ' }
 foreach ($mode in 'light', 'dark') {
   try {
@@ -115,7 +116,8 @@ foreach ($mode in 'light', 'dark') {
     Set-Content $cfg $one; Remove-Item "$env:LOCALAPPDATA\Latch\game-paths.toml" -ErrorAction SilentlyContinue
     $p = Start-Process "$start/latch.exe" -PassThru; Start-Sleep 2
     Start-Process "$start/latch.exe"; $h = Win; WinShot "$mode-00-game" $h
-    ClickIn $h 90 122; Start-Sleep 1; WinShot "$mode-01-open" $h
+    ClickIn $h 400 14; ClickIn $h 90 171; Start-Sleep 1; WinShot "$mode-01-open" $h
+    ClickIn $h 90 171; Start-Sleep 1; WinShot "$mode-01b-reclicked" $h; Keys 'el'; WinShot "$mode-01c-reclicked-typed" $h; Keys '^a{BACKSPACE}'
     Keys '{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}'; WinShot "$mode-02-keys-down-8" $h
     Keys '{UP}{UP}'; WinShot "$mode-03-keys-up-2" $h
     Keys 'hades'; WinShot "$mode-04-typing" $h
@@ -145,6 +147,9 @@ foreach ($mode in 'light', 'dark') {
     Set-Content $cfg "[general]`ntoasts = maybe"; Start-Sleep 2; ClickIn $h 420 300; Start-Sleep 1; WinShot "$mode-24-broken-config" $h
     Set-Content $cfg "[general]`ncheck_updates = false`n"; Start-Sleep 2; [Desk]::Close($h); Start-Sleep 1; Start-Process "$start/latch.exe"; $h = Win; Start-Sleep 1; WinShot "$mode-25-no-games" $h
     $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 5; $p.Refresh(); Write-Host "$mode list open, idle: $($p.TotalProcessorTime.TotalMilliseconds - $c) ms CPU in 5 s"
+    $n = Start-Process notepad -PassThru; Start-Sleep 3
+    ClickIn $h 90 122; Start-Sleep 1; WinShot "$mode-26-from-inactive" $h; Keys 'el'; WinShot "$mode-27-from-inactive-typed" $h
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
     [Desk]::Close($h)
   } catch { Write-Host "$mode failed: $_ $($_.ScriptStackTrace)"; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds; Shot "$mode-error" 0 0 $sc.Width $sc.Height }
   Get-Process latch -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
