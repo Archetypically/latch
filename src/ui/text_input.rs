@@ -182,7 +182,8 @@ impl TextInput {
     }
 
     fn commit(&mut self, submit: bool, cx: &mut Context<Self>) {
-        if self.content != self.committed {
+        // A search has no saved value to go back to.
+        if self.content != self.committed && self.dropdown.is_none() {
             self.committed = self.content.clone();
             cx.emit(TextInputEvent::Commit(self.content.to_string()));
         }

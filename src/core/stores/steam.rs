@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use super::{FoundGame, Store, inside, u32_at};
 
@@ -133,11 +134,15 @@ fn installed(library: &Path) -> Vec<App> {
         .collect()
 }
 
+/// Keys and values in order. The keys are shared, because a file repeats the
+/// same few thousands of times.
+type Entries = Vec<(Rc<str>, Value)>;
+
 /// A value in Valve's `KeyValues` format.
 #[derive(Debug, Default)]
 enum Value {
     Text(String),
-    Table(Vec<(String, Value)>),
+    Table(Entries),
     /// A kind Latch has no use for.
     #[default]
     Other,
@@ -152,7 +157,7 @@ impl Value {
             .map(|(_, value)| value)
     }
 
-    fn entries(&self) -> &[(String, Self)] {
+    fn entries(&self) -> &[(Rc<str>, Self)] {
         match self {
             Self::Table(entries) => entries,
             _ => &[],
@@ -173,8 +178,8 @@ const NESTING: usize = 32;
 /// `"key" "value"` and `"key" { ... }`, with `\\` and `\"` escaped. `None` if
 /// the braces do not match, as in a file cut short.
 fn parse_text(text: &str) -> Option<Value> {
-    let mut open: Vec<(String, Vec<(String, Value)>)> = vec![Default::default()];
-    let mut key: Option<String> = None;
+    let mut open: Vec<(Rc<str>, Entries)> = vec![("".into(), Vec::new())];
+    let mut key: Option<Rc<str>> = None;
     let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -199,7 +204,7 @@ fn parse_text(text: &str) -> Option<Value> {
                 }
                 match key.take() {
                     Some(key) => open.last_mut()?.1.push((key, Value::Text(word))),
-                    None => key = Some(word),
+                    None => key = Some(word.into()),
                 }
             }
             '/' if chars.peek() == Some(&'/') => {
@@ -234,10 +239,24 @@ impl Info {
             .get("config")
             .and_then(|config| config.get("launch"))
             .map_or(&[][..], Value::entries);
-        let starts = launch
+        let mut launch: Vec<&Value> = launch
             .iter()
             .map(|(_, option)| option)
             .filter(|option| starts_the_game(option))
+            .collect();
+        // Steam starts the 64-bit build by itself on a 64-bit Windows.
+        let bits = |option: &Value| {
+            option
+                .get("config")?
+                .get("osarch")?
+                .text()
+                .map(str::to_owned)
+        };
+        if launch.iter().any(|o| bits(o).as_deref() == Some("64")) {
+            launch.retain(|o| bits(o).as_deref() != Some("32"));
+        }
+        let starts = launch
+            .into_iter()
             .filter_map(|option| option.get("executable")?.text().map(str::to_owned))
             .collect();
         Self { kind, starts }
@@ -386,22 +405,27 @@ fn read_shard(bytes: &[u8], ids: &[u32], found: &mut HashMap<u32, Info>) {
 }
 
 /// Null-terminated strings, back to back.
-fn strings(bytes: &[u8]) -> Vec<String> {
+fn strings(bytes: &[u8]) -> Vec<Rc<str>> {
     bytes
         .split(|&b| b == 0)
-        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .map(|s| String::from_utf8_lossy(s).into())
         .collect()
 }
 
 /// Binary `KeyValues`. With `keys`, each key is a number into that list.
-fn parse_binary(bytes: &[u8], keys: Option<&[String]>) -> Option<Value> {
+fn parse_binary(bytes: &[u8], keys: Option<&[Rc<str>]>) -> Option<Value> {
     fn text(bytes: &[u8], at: &mut usize) -> Option<String> {
         let rest = bytes.get(*at..)?;
         let end = rest.iter().position(|&b| b == 0)?;
         *at += end + 1;
         Some(String::from_utf8_lossy(&rest[..end]).into_owned())
     }
-    fn table(bytes: &[u8], at: &mut usize, keys: Option<&[String]>, depth: usize) -> Option<Value> {
+    fn table(
+        bytes: &[u8],
+        at: &mut usize,
+        keys: Option<&[Rc<str>]>,
+        depth: usize,
+    ) -> Option<Value> {
         let mut entries = Vec::new();
         loop {
             let Some(&kind) = bytes.get(*at) else {
@@ -418,7 +442,7 @@ fn parse_binary(bytes: &[u8], keys: Option<&[String]>) -> Option<Value> {
                     *at += 4;
                     keys.get(index)?.clone()
                 }
-                None => text(bytes, at)?,
+                None => text(bytes, at)?.into(),
             };
             let value = match kind {
                 0x00 if depth < NESTING => table(bytes, at, keys, depth + 1)?,

@@ -19,7 +19,7 @@ pub mod xbox;
 
 use std::path::{Path, PathBuf};
 
-pub use exe::watched;
+use exe::watched;
 
 /// Where a game came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,19 +78,17 @@ impl FoundGame {
     }
 
     /// `exe` runs now. True if it belongs to this game and needs no result of
-    /// its own; seeing it run also settles which exe the game is.
+    /// its own. Where Latch has to guess, a running exe makes the best guess,
+    /// though not a sure one: a mod manager runs from there too.
     pub fn saw_running(&mut self, exe: &Path) -> bool {
         if !starts_with(exe, &self.folder) {
             return false;
         }
-        if !watched(exe) {
-            return true;
+        if !self.sure && watched(exe, &self.name) {
+            self.exes.retain(|other| !exe::same_name(other, exe));
+            self.exes.insert(0, exe.to_owned());
         }
-        if !self.sure {
-            self.exes = vec![exe.to_owned()];
-            self.sure = true;
-        }
-        exe::same_name(exe, self.exe())
+        !watched(exe, &self.name) || exe::same_name(exe, self.exe())
     }
 }
 
