@@ -10,11 +10,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, Global, RenderImage, Window, div, img, prelude::*, px};
+use gpui::{
+    AnyElement, App, Global, Pixels, RenderImage, Rgba, Window, WindowAppearance, div, img,
+    prelude::*, px,
+};
 use image::{Frame, RgbaImage};
 
 use super::controls;
-use super::theme::size;
+use super::theme::{Theme, size, space};
 use crate::core::game_paths::GamePaths;
 use crate::core::state::Snapshot;
 use crate::win::exe_icon;
@@ -24,9 +27,66 @@ use crate::win::exe_icon;
 pub enum AppIcon {
     /// Being read. Its place stays empty, so nothing flashes or moves.
     Loading,
-    Ready(Arc<RenderImage>),
+    Ready(Arc<RenderImage>, Faint),
     /// No path yet, no icon in the exe, or Windows won't let Latch read it.
     Missing,
+}
+
+/// Which backgrounds an icon all but vanishes on: black artwork on the dark
+/// one, white on the light one.
+#[derive(Debug, Clone, Copy)]
+pub struct Faint {
+    dark: bool,
+    light: bool,
+}
+
+/// How far a faint icon's tile reaches past it.
+const TILE_MARGIN: Pixels = px(2.);
+/// An icon is faint when less than this share of it stands out.
+const LEGIBLE_SHARE: f32 = 0.1;
+/// What standing out takes: the contrast WCAG asks of graphics.
+const LEGIBLE_CONTRAST: f32 = 3.;
+
+impl Faint {
+    /// From the icon's straight-alpha BGRA pixels.
+    fn measure(pixels: &[u8]) -> Self {
+        let on = |appearance| {
+            let ground = Rgba::from(Theme::new(appearance, false).background);
+            legible_share(pixels, ground) < LEGIBLE_SHARE
+        };
+        Self {
+            dark: on(WindowAppearance::Dark),
+            light: on(WindowAppearance::Light),
+        }
+    }
+}
+
+/// How much of the icon, by coverage, contrasts with `ground`.
+fn legible_share(pixels: &[u8], ground: Rgba) -> f32 {
+    let base = luminance([ground.r, ground.g, ground.b]);
+    let (mut all, mut legible) = (0., 0.);
+    for &[b, g, r, a] in pixels.as_chunks::<4>().0 {
+        let alpha = f32::from(a) / 255.;
+        let over = |ink: u8, under: f32| f32::from(ink) / 255. * alpha + under * (1. - alpha);
+        let shown = luminance([over(r, ground.r), over(g, ground.g), over(b, ground.b)]);
+        all += alpha;
+        if (shown.max(base) + 0.05) / (shown.min(base) + 0.05) >= LEGIBLE_CONTRAST {
+            legible += alpha;
+        }
+    }
+    if all > 0. { legible / all } else { 0. }
+}
+
+/// WCAG relative luminance of an sRGB color.
+fn luminance(rgb: [f32; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|c| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 pub struct AppIcons {
@@ -71,9 +131,14 @@ impl AppIcons {
 
     /// The engaged game's icon, for the headline that names it. Without one
     /// the headline stands alone: the mark beside it already says "game".
-    pub fn engaged(snapshot: &Snapshot, window: &Window, cx: &App) -> Option<AnyElement> {
+    pub fn engaged(
+        snapshot: &Snapshot,
+        theme: &Theme,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let game = snapshot.active.as_ref().filter(|_| !snapshot.paused)?;
-        Self::game(&game.key, window, cx).element()
+        Self::game(&game.key, window, cx).element(theme)
     }
 
     /// The icon of the exe at `path`.
@@ -88,16 +153,11 @@ impl AppIcons {
         icons.insert(key.clone(), AppIcon::Loading);
         cx.spawn(async move |cx| {
             let path = key.0.clone();
-            let pixels = cx
+            let icon = cx
                 .background_executor()
-                .spawn(async move { exe_icon::load(&path, edge) })
-                .await;
-            // gpui takes its pixels in BGRA order, as Windows gives them.
-            let icon = pixels
-                .and_then(|pixels| RgbaImage::from_raw(edge, edge, pixels))
-                .map_or(AppIcon::Missing, |image| {
-                    AppIcon::Ready(Arc::new(RenderImage::new(vec![Frame::new(image)])))
-                });
+                .spawn(async move { AppIcon::read(&path, edge) })
+                .await
+                .unwrap_or(AppIcon::Missing);
             cx.update(|cx| {
                 cx.global_mut::<Self>().icons.get_mut().insert(key, icon);
             });
@@ -108,15 +168,33 @@ impl AppIcons {
 }
 
 impl AppIcon {
+    fn read(path: &Path, edge: u32) -> Option<Self> {
+        let pixels = exe_icon::load(path, edge)?;
+        let faint = Faint::measure(&pixels);
+        for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
+            let ground = Rgba::from(Theme::new(appearance, false).background);
+            log::info!(
+                "SHARE {:.3} {appearance:?} {}",
+                legible_share(&pixels, ground),
+                path.display()
+            );
+        }
+        // gpui takes its pixels in BGRA order, as Windows gives them.
+        let image = RgbaImage::from_raw(edge, edge, pixels)?;
+        let image = RenderImage::new(vec![Frame::new(image)]);
+        Some(Self::Ready(Arc::new(image), faint))
+    }
+
     /// The icon in the cell every icon gets, or `fallback` from Windows' own
     /// icon font when there is none.
-    pub fn or_glyph(&self, fallback: &'static str, cx: &App) -> AnyElement {
-        self.element()
+    pub fn or_glyph(&self, fallback: &'static str, theme: &Theme, cx: &App) -> AnyElement {
+        self.element(theme)
             .unwrap_or_else(|| controls::icon(fallback, cx).into_any_element())
     }
 
-    /// The icon in the cell every icon gets; `None` when it is missing.
-    pub fn element(&self) -> Option<AnyElement> {
+    /// The icon in the cell every icon gets; `None` when it is missing. One
+    /// that would vanish on this theme sits on a small tile.
+    pub fn element(&self, theme: &Theme) -> Option<AnyElement> {
         // 1 px down, as `controls::icon` sits, to center on the capitals.
         let cell = div()
             .flex_shrink_0()
@@ -125,10 +203,22 @@ impl AppIcon {
             .size(size::ICON_CELL);
         match self {
             Self::Loading => Some(cell.into_any_element()),
-            Self::Ready(image) => Some(
-                cell.child(img(image.clone()).size_full())
+            Self::Ready(image, faint) => {
+                let faint = if theme.dark { faint.dark } else { faint.light };
+                Some(
+                    cell.when(faint, |cell| {
+                        cell.child(
+                            div()
+                                .absolute()
+                                .inset(-TILE_MARGIN)
+                                .rounded(space::RADIUS_CHIP)
+                                .bg(theme.text_secondary),
+                        )
+                    })
+                    .child(img(image.clone()).size_full())
                     .into_any_element(),
-            ),
+                )
+            }
             Self::Missing => None,
         }
     }
