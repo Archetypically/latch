@@ -157,8 +157,8 @@ foreach ($mode in 'light', 'dark') {
     Browse 'b5-folder' $start; $d = [Desk]::Find($p.Id, '#32770'); if ($d -ne [IntPtr]::Zero) { Shot "$mode-b6-folder-open" 0 0 $screen.Width $screen.Height; Keys "$start\Dropped.exe{ENTER}"; Start-Sleep 2 }
     WinShot "$mode-b7-picked" $h
     ClickIn $h 60 (137 + 5 * 52); Browse '' "$start\Link to Hades.lnk"; WinShot "$mode-b8-shortcut" $h
-    ClickIn $h 60 (137 + 6 * 52); Browse '' "$start\Overwatch.exe"; WinShot "$mode-b9-listed" $h
-    ClickIn $h 60 (137 + 6 * 52); Browse '' "$start\readme.txt"; WinShot "$mode-b10-not-an-exe" $h
+    ClickIn $h 60 (137 + 5 * 52); Browse '' "$start\Overwatch.exe"; WinShot "$mode-b9-listed" $h
+    ClickIn $h 60 (137 + 5 * 52); Browse '' "$start\readme.txt"; WinShot "$mode-b10-not-an-exe" $h
     Get-Content "$env:LOCALAPPDATA\Latch\game-paths.toml"; (Select-String -Path $cfg -Pattern '^exe').Line
     if ([Desk]::Find($p.Id, '#32770') -ne [IntPtr]::Zero) { Keys '{ESC}' }
     [Desk]::Close($h); Start-Sleep 1
