@@ -568,7 +568,9 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
 - **A long games list scrolls by itself** (you asked for the fix). The rail
   used to shrink its rows to fit, from about seven games on. Now Add a game,
   Desktop and General always stay in view. The list follows the arrow keys,
-  and scrolls when a dragged game is held near its top or bottom.
+  and scrolls when a dragged game is held near its top or bottom. Testing it
+  showed that a new order was never written to the config, so it was lost when
+  Latch restarted. That is fixed too.
 - **Browse on Add a game** (you asked for it) opens Windows' file window, with
   its search box, and can pick several at once. Latch opens the window itself
   rather than through gpui, whose version cannot list only `.exe` files and

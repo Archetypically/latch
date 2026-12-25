@@ -110,8 +110,8 @@ and is never a button or a state.
 - The artwork is never recolored, outlined or rounded, and has no tile, except
   when it would vanish: black on dark, or white on light. Then it sits on a
   20 px tile in secondary text gray, 2 px past the icon on each side, corner
-  radius 4. An icon counts as vanishing when under a tenth of it reaches 3:1
-  contrast with the background.
+  radius 4. An icon counts as vanishing when under a tenth of it reaches
+  1.5:1 contrast with the background, so red, green, orange and blue ones have none.
 - Without one, the rail shows the controller and "Running now" the plain app
   glyph. The headlines show nothing: the mark beside them is enough.
 - While it is being read its place stays empty, so nothing flashes or moves.

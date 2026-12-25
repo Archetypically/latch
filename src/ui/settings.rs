@@ -401,7 +401,7 @@ impl SettingsView {
             )
         });
 
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_global_in::<Live>(window, |this, window, cx| {
                 this.reload_if_changed(window, cx);
                 cx.notify();
@@ -465,6 +465,12 @@ impl SettingsView {
 
         let root_focus = cx.focus_handle();
         window.focus(&root_focus, cx);
+        let rail_focus = cx.focus_handle().tab_stop(true);
+        // Its ring is on the selected row, which may be scrolled away.
+        subscriptions.push(cx.on_focus(&rail_focus, window, |this, _, cx| {
+            this.reveal_game();
+            cx.notify();
+        }));
         let mut this = Self {
             path,
             config,
@@ -473,7 +479,7 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             problem: None,
             root_focus,
-            rail_focus: cx.focus_handle().tab_stop(true),
+            rail_focus,
             games_scroll: ScrollHandle::new(),
             drag_pull: px(0.),
             drag_pull_task: None,
@@ -824,12 +830,17 @@ impl SettingsView {
             if let Some(path) = path.map(Path::to_owned).or(typed) {
                 AppIcons::learn(cx, &key, &path);
             }
-            self.add_input
-                .update(cx, |input, cx| input.set_text("", cx));
-            self.add_filter.clear();
+            self.clear_add(cx);
             self.arrive(&key);
             self.select(Page::Game(key), window, cx);
         }
+    }
+
+    /// Empty the field on Add a game, which also filters its list.
+    fn clear_add(&mut self, cx: &mut Context<Self>) {
+        self.add_input
+            .update(cx, |input, cx| input.set_text("", cx));
+        self.add_filter.clear();
     }
 
     fn arrive(&mut self, key: &str) {
@@ -881,7 +892,13 @@ impl SettingsView {
                 this.browsing = false;
                 match picked {
                     Ok(Ok(paths)) if paths.is_empty() => {}
-                    Ok(Ok(paths)) => this.add_files(&paths, window, cx),
+                    Ok(Ok(paths)) => {
+                        this.add_files(&paths, window, cx);
+                        // The button that had the focus went with the page.
+                        if this.page != Page::Add {
+                            window.focus(&this.rail_focus, cx);
+                        }
+                    }
                     failed => {
                         log::warn!("settings: the file window failed: {failed:?}");
                         this.set_problem(
@@ -921,14 +938,21 @@ impl SettingsView {
             );
             return;
         };
+        // Where this page shows a problem.
+        let field = if self.page == Page::Add {
+            Field::Add
+        } else {
+            Field::Page
+        };
         let added = fresh.clone();
         if !fresh.is_empty()
-            && !self.save(Field::Page, cx, move |c| {
+            && !self.save(field, cx, move |c| {
                 c.games.extend(added.into_iter().map(Game::new));
             })
         {
             return;
         }
+        self.clear_add(cx);
         // Listed games too: dropping a game that moved finds its icon again.
         for (exe, path) in &exes {
             AppIcons::learn(cx, &exe.to_lowercase(), path);
@@ -979,10 +1003,12 @@ impl SettingsView {
                         this.drag_pull = px(0.);
                     }
                     let end = this.games_scroll.max_offset().y;
-                    let mut offset = this.games_scroll.offset();
-                    offset.y = (offset.y - this.drag_pull).clamp(-end, px(0.));
-                    this.games_scroll.set_offset(offset);
-                    cx.notify();
+                    let was = this.games_scroll.offset();
+                    let y = (was.y - this.drag_pull).clamp(-end, px(0.));
+                    if y != was.y {
+                        this.games_scroll.set_offset(point(was.x, y));
+                        cx.notify();
+                    }
                     this.drag_pull != px(0.)
                 });
                 if !matches!(pulling, Ok(true)) {

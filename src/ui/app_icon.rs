@@ -44,8 +44,10 @@ pub struct Faint {
 const TILE_MARGIN: Pixels = px(2.);
 /// An icon is faint when less than this share of it stands out.
 const LEGIBLE_SHARE: f32 = 0.1;
-/// What standing out takes: the contrast WCAG asks of graphics.
-const LEGIBLE_CONTRAST: f32 = 3.;
+/// What standing out takes. Well under the 3 WCAG asks of graphics: a flat
+/// orange or green icon is only 2 to 2.6 on the light background, reads fine,
+/// and gains nothing from a tile.
+const LEGIBLE_CONTRAST: f32 = 1.5;
 
 impl Faint {
     /// From the icon's straight-alpha BGRA pixels.
@@ -74,7 +76,7 @@ fn legible_share(pixels: &[u8], ground: Rgba) -> f32 {
             legible += alpha;
         }
     }
-    if all > 0. { legible / all } else { 0. }
+    legible / all
 }
 
 /// WCAG relative luminance of an sRGB color.
@@ -171,14 +173,6 @@ impl AppIcon {
     fn read(path: &Path, edge: u32) -> Option<Self> {
         let pixels = exe_icon::load(path, edge)?;
         let faint = Faint::measure(&pixels);
-        for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
-            let ground = Rgba::from(Theme::new(appearance, false).background);
-            log::info!(
-                "SHARE {:.3} {appearance:?} {}",
-                legible_share(&pixels, ground),
-                path.display()
-            );
-        }
         // gpui takes its pixels in BGRA order, as Windows gives them.
         let image = RgbaImage::from_raw(edge, edge, pixels)?;
         let image = RenderImage::new(vec![Frame::new(image)]);
