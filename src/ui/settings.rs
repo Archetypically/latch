@@ -239,6 +239,7 @@ impl Render for GameDragView {
         div()
             .flex()
             .items_center()
+            .gap(px(12.))
             .w(RAIL_WIDTH - px(16.))
             .h(space::CONTROL + px(4.))
             .px(px(12.))
@@ -255,7 +256,9 @@ impl Render for GameDragView {
             }])
             .font_family(Fonts::global(cx).ui.clone())
             .text_size(type_size::BODY)
+            .line_height(px(20.))
             .text_color(theme.text)
+            .child(controls::icon(glyph::GAME, cx))
             .child(div().truncate().child(self.name.clone()))
     }
 }
@@ -994,6 +997,7 @@ impl SettingsView {
         &self,
         index: usize,
         page: Page,
+        glyph: &'static str,
         label: SharedString,
         note: Option<SharedString>,
         dot: bool,
@@ -1018,7 +1022,7 @@ impl SettingsView {
             .aria_selected(selected)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(12.))
             .min_h(if note.is_some() {
                 px(48.)
             } else {
@@ -1037,6 +1041,11 @@ impl SettingsView {
             .when(!selected, |d| d.hover(move |s| s.bg(theme.hover)))
             .active(move |s| s.bg(theme.pressed))
             .cursor_pointer()
+            .child(controls::icon(glyph, cx).text_color(if selected {
+                theme.text
+            } else {
+                theme.text_secondary
+            }))
             .child(
                 div()
                     .flex()
@@ -1149,6 +1158,7 @@ impl SettingsView {
                             .rail_item(
                                 i,
                                 Page::Game(key),
+                                glyph::GAME,
                                 name.into(),
                                 note,
                                 dot,
@@ -1174,6 +1184,7 @@ impl SettingsView {
                     .child(self.rail_item(
                         count,
                         Page::Add,
+                        glyph::ADD,
                         "Add a game".into(),
                         None,
                         false,
@@ -1185,6 +1196,7 @@ impl SettingsView {
                     .child(self.rail_item(
                         count + 1,
                         Page::Desktop,
+                        glyph::DESKTOP,
                         "Desktop".into(),
                         None,
                         false,
@@ -1197,6 +1209,7 @@ impl SettingsView {
             .child(self.rail_item(
                 count + 2,
                 Page::General,
+                glyph::SETTINGS,
                 "General".into(),
                 None,
                 false,
@@ -1632,6 +1645,7 @@ impl SettingsView {
                     .child(
                         controls::button(
                             "remove",
+                            glyph::REMOVE,
                             if confirming {
                                 "Click again to remove"
                             } else {
@@ -1640,6 +1654,7 @@ impl SettingsView {
                             Tone::Danger,
                             false,
                             theme,
+                            cx,
                         )
                         .relative()
                         .when(confirming, |d| {
@@ -1648,13 +1663,17 @@ impl SettingsView {
                         .on_click(cx.listener(|this, _, window, cx| this.remove_game(window, cx))),
                     )
                     .when(confirming, |d| {
-                        d.child(controls::secondary(
-                            format!(
-                                "Removes {} from the list. The game itself stays installed.",
-                                game.exe
-                            ),
-                            theme,
-                        ))
+                        d.child(
+                            controls::secondary(
+                                format!(
+                                    "Removes {} from the list. The game itself stays installed.",
+                                    game.exe
+                                ),
+                                theme,
+                            )
+                            .flex_1()
+                            .min_w_0(),
+                        )
                     }),
             )
             .into_any_element()
@@ -1684,9 +1703,7 @@ impl SettingsView {
 
     #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render_add(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let fonts = Fonts::global(cx);
-        let mono = fonts.mono.clone();
-        let icons = fonts.icons.clone();
+        let mono = Fonts::global(cx).mono.clone();
         let theme = *theme;
         let empty = self.games().is_empty();
         let filter = self.add_filter.trim().to_lowercase();
@@ -1728,7 +1745,6 @@ impl SettingsView {
                                 .tab_index(0)
                                 .flex()
                                 .items_center()
-                                .justify_between()
                                 .gap(px(12.))
                                 .h(px(36.))
                                 .px(px(10.))
@@ -1740,21 +1756,17 @@ impl SettingsView {
                                 .active(move |s| s.bg(theme.pressed))
                                 .focus_visible(move |s| s.border_color(theme.focus))
                                 .child(
+                                    controls::icon(glyph::ADD, cx).text_color(theme.text_secondary),
+                                )
+                                .child(
                                     div()
                                         .min_w_0()
                                         .truncate()
                                         .font_family(mono.clone())
                                         .text_size(type_size::BODY)
+                                        .line_height(px(20.))
                                         .text_color(theme.text)
                                         .child(exe.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .font_family(icons.clone())
-                                        .text_size(type_size::ICON)
-                                        .text_color(theme.text_secondary)
-                                        .child(glyph::ADD),
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.add_game(&exe, window, cx);
@@ -1797,11 +1809,20 @@ impl SettingsView {
                     .child(
                         // Enabled even when empty: a click then says what to
                         // type, where a dimmed button would say nothing.
-                        controls::button("add", "Add game", Tone::Primary, false, &theme).on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        controls::button(
+                            "add",
+                            glyph::ADD,
+                            "Add game",
+                            Tone::Primary,
+                            false,
+                            &theme,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 this.add_game(&typed, window, cx);
-                            }),
-                        ),
+                            },
+                        )),
                     ),
             )
             .child(controls::section("Running now", &theme))
@@ -1885,48 +1906,51 @@ impl SettingsView {
         );
         let autostart = status.autostart;
         let path_note = |path: &Path| -> SharedString { path.display().to_string().into() };
-        let file_row =
-            |id: &'static str, label: &'static str, path: PathBuf, cx: &mut Context<Self>| {
-                let shown = path_note(&path);
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(space::SECTION_GAP)
-                    .min_h(space::ROW)
-                    .py(px(12.))
-                    .border_b_1()
-                    .border_color(theme.hairline)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .text_size(type_size::BODY)
-                                    .line_height(px(20.))
-                                    .text_color(theme.text)
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_family(mono.clone())
-                                    .text_size(type_size::SECONDARY)
-                                    .line_height(px(16.))
-                                    .text_color(theme.text_secondary)
-                                    .child(shown),
-                            ),
-                    )
-                    .child(
-                        controls::button(id, "Open", Tone::Quiet, false, theme).on_click(
-                            cx.listener(move |_, _, _, cx| Live::get(cx).services.open_path(&path)),
+        let file_row = |id: &'static str,
+                        glyph: &'static str,
+                        label: &'static str,
+                        path: PathBuf,
+                        cx: &mut Context<Self>| {
+            let shown = path_note(&path);
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(space::SECTION_GAP)
+                .min_h(space::ROW)
+                .py(px(12.))
+                .border_b_1()
+                .border_color(theme.hairline)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_size(type_size::BODY)
+                                .line_height(px(20.))
+                                .text_color(theme.text)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .font_family(mono.clone())
+                                .text_size(type_size::SECONDARY)
+                                .line_height(px(16.))
+                                .text_color(theme.text_secondary)
+                                .child(shown),
                         ),
-                    )
-            };
+                )
+                .child(
+                    controls::button(id, glyph, "Open", Tone::Quiet, false, theme, cx).on_click(
+                        cx.listener(move |_, _, _, cx| Live::get(cx).services.open_path(&path)),
+                    ),
+                )
+        };
 
         div()
             .flex()
@@ -2006,7 +2030,7 @@ impl SettingsView {
                 "Updates",
                 (!update_failed).then(|| update_text.clone()),
                 false,
-                controls::button("check-now", "Check now", Tone::Quiet, busy, theme).when(
+                controls::button("check-now", glyph::SYNC, "Check now", Tone::Quiet, busy, theme, cx).when(
                     !busy,
                     |d| {
                         d.on_click(cx.listener(|_, _, _, cx| {
@@ -2022,8 +2046,8 @@ impl SettingsView {
             .children(self.page_problem(theme))
             .child(self.render_detection(theme, cx))
             .child(controls::section("Files", theme))
-            .child(file_row("open-config", "Config file", self.path.clone(), cx))
-            .child(file_row("open-log", "Log", paths::log_path(), cx))
+            .child(file_row("open-config", glyph::FILE, "Config file", self.path.clone(), cx))
+            .child(file_row("open-log", glyph::LOG, "Log", paths::log_path(), cx))
             .child(
                 div()
                     .pt(space::SECTION_GAP)
@@ -2149,14 +2173,20 @@ impl SettingsView {
                         .into(),
                 ),
                 false,
-                controls::button("remove-access", "Remove…", Tone::Danger, waiting, theme).when(
-                    !waiting,
-                    |d| {
-                        d.on_click(cx.listener(|_, _, _, cx| {
-                            Live::get(cx).services.event_access(AccessStep::Remove);
-                        }))
-                    },
-                ),
+                controls::button(
+                    "remove-access",
+                    glyph::REMOVE,
+                    "Remove…",
+                    Tone::Danger,
+                    waiting,
+                    theme,
+                    cx,
+                )
+                .when(!waiting, |d| {
+                    d.on_click(cx.listener(|_, _, _, cx| {
+                        Live::get(cx).services.event_access(AccessStep::Remove);
+                    }))
+                }),
                 theme,
             ));
         }
@@ -2245,6 +2275,7 @@ impl SettingsView {
                     .child(
                         controls::button(
                             "grant-access",
+                            glyph::ADMIN,
                             if waiting {
                                 "Waiting for Windows…"
                             } else {
@@ -2253,6 +2284,7 @@ impl SettingsView {
                             Tone::Primary,
                             waiting,
                             theme,
+                            cx,
                         )
                         .when(!waiting, |d| {
                             d.on_click(cx.listener(move |_, _, _, cx| {
@@ -2263,10 +2295,12 @@ impl SettingsView {
                     .child(
                         controls::button(
                             "keep-polling",
+                            glyph::TIMER,
                             "Keep polling",
                             Tone::Quiet,
                             waiting,
                             theme,
+                            cx,
                         )
                         .when(!waiting, |d| {
                             d.on_click(cx.listener(|this, _, _, cx| {

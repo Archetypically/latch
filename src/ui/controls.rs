@@ -28,14 +28,36 @@ pub enum Tone {
     Danger,
 }
 
-/// A text button 32 px tall. Add `.on_click` to it; a disabled button
-/// takes no clicks and no focus.
+/// The icon that leads a menu item, an action or a button. It takes the
+/// ink of the text around it, so tones and disabled states carry over. Give
+/// the label a 20 px line: Segoe's capitals center 1 px below the middle of
+/// their line, and the icon sits down to match.
+pub fn icon(glyph: &'static str, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .relative()
+        .top(px(1.))
+        .size(size::ACTION_ICON)
+        .font_family(Fonts::global(cx).icons.clone())
+        .font_weight(FontWeight::NORMAL)
+        .text_size(size::ACTION_ICON)
+        .line_height(size::ACTION_ICON)
+        .child(glyph)
+}
+
+/// A button 32 px tall: an icon and a label. Add `.on_click` to it; a
+/// disabled button takes no clicks and no focus.
 pub fn button(
     id: impl Into<ElementId>,
+    glyph: &'static str,
     label: impl Into<SharedString>,
     tone: Tone,
     disabled: bool,
     theme: &Theme,
+    cx: &App,
 ) -> Stateful<Div> {
     let label = label.into();
     let (fill, ink, border) = match tone {
@@ -55,12 +77,17 @@ pub fn button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
+        .gap(px(6.))
         .h(space::CONTROL)
-        .px(px(12.))
+        // 2 px less beside the icon, whose cell has room of its own.
+        .pl(px(10.))
+        .pr(px(12.))
         .rounded(space::RADIUS_CONTROL)
         .border_1()
         .text_size(size::BODY)
+        .line_height(px(20.))
         .whitespace_nowrap()
+        .child(icon(glyph, cx))
         .child(label);
     if disabled {
         return base
