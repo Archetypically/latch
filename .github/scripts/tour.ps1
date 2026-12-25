@@ -148,7 +148,7 @@ foreach ($mode in 'light', 'dark') {
     Set-Content $cfg "[general]`ncheck_updates = false`n"; Start-Sleep 2; [Desk]::Close($h); Start-Sleep 1; Start-Process "$start/latch.exe"; $h = Win; Start-Sleep 1; WinShot "$mode-25-no-games" $h
     $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 5; $p.Refresh(); Write-Host "$mode list open, idle: $($p.TotalProcessorTime.TotalMilliseconds - $c) ms CPU in 5 s"
     $n = Start-Process notepad -PassThru; Start-Sleep 3
-    ClickIn $h 90 122; Start-Sleep 1; WinShot "$mode-26-from-inactive" $h; Keys 'el'; WinShot "$mode-27-from-inactive-typed" $h
+    ClickIn $h 90 88; Start-Sleep 1; WinShot "$mode-26-from-inactive" $h; Keys 'el'; WinShot "$mode-27-from-inactive-typed" $h
     Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
     [Desk]::Close($h)
   } catch { Write-Host "$mode failed: $_ $($_.ScriptStackTrace)"; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds; Shot "$mode-error" 0 0 $sc.Width $sc.Height }
