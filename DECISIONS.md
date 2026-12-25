@@ -531,6 +531,32 @@ the rules; `src/win/glyph.rs` has the list.
   is smaller. Both now come to 1.4, in the label's ink. If you disagree:
   `ICON` in `src/ui/theme.rs` and `IconSize` in `src/win/tray.rs`.
 
+## Each game's own icon (Friday, December 25th, 2026)
+
+You asked for issue #1: the real icon from each game's `.exe` in the games
+list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
+
+- **Where the path comes from.** Latch notes the full path when a configured
+  game runs, so your current games show the controller until each has run once
+  with this version. Dropping the `.exe` or a shortcut on settings teaches it
+  at once, also for a game already in the list. Latch does not search the
+  disk, Steam or the registry for games.
+- **Kept outside the config**, in `%LOCALAPPDATA%\Latch\game-paths.toml`. It is
+  about this PC, and an older Latch refuses a config with a key it does not
+  know. If you disagree: a `path` key per `[[game]]`.
+- **Only the path is kept, not the picture**, so a game's new icon shows after
+  an update, at any display scale. A moved or uninstalled game falls back to
+  the controller, and gets its icon back the next time it runs or is dropped
+  in. If you disagree: save the picture too, and an uninstalled game keeps it.
+- **Read when shown.** Opening settings or the flyout reads the icons it needs
+  on background threads and keeps them until Latch quits. Nothing is read
+  while Latch sits in the tray. An icon that was missing is tried again each
+  time a window opens.
+- **The settings status bar has it too**, as the issue lists: it names the
+  engaged game as the flyout does.
+- **Not in the right-click tray menu or in toasts.** The menu names the game
+  only in its gray status line.
+
 ## Review findings not acted on
 
 An independent Opus reviewer (not the authors) reviewed each area. 31

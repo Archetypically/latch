@@ -37,6 +37,8 @@ public static class Mouse {
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, int data, IntPtr extra);
     public static void Right(int x, int y) { SetCursorPos(x, y); Thread.Sleep(150); mouse_event(8, 0, 0, 0, IntPtr.Zero); Thread.Sleep(50); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
     public static void Move(int x, int y) { SetCursorPos(x, y); }
+    public static void Drag(int x, int y, int tx, int ty, bool up) { SetCursorPos(x, y); Thread.Sleep(200); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(300); for (int i = 1; i <= 20; i++) { SetCursorPos(x + (tx - x) * i / 20, y + (ty - y) * i / 20); mouse_event(1, 0, 0, 0, IntPtr.Zero); Thread.Sleep(40); } if (up) Up(); }
+    public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
     public static void Wheel(int x, int y, int by) { SetCursorPos(x, y); Thread.Sleep(100); for (int i = 0; i < 12; i++) { mouse_event(0x800, 0, 0, by, IntPtr.Zero); Thread.Sleep(20); } }
 }
 '@)
@@ -97,7 +99,15 @@ function Game([string] $Name, [string] $From) {
   $args = @('/nologo', "/out:$start\$Name.exe")
   if ($From) {
     $ms = [IO.MemoryStream]::new(); $entries = @()
-    foreach ($s in 16, 24, 32, 48) { $h = [Icons]::Get($From, $s); $m = [IO.MemoryStream]::new(); [Drawing.Icon]::FromHandle($h).ToBitmap().Save($m, [Drawing.Imaging.ImageFormat]::Png); $entries += ,@($s, $m.ToArray()) }
+    foreach ($s in 16, 24, 32, 48) {
+      $bm = [Drawing.Bitmap]::new($s, $s); $gr = [Drawing.Graphics]::FromImage($bm); $gr.SmoothingMode = 'AntiAlias'; $gr.ScaleTransform($s / 48, $s / 48)
+      switch ($From) {
+        'orb' { $gr.FillEllipse([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(240, 120, 40)), 1, 1, 46, 46); $gr.FillEllipse([Drawing.Brushes]::White, 12, 12, 24, 24); $gr.FillEllipse([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(60, 70, 90)), 18, 18, 12, 12) }
+        'gem' { $gr.FillPolygon([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(40, 160, 110)), [Drawing.PointF[]]@([Drawing.PointF]::new(24, 1), [Drawing.PointF]::new(47, 24), [Drawing.PointF]::new(24, 47), [Drawing.PointF]::new(1, 24))); $gr.FillPolygon([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(150, 230, 180)), [Drawing.PointF[]]@([Drawing.PointF]::new(24, 1), [Drawing.PointF]::new(24, 47), [Drawing.PointF]::new(1, 24))) }
+        'tile' { $gr.FillRectangle([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(110, 80, 200)), 2, 2, 44, 44); $gr.FillRectangle([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(250, 210, 90)), 14, 14, 20, 20) }
+      }
+      $gr.Dispose(); $m = [IO.MemoryStream]::new(); $bm.Save($m, [Drawing.Imaging.ImageFormat]::Png); $entries += ,@($s, $m.ToArray())
+    }
     $w = [IO.BinaryWriter]::new([IO.File]::Create("$start\$Name.ico")); $w.Write([byte[]](0,0,1,0,$entries.Count,0)); $off = 6 + 16 * $entries.Count
     foreach ($en in $entries) { $w.Write([byte[]]($en[0], $en[0], 0, 0, 1, 0, 32, 0)); $w.Write([uint32]$en[1].Length); $w.Write([uint32]$off); $off += $en[1].Length }
     foreach ($en in $entries) { $w.Write([byte[]]$en[1]) }; $w.Dispose()
@@ -105,8 +115,10 @@ function Game([string] $Name, [string] $From) {
   }
   & $csc @args "$start\dummy.cs" | Out-Host
 }
-Game 'Overwatch' $sheetExes[1]
-Game 'Hades2' $sheetExes[0]
+Game 'Overwatch' 'orb'
+Game 'Hades2' 'gem'
+Game 'Dropped' 'tile'
+Game 'Typed' 'gem'
 Game 'NoIconGame' ''
 $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoDriveTypeAutoRun 255 -ErrorAction SilentlyContinue
@@ -132,7 +144,7 @@ name = "Game not seen yet"
 "@
 Set-Content "$start/latch.portable" 'tour'; Copy-Item $Exe "$start/latch.exe" -Force
 foreach ($a in 'notepad', 'mmc', "$env:WINDIR\regedit.exe") { try { Start-Process $a -WindowStyle Minimized } catch { "$_" } }
-foreach ($a in $sheetExes[0..3]) { try { Start-Process $a -WindowStyle Minimized } catch { "$_" } }
+foreach ($a in @($sheetExes)[0..2]) { try { Start-Process $a -WindowStyle Minimized } catch { "$_" } }
 Start-Sleep 4
 foreach ($mode in 'light', 'dark', 'dark150') {
   try {
@@ -167,5 +179,27 @@ foreach ($mode in 'light', 'dark', 'dark150') {
   } catch { Write-Host "$mode failed: $_ $($_.ScriptStackTrace)"; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds; Shot "$mode-error" 0 0 $sc.Width $sc.Height }
   Get-Process latch, Overwatch, Hades2, NoIconGame -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 }
+try {
+  # Learning by path typed, picked and dropped; then a game that is gone.
+  Set-Content "$env:APPDATA\Latch\config.toml" $configText
+  $p = Start-Process "$start/latch.exe" -PassThru; Start-Sleep 3; Start-Process "$start/latch.exe"; $h = Win; $k = [Desk]::Scale($h)
+  [Desk]::Raise($h); ClickIn $h (60 * $k) (287 * $k); ClickIn $h (400 * $k) (124 * $k)
+  Keys "$start\Typed.exe{ENTER}"; Start-Sleep 1; WinShot 'learn-1-typed' $h
+  ClickIn $h (60 * $k) (337 * $k); ClickIn $h (400 * $k) (124 * $k); Keys 'notepad'; ClickIn $h (400 * $k) (209 * $k); Start-Sleep 1; WinShot 'learn-2-picked' $h
+  Set-Content "$start/drag.ps1" @"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+`$f = New-Object Windows.Forms.Form; `$f.TopMost = `$true; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.Location = '0,0'; `$f.Size = '80,80'; `$f.BackColor = 'Red'
+`$f.Add_MouseDown({ `$d = New-Object Windows.Forms.DataObject; `$d.SetData([Windows.Forms.DataFormats]::FileDrop, [string[]]@('$start\Dropped.exe')); [void]`$f.DoDragDrop(`$d, 'Copy') })
+[Windows.Forms.Application]::Run(`$f)
+"@
+  $drag = Start-Process powershell -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$start/drag.ps1" -PassThru -WindowStyle Hidden; Start-Sleep 4
+  $f = [Desk]::Frame($h); [Mouse]::Drag(40, 40, [int]($f.Left + 500 * $k), [int]($f.Top + 300 * $k), $false); Start-Sleep 1
+  Shot 'learn-3-drop-over' $f.Left $f.Top ($f.Right - $f.Left) ($f.Bottom - $f.Top)
+  [Mouse]::Up(); Start-Sleep 1; Stop-Process $drag -Force; WinShot 'learn-4-dropped' $h
+  Write-Host 'PATHS after learning'; Get-Content "$env:LOCALAPPDATA\Latch\game-paths.toml"
+  [Desk]::Close($h); Stop-Process $p -Force; Start-Sleep 1; Remove-Item "$start\Typed.exe"
+  $p = Start-Process "$start/latch.exe" -PassThru; Start-Sleep 3; Start-Process "$start/latch.exe"; $h = Win; WinShot 'learn-5-typed-exe-deleted' $h
+  Stop-Process $p -Force
+} catch { Write-Host "learn failed: $_ $($_.ScriptStackTrace)"; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds; Shot 'learn-error' 0 0 $sc.Width $sc.Height }
 Select-String -Path "$env:LOCALAPPDATA\Latch\latch.log" -Pattern ' (ERROR|WARN) ' | Select-Object -Last 20 | ForEach-Object Line
 exit 0
