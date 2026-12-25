@@ -297,7 +297,7 @@ impl FlyoutView {
             .hover(move |s| s.bg(theme.hover))
             .active(move |s| s.bg(theme.pressed))
             .focus_visible(move |s| s.border_color(theme.focus))
-            .child(controls::icon(glyph, cx).text_color(theme.text_secondary))
+            .child(controls::icon(glyph, cx))
             .child(label)
             .on_click(move |_, window, cx| on_click(window, cx))
     }

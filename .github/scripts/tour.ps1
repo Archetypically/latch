@@ -37,6 +37,12 @@ function WinShot([string] $Name, [IntPtr] $H, [switch] $Stay) {
 }
 function ClickIn([IntPtr] $H, [int] $X, [int] $Y) { $f = [Desk]::Frame($H); [Desk]::Click($f.Left + $X, $f.Top + $Y); Start-Sleep -Milliseconds 300 }
 function Keys([string] $K) { [Windows.Forms.SendKeys]::SendWait($K); Start-Sleep -Milliseconds 500 }
+function Left([string] $When, [string] $Exe) {
+    $run = (Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').GetValueNames() -like '*latch*'
+    $apps = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object PSChildName -like '*latch*')
+    $start = @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter '*latch*.lnk')
+    Write-Host "STATE $mode ${When}: exe $(Test-Path $Exe), folder $(Test-Path (Split-Path $Exe)), Start shortcut $($start.Count), Installed apps entry $($apps.Count), Run entry $(@($run).Count), latch processes $(@(Get-Process latch -ErrorAction SilentlyContinue).Count)"
+}
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $start = Join-Path ([IO.Path]::GetTempPath()) 'tour'; New-Item -ItemType Directory -Force $start | Out-Null
 Copy-Item $Exe "$start/latch.exe"
@@ -55,14 +61,18 @@ foreach ($mode in 'light', 'dark') {
     $p = Get-Process latch | Select-Object -First 1; $installed = $p.Path; Write-Host "installed: $installed"
     $tray = [Desk]::Find($p.Id, 'Latch.Tray')
     Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object { Set-ItemProperty -LiteralPath $_.PSPath -Name IsPromoted -Value 1 -Type DWord }
+    Left 'after install' $installed
     Start-Sleep 1
     Start-Process $installed
     $h = Win; WinShot "$mode-settings-game" $h
     [Desk]::Raise($h); $f = [Desk]::Frame($h); [Mouse]::Wheel($f.Left + 500, $f.Top + 300, -240); WinShot "$mode-settings-game-end" $h
     ClickIn $h 320 484; WinShot "$mode-settings-remove-confirm" $h; Keys '{ESC}'
     ClickIn $h 60 137; Start-Sleep 1; WinShot "$mode-settings-add" $h
+    [Mouse]::Move($f.Left + 450, $f.Top + 260); WinShot "$mode-settings-add-hover" $h -Stay
+    [Desk]::Park(); Keys '{TAB}{TAB}{TAB}{TAB}'; WinShot "$mode-settings-add-focus" $h
+    [Mouse]::Wheel($f.Left + 500, $f.Top + 300, -240)
     ClickIn $h 60 194; WinShot "$mode-settings-desktop" $h
-    ClickIn $h 60 232; [Mouse]::Wheel($f.Left + 500, $f.Top + 300, 240); WinShot "$mode-settings-general" $h
+    ClickIn $h 60 232; WinShot "$mode-settings-general" $h
     [Desk]::Click($f.Left + 680, $f.Top + 296); Start-Sleep -Milliseconds 120; Shot "$mode-settings-checking" $f.Left $f.Top ($f.Right - $f.Left) ($f.Bottom - $f.Top)
     [Mouse]::Wheel($f.Left + 500, $f.Top + 300, -240); WinShot "$mode-settings-general-end" $h
     [Desk]::Close($h); Start-Sleep 1
@@ -80,7 +90,8 @@ foreach ($mode in 'light', 'dark') {
     Keys '{ESC}'; Start-Sleep 1
     Start-Process $installed -ArgumentList '--uninstall'
     $h = Win; WinShot "$mode-uninstall-1" $h; ClickIn $h 200 16
-    Keys '{ENTER}'; Start-Sleep 4; WinShot "$mode-uninstall-2-done" $h; Keys '{ESC}'; Start-Sleep 2
+    Keys '{ENTER}'; Start-Sleep 4; WinShot "$mode-uninstall-2-done" $h; Keys '{ESC}'; Start-Sleep 5
+    Left 'after uninstall' $installed
   } catch { Write-Host "$mode failed: $_ $($_.ScriptStackTrace)"; Shot "$mode-error" 0 0 $screen.Width $screen.Height }
   Get-Process latch -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 1

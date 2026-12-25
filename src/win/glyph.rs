@@ -39,8 +39,6 @@ pub const QUIT: &str = "\u{E7E8}";
 pub const FILE: &str = "\u{E7C3}";
 /// The log: what happened, newest last.
 pub const LOG: &str = "\u{E81C}";
-/// Start with Windows.
-pub const PC: &str = "\u{E977}";
 /// Check for updates.
 pub const SYNC: &str = "\u{E895}";
 /// Install, or an update coming in.
@@ -55,8 +53,6 @@ pub const REMOVE: &str = "\u{E74D}";
 pub const ADMIN: &str = "\u{EA18}";
 /// Polling: checking on a timer.
 pub const TIMER: &str = "\u{E916}";
-/// Cancel or close.
-pub const DISMISS: &str = "\u{E711}";
 pub const BACK: &str = "\u{E72B}";
 pub const FOLDER: &str = "\u{E8B7}";
 /// Pick a folder.
@@ -124,13 +120,16 @@ pub struct Ink {
 pub struct Painter {
     dc: HDC,
     font: HFONT,
-    size: u32,
+    /// The bitmap's edge.
+    cell: u32,
+    /// The glyph's em, centered in the cell.
+    em: u32,
 }
 
 impl Painter {
     /// `None` when neither icon font is installed: the menu then has no
     /// icons, where a substitute font would draw empty boxes.
-    pub fn new(size: u32) -> Option<Self> {
+    pub fn new(cell: u32, em: u32) -> Option<Self> {
         // SAFETY: a memory DC with no preconditions.
         let dc = unsafe { CreateCompatibleDC(None) };
         if dc.is_invalid() {
@@ -139,7 +138,8 @@ impl Painter {
         let mut painter = Self {
             dc,
             font: HFONT::default(),
-            size,
+            cell: cell.max(em),
+            em,
         };
         FAMILIES
             .into_iter()
@@ -149,7 +149,7 @@ impl Painter {
 
     /// Select `family` at this size; false if Windows gave another font.
     fn use_font(&mut self, family: &str) -> bool {
-        let Ok(height) = i32::try_from(self.size) else {
+        let Ok(height) = i32::try_from(self.em) else {
             return false;
         };
         let name = HSTRING::from(family);
@@ -198,7 +198,8 @@ impl Painter {
     /// `glyph` in `ink` on a transparent square. Menus want premultiplied
     /// alpha.
     pub fn paint(&self, glyph: &str, ink: Ink) -> Option<OwnedBitmap> {
-        let (bitmap, bits) = dib(self.size)?;
+        let (bitmap, bits) = dib(self.cell)?;
+        let inset = i32::try_from((self.cell - self.em) / 2).ok()?;
         let text: Vec<u16> = glyph.encode_utf16().collect();
         // SAFETY: the DC, the font in it and the bitmap are ours. The bitmap
         // leaves the DC before anything else uses it, and GdiFlush finishes
@@ -207,7 +208,7 @@ impl Painter {
             let previous = SelectObject(self.dc, bitmap.0.into());
             SetBkMode(self.dc, TRANSPARENT);
             SetTextColor(self.dc, COLORREF(0x00FF_FFFF));
-            let drawn = TextOutW(self.dc, 0, 0, &text).as_bool();
+            let drawn = TextOutW(self.dc, inset, inset, &text).as_bool();
             let _ = GdiFlush();
             SelectObject(self.dc, previous);
             drawn
@@ -215,10 +216,10 @@ impl Painter {
         if !drawn {
             return None;
         }
-        // SAFETY: `dib` made `size * size * 4` bytes at `bits`, they live as
+        // SAFETY: `dib` made `cell * cell * 4` bytes at `bits`, they live as
         // long as `bitmap`, and nothing else touches them.
         let pixels = unsafe {
-            std::slice::from_raw_parts_mut(bits.cast::<u8>(), (self.size as usize).pow(2) * 4)
+            std::slice::from_raw_parts_mut(bits.cast::<u8>(), (self.cell as usize).pow(2) * 4)
         };
         let (pixels, _) = pixels.as_chunks_mut::<4>();
         let scale = |a: u8, b: u8| -> u8 {
