@@ -1711,7 +1711,7 @@ impl SettingsView {
     }
 
     #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
-    fn render_add(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_add(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mono = Fonts::global(cx).mono.clone();
         let theme = *theme;
         let empty = self.games().is_empty();
@@ -1747,11 +1747,21 @@ impl SettingsView {
                         .flex_col()
                         .children(matches.into_iter().enumerate().map(|(index, exe)| {
                             let label: SharedString = format!("Add {exe}").into();
+                            let group: SharedString = format!("running-{index}").into();
+                            let focus = window
+                                .use_keyed_state(("running-focus", index), cx, |_, cx| {
+                                    cx.focus_handle().tab_stop(true)
+                                })
+                                .read(cx)
+                                .clone();
+                            let ringed =
+                                focus.is_focused(window) && window.last_input_was_keyboard();
                             div()
                                 .id(("running", index))
                                 .role(gpui::Role::Button)
                                 .aria_label(label)
-                                .tab_index(0)
+                                .group(group.clone())
+                                .track_focus(&focus)
                                 .flex()
                                 .items_center()
                                 .justify_between()
@@ -1762,14 +1772,9 @@ impl SettingsView {
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .cursor_pointer()
-                                // The plus takes the row's ink: it shows under
-                                // the pointer and with keyboard focus.
-                                .text_color(gpui::transparent_black())
-                                .hover(move |s| s.bg(theme.hover).text_color(theme.text))
+                                .hover(move |s| s.bg(theme.hover))
                                 .active(move |s| s.bg(theme.pressed))
-                                .focus_visible(move |s| {
-                                    s.border_color(theme.focus).text_color(theme.text)
-                                })
+                                .focus_visible(move |s| s.border_color(theme.focus))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -1780,7 +1785,14 @@ impl SettingsView {
                                         .text_color(theme.text)
                                         .child(exe.clone()),
                                 )
-                                .child(controls::icon(glyph::ADD, cx))
+                                // One plus per row is noise, so it shows under
+                                // the pointer and with keyboard focus.
+                                .child(
+                                    controls::icon(glyph::ADD, cx)
+                                        .text_color(theme.text)
+                                        .opacity(if ringed { 1. } else { 0. })
+                                        .group_hover(group, |s| s.opacity(1.)),
+                                )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.add_game(&exe, window, cx);
                                 }))
@@ -2582,7 +2594,7 @@ impl Render for SettingsView {
                 Some(game) => self.render_game(&game, &theme, cx),
                 None => controls::nothing(),
             },
-            Page::Add => self.render_add(&theme, cx),
+            Page::Add => self.render_add(&theme, window, cx),
             Page::Desktop => self.render_desktop(&theme, cx),
             Page::General => self.render_general(&theme, cx),
         };
