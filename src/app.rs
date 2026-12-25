@@ -509,7 +509,7 @@ impl Hub {
 /// Switch the config to polling, keeping the file's comments.
 fn set_polling(path: &Path, commands: &mpsc::Sender<Command>) {
     let Ok(mut config) = config::load_or_create(path) else {
-        log::warn!("event access removed, but the config does not parse; leaving it alone");
+        log::warn!("removed event access, but the config does not parse; leaving it alone");
         return;
     };
     config.general.detection = config::DetectionMode::Polling;

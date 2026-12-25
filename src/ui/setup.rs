@@ -898,11 +898,11 @@ impl SetupView {
     fn render_done(&self, theme: &Theme, cx: &App) -> Div {
         let (title, text) = match self.mode {
             Mode::Install => (
-                "Latch installed",
+                "Setup finished",
                 "Latch runs from the notification area. Open it to choose your games.",
             ),
             Mode::Uninstall => (
-                "Latch uninstalled",
+                "Uninstall finished",
                 "Latch deletes latch.exe when you close this window.",
             ),
         };

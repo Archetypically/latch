@@ -669,7 +669,7 @@ impl SettingsView {
                 log::warn!("settings: could not save the config: {e}");
                 self.set_problem(
                     field,
-                    format!("Not saved. {}", sentence(&e.to_string())),
+                    format!("Latch could not save. {}", sentence(&e.to_string())),
                     cx,
                 );
                 false
@@ -1899,7 +1899,7 @@ impl SettingsView {
                         d.child(
                             controls::secondary(
                                 format!(
-                                    "Removes {} from the list. The game itself stays installed.",
+                                    "Removes {} from the list. The game itself stays on your PC.",
                                     game.exe
                                 ),
                                 theme,
@@ -1960,7 +1960,7 @@ impl SettingsView {
                         if filter.is_empty() {
                             "No running apps to add. Start the game, then come back."
                         } else {
-                            "No running app matches. Press Enter to add it as typed."
+                            "No running app matches. Press Enter to add what you typed."
                         },
                         &theme,
                     )
@@ -2123,7 +2123,7 @@ impl SettingsView {
             .flex_col()
             .child(Self::page_title("Desktop", theme))
             .child(controls::secondary(
-                "Latch sets these when no configured game runs.",
+                "Latch sets these when no game in your list runs.",
                 theme,
             ))
             .child(div().h(px(8.)))

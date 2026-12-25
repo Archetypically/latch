@@ -142,7 +142,7 @@ impl Dimension for Hdr {
         for (key, remembered) in prior {
             if !targets.iter().any(|t| t.key == *key) {
                 log::debug!(
-                    "HDR: {} no longer connected; not restoring it",
+                    "HDR: lost the display {}; not restoring it",
                     remembered.name
                 );
             }
@@ -301,7 +301,7 @@ fn write(target: &ffi::Target, want: bool) -> Result<ffi::WriteOutcome, Dimensio
     })?;
     if outcome == ffi::WriteOutcome::NotSupported {
         log::debug!(
-            "HDR: {} rejected the switch as unsupported; skipping it",
+            "HDR: {} does not support the switch; skipping it",
             target.name
         );
     }

@@ -92,9 +92,9 @@ impl Sonar {
         if let Some(index) = index {
             return Ok(presets.swap_remove(index));
         }
-        log::warn!("Sonar: no Game preset named {name:?}");
+        log::warn!("Sonar: GG has no Game preset {name:?}");
         Err(DimensionError::new(format!(
-            "Sonar has no Game preset named \"{name}\"."
+            "Sonar has no Game preset \"{name}\"."
         )))
     }
 
@@ -114,7 +114,7 @@ impl Sonar {
         }
         let name = self.names.get(&selected.id).cloned().unwrap_or_else(|| {
             log::warn!(
-                "Sonar: selected Game preset {} has no known name",
+                "Sonar: GG selected Game preset {}, which has no known name",
                 selected.id
             );
             "Unknown preset".to_owned()
@@ -128,14 +128,17 @@ impl Sonar {
     /// Select `target` unless it already is, then verify by reading back.
     fn switch_to(&mut self, target: &Preset, current: &Preset) -> Result<(), DimensionError> {
         if current.id == target.id {
-            log::debug!("Sonar: {:?} already selected", target.name);
+            log::debug!("Sonar: GG already uses {:?}", target.name);
             return Ok(());
         }
         log::debug!("Sonar: {:?} → {:?}", current.name, target.name);
         self.client.select(target)?;
         let mut now = self.client.selected_game()?;
         if now.id != target.id {
-            log::debug!("Sonar: {:?} not selected yet; retrying", target.name);
+            log::debug!(
+                "Sonar: GG has not switched to {:?} yet; retrying",
+                target.name
+            );
             thread::sleep(VERIFY_RETRY_DELAY);
             now = self.client.selected_game()?;
         }
@@ -159,7 +162,7 @@ impl Dimension for Sonar {
     fn engage(&mut self, profile: &Profile) -> Result<DimensionState, DimensionError> {
         let Some(name) = profile.sonar_preset.as_deref() else {
             return Err(DimensionError::new(format!(
-                "{} has no Sonar preset set.",
+                "{} has no Sonar preset.",
                 profile.name
             )));
         };

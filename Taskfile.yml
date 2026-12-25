@@ -25,7 +25,7 @@ tasks:
       - task: build:dev
 
   deps:
-    desc: Install the pinned Rust toolchain and the site's dev tools
+    desc: Install the Rust toolchain and the site's dev tools
     cmds:
       - task: deps:rust
       - task: deps:site

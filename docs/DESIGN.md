@@ -22,8 +22,8 @@ state.
 - **Engaged:** the block sits in the crook, one unit clear of the frame, in
   the accent.
 - **Attention:** a dimension failed or the config has an error. The block sits
-  in the crook in the mark's attention red with its top-right corner notched
-  out (3 units), whether or not a game runs. The notch carries the state
+  in the crook in the mark's attention red with a 3-unit notch in its
+  top-right corner, whether or not a game runs. The notch carries the state
   without color. The tray has one attention state, and in the flyout and the
   settings window the headline already names the engaged game.
 
@@ -89,7 +89,7 @@ Rules:
   get 14.
 - Icons center in a 16 px cell, so labels line up. Leave a gap of 6 px in
   buttons and 12 px in rows.
-- An icon takes its label's ink, disabled included. No icon takes brass.
+- An icon takes its label's ink, also while disabled. No icon takes brass.
 - An action that flips shows what a click does, like its label: Pause, then
   Resume; the sun to turn HDR on, the small sun to turn it off.
 - Setting values have none: the options of a segmented control, dropdown
@@ -135,9 +135,9 @@ and never acts as a button or a state.
 - Arrivals: the flyout fades in and travels 6 px out of the taskbar edge over
   160 ms, `cubic-bezier(0.23, 1, 0.32, 1)`. Closing takes no time.
 - Switches: the knob slides on a critically damped spring (0.15 s response,
-  about 150 ms, no bounce), only when the user flips it. Held, the knob
-  follows the pointer 1:1 and widens 4 px; released, it springs to the
-  nearer side.
+  about 150 ms, no bounce), only when the user flips it. While you hold it,
+  the knob follows the pointer 1:1 and widens 4 px; when you let go, it
+  springs to the nearer side.
 - Segmented controls: the selection fill slides to the clicked option on
   the switch's spring. Keys move it at once.
 - Setup: page content arrives in up to three parts, 240 ms each, 70 ms apart,
@@ -153,10 +153,13 @@ and never acts as a button or a state.
 ## Words
 
 Write in E-Prime: no form of "to be" (is, are, was, were, be, been, being, am,
-or a contraction of one). Say who or what acts instead: "Latch found no
-SteelSeries GG on this PC", not "SteelSeries GG is not installed". This covers
-the app, setup, the log, `--help`, the website, the README and these docs.
-Quotes keep their speaker's words.
+or a contraction of one). Use the active voice too, and say who or what acts:
+"Latch found no SteelSeries GG on this PC", not "SteelSeries GG is not
+installed"; "Latch creates the file on first run", not "a file created on
+first run". Plain adjectives can stay, as in "the installed copy", and so can
+the state words Engaged, Released, Paused, Saved and Copied. This covers the
+app, setup, the log, `--help`, the website, the README and these docs. Quotes
+keep their speaker's words.
 
 Follow Evan's unslop rules (`Archetypically/skills`) too: plain words,
 sentence case, no em dashes, no hype. Name the mechanism: "Turns HDR on when

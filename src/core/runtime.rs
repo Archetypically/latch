@@ -85,7 +85,7 @@ impl ConfigStore {
                 if config == self.good {
                     return false;
                 }
-                log::info!("config reloaded: {} games", config.games.len());
+                log::info!("reloaded the config: {} games", config.games.len());
                 self.good = config;
                 true
             }
@@ -510,7 +510,7 @@ impl Runtime {
                 .is_some_and(|at| at.elapsed() < RESTART_GUARD)
             {
                 log::info!(
-                    "{}: compatibility restart skipped, one ran recently",
+                    "{}: skipping the compatibility restart, one ran recently",
                     game.key
                 );
                 continue;
@@ -524,7 +524,10 @@ impl Runtime {
                 continue;
             }
             let Some(path) = game.path.clone() else {
-                log::warn!("{}: compatibility restart skipped, no exe path", game.key);
+                log::warn!(
+                    "{}: skipping the compatibility restart, no exe path",
+                    game.key
+                );
                 continue;
             };
             log::info!("{}: compatibility restart (pid {})", game.key, game.pid);

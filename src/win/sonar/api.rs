@@ -182,9 +182,9 @@ impl Client {
                     CallError::Unreachable => {
                         DimensionError::new("SteelSeries GG has not started.")
                     }
-                    CallError::Status(_) | CallError::Garbled => {
-                        DimensionError::new("SteelSeries GG did not answer as expected.")
-                    }
+                    CallError::Status(_) | CallError::Garbled => DimensionError::new(
+                        "SteelSeries GG sent an answer Latch does not understand.",
+                    ),
                 }
             })?;
 
@@ -199,7 +199,7 @@ impl Client {
             sonar.is_running
         );
         if sonar.is_enabled == Some(false) {
-            return Err(DimensionError::new("GG has Sonar turned off."));
+            return Err(DimensionError::new("Turn on Sonar in GG to use it."));
         }
         let address = sonar
             .metadata

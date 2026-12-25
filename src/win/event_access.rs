@@ -205,7 +205,7 @@ pub fn run_step(step: AccessStep) -> Outcome {
     // SAFETY: every string in `info` outlives the call.
     if let Err(e) = unsafe { ShellExecuteExW(&raw mut info) } {
         if e.code() == ERROR_CANCELLED.to_hresult() {
-            log::info!("event access: admin prompt declined");
+            log::info!("event access: Windows got no admin approval");
             return Outcome::Cancelled;
         }
         return Outcome::Failed(format!(
@@ -496,7 +496,7 @@ fn write_aces(guid: &GUID, aces: &[Ace]) -> Result<(), String> {
     if query_aces(guid)? == aces {
         Ok(())
     } else {
-        Err("the DACL did not read back as written".to_owned())
+        Err("the DACL read back different rules".to_owned())
     }
 }
 

@@ -80,7 +80,7 @@ pub fn register_on_first_launch() {
 
     if !first_run_done() {
         match write_entry(&exe) {
-            Ok(()) => log::info!("autostart: enabled on first launch"),
+            Ok(()) => log::info!("autostart: added the entry on first launch"),
             Err(e) => log::warn!("autostart: {e}"),
         }
         mark_first_run_done();

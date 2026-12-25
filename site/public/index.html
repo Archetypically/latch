@@ -28,14 +28,14 @@
     <meta property="og:title" content="Latch: per-game HDR and Sonar presets for Windows" />
     <meta
       property="og:description"
-      content="A small Windows tray app. HDR on and your Sonar preset switched when a game starts, both put back when it quits."
+      content="A small Windows tray app that turns HDR on and switches your Sonar preset when a game starts, then puts both back when it quits."
     />
     <meta property="og:image" content="https://latch.evanlee.engineer/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="The Latch mark, an L with a brass square seated in its corner, beside the words: turns HDR on when your game starts."
+      content="The Latch mark, an L with a brass square in its corner, beside the words: turns HDR on when your game starts."
     />
     <meta name="twitter:card" content="summary_large_image" />
 
@@ -141,7 +141,7 @@
       </section>
 
       <section class="section container" id="how" aria-labelledby="how-title">
-        <h2 id="how-title">Two settings, changed per game</h2>
+        <h2 id="how-title">Two settings that change per game</h2>
         <table class="changes">
           <thead>
             <tr>
@@ -206,7 +206,7 @@
               </svg>
             </div>
             <h3>Idle</h3>
-            <p>No configured game runs.</p>
+            <p>No game in your list runs.</p>
           </li>
           <li class="is-engaged">
             <div class="state-marks" aria-hidden="true">
@@ -242,7 +242,7 @@
 
       <section class="section container split config" id="config" aria-labelledby="config-title">
         <div class="config-copy">
-          <h2 id="config-title">One TOML file, applied on save</h2>
+          <h2 id="config-title">One TOML file that applies on save</h2>
           <p>
             Latch writes a commented example on first run. Saved edits apply without a restart. After a broken edit,
             Latch keeps the last good config and the tray menu says so.
@@ -341,7 +341,7 @@ sonar_preset = "Overwatch"
           </svg>
           <span>Latch</span>
         </a>
-        <p>Written in Rust by Evan Lee. Licensed MIT or Apache-2.0.</p>
+        <p>Evan Lee wrote Latch in Rust. MIT or Apache-2.0 license.</p>
         <nav class="footer-links" aria-label="Project">
           <a href="https://github.com/Archetypically/latch">Source</a>
           <a href="https://github.com/Archetypically/latch/releases">Releases</a>

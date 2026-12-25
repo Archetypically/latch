@@ -1,14 +1,14 @@
 # Latch spec
 
-Latch, a small Windows tray app written in Rust, engages per-game settings
-when a game starts and releases them when it ends.
+Latch, a small Rust app for the Windows tray, engages per-game settings when a
+game starts and releases them when it ends.
 
 Latch serves one user. Its scope stays small and its finish does not. It
-should feel well designed and never kitschy: no RGB glow, no noise.
+should feel careful and never kitschy: no RGB glow, no noise.
 
 ## What it does today
 
-Two dimensions, both driven by which game process runs:
+Two dimensions. The running game process decides both:
 
 1. **HDR.** Turn Windows HDR on when a configured game starts, off when it
    ends. First game: Overwatch (`Overwatch.exe`).
@@ -24,11 +24,11 @@ Adding a dimension means adding one module and one optional config field.
 
 ## Behavior
 
-- Detect games by event when allowed, by polling otherwise; see "Game
-  detection" below. Match configured executable names, case-insensitive. No
-  WMI, no service. Admin rights only for the one-time event access step.
+- Detect games by event when Windows allows it, by polling otherwise; see
+  "Game detection" below. Match configured executable names, case-insensitive.
+  No WMI, no service. Admin rights only for the one-time event access step.
 - On game start: engage each configured dimension. On game end: release each
-  one back to the desktop defaults named in config.
+  one back to the desktop defaults in the config.
 - If two configured games run at once, the most recently started wins. When it
   ends, fall back to the other if it still runs, else desktop defaults.
 - Focus changes do nothing. Only start and end matter. Alt-tabbing to Discord
@@ -38,15 +38,16 @@ Adding a dimension means adding one module and one optional config field.
   display gone), log it, show it in the tray menu, keep the others working.
   Never crash on a dimension failure.
 - Compatibility restart (per game, opt-in in config, default off): some games
-  only expose HDR options if they launch with HDR already on. When enabled and
-  HDR starts off, kill the game process on first sight, enable HDR, relaunch
+  only expose HDR options if they launch with HDR already on. With the option
+  on and HDR off, kill the game process on first sight, enable HDR, relaunch
   it from its original path. Guard against loops: at most once per game per 10
-  minutes. Overwatch may not need this; leave it off there until proven.
+  minutes. Overwatch may not need this; leave it off there until a test shows
+  otherwise.
 
 ## Game detection
 
-Two modes, picked in Settings > General > Game detection, stored as
-`general.detection`:
+Two modes. You pick one in Settings > General > Game detection, and Latch
+stores it as `general.detection`:
 
 - **Event-driven, faster** (`"events"`, the default): Latch hears about a
   game the moment it starts and the moment it exits.
@@ -82,7 +83,7 @@ as soon as they work.
 - **Resync.** One process-list read, never on a timer, when:
   - the session starts or restarts, which catches games already running
     when Latch starts;
-  - the configured exes change, which catches a game added while it runs;
+  - the configured exes change, which catches a game you add while it runs;
   - the session reports lost events. Latch reads the session's `EventsLost`
     and `RealTimeBuffersLost` counters every 5 s, which reads a counter and
     scans no processes.
@@ -90,8 +91,8 @@ as soon as they work.
   error), poll until it returns and reconnect after 1, 2, 5, 10, then every 30
   s, then resync. If Windows refuses access on reconnect, stay on polling.
 - **Orphans.** ETW sessions outlive the process that started them. On start,
-  stop a session left with Latch's name (a crash) and start a fresh one.
-  Stop the session on every exit, before the release finishes.
+  stop any session that still has Latch's name (after a crash) and start a
+  fresh one. Stop the session on every exit, before the release finishes.
 - **PID reuse.** Track games by PID and create time. A held handle keeps the
   PID from going to another process; a stop event removes only the entry whose
   create time matches; a resync replaces an entry whose start time differs.
@@ -99,16 +100,16 @@ as soon as they work.
   and retry every 30 s.
 - **Housekeeping.** The runtime still wakes every `poll_ms` to check the
   config file and refresh dimension state. It reads no process list then.
-- **Compatibility restart.** The runtime sees a game found by event within 5 s
-  of its start; that sets the "just started" window, in place of polling's two
-  intervals.
+- **Compatibility restart.** The runtime sees a game that an event found
+  within 5 s of its start; that sets the "just started" window, in place of
+  polling's two intervals.
 
 ### Event access (the one-time admin step)
 
 Windows lets only elevated administrators, members of the built-in
 **Performance Log Users** group (`S-1-5-32-559`), service accounts, and
-accounts granted rights through `EventAccessControl` start an ETW session
-and enable a provider. Latch runs unelevated, so it needs one admin step.
+accounts with rights from `EventAccessControl` start an ETW session and enable
+a provider. Latch runs unelevated, so it needs one admin step.
 
 - **The narrow grant (first choice).** `EventAccessControl`
   (`EventSecurityAddDACL`) adds an allow rule for the user's own SID on two
@@ -125,17 +126,16 @@ and enable a provider. Latch runs unelevated, so it needs one admin step.
   default rules, and an explicit entry replaces them. So the elevated step
   reads each GUID's rules before and after (`EventAccessQuery`) and requires
   every earlier rule to remain, plus the new one. If not, it puts things back
-  (`EventAccessRemove` when the GUID had no entry before, else the earlier
-  rules written back) and reports failure.
+  (`EventAccessRemove` when the GUID had no entry before, else it writes the
+  earlier rules back) and reports failure.
 - **The group (fallback).** If Windows still refuses the session after the
   narrow grant, Settings says which call Windows refused (`StartTrace`,
   `EnableTraceEx2` or `OpenTrace`) and offers the group instead: one more
-  admin step, `NetLocalGroupAddMembers` on the group found by its well-known
-  SID (Windows localizes the names). A sign-in's token gets its groups at
-  sign-in, so it works from the next sign-in; until then Latch polls and
-  Settings says "Sign out of Windows and back in to switch." The note says
-  that membership also lets other apps the user runs read Windows performance
-  traces.
+  admin step, `NetLocalGroupAddMembers` on the group with this well-known SID
+  (Windows localizes the names). A sign-in's token gets its groups at sign-in,
+  so it works from the next sign-in; until then Latch polls and Settings says
+  "Sign out of Windows and back in to switch." The note says that membership
+  also lets other apps the user runs read Windows performance traces.
 - **The ask.** The first time Latch runs in event mode without access, it
   opens Settings at General, once ever (`HKCU\Software\Latch`,
   `EventAccessAsked`). The note says what the step does and what happens
@@ -155,8 +155,8 @@ and enable a provider. Latch runs unelevated, so it needs one admin step.
   `SetNamedSecurityInfoW` with `SE_WMIGUID_OBJECT`, only under the object name
   whose rules match `EventAccessQuery`'s), leave Performance Log Users, then
   switch to `detection = "polling"`. Uninstall offers the same step.
-- **Declined or failed.** Latch keeps polling; Settings shows why and offers
-  the step again. Latch never asks again unprompted.
+- **If you decline, or it fails.** Latch keeps polling; Settings shows why and
+  offers the step again. Latch never raises it again by itself.
 - Latch shows no other UAC prompts, and shows these only when the user presses
   the button. No service.
 
@@ -198,12 +198,12 @@ and can change in any GG update; code defensively and fail soft.
    `isEnabled` / `isReady` / `isRunning`; read `metadata.webServerAddress`
    (e.g. `http://127.0.0.1:52xxx`). The port changes on every GG start.
 3. On the Sonar server: `GET /configs` lists audio configs (presets) per
-   channel. Select one with `PUT /configs/{configId}/select` (no body;
-   verified live against GG in August 2026 by the reference library below).
-   `GET /configs/selected` returns the currently selected config per channel
-   and gives a cheap way to verify a switch. Channel ids include `master`,
-   `game`, `chatRender`, `media`, `aux`, `chatCapture`. Latch only touches the
-   `game` channel.
+   channel. Select one with `PUT /configs/{configId}/select` (no body; the
+   reference library below verified it live against GG in August 2026).
+   `GET /configs/selected` returns the currently selected config per channel and
+   gives a cheap way to verify a switch. Channel ids include `master`, `game`,
+   `chatRender`, `media`, `aux`, `chatCapture`. Latch only touches the `game`
+   channel.
 4. `GET /configs` returns over 1 MB, because every preset embeds its full EQ
    twice. Fetch it only when resolving a preset name to an id, read only the
    header fields (id, name, channel), and never poll it. Verify state through
@@ -255,7 +255,7 @@ you remove in settings.
 
 Most use of Latch happens in the tray, so design it with care.
 
-- **Icon:** drawn for Latch, not a stock glyph. It shows state at a glance:
+- **Icon:** its own drawing, not a stock glyph. It shows state at a glance:
   idle, engaged (Latch holds a game's profile), attention (a dimension
   failed). Subtle differences, legible at 16px, correct in light and dark
   taskbars.
@@ -268,17 +268,17 @@ Most use of Latch happens in the tray, so design it with care.
 - **Toasts:** one quiet toast per engage/release naming what changed
   ("Overwatch: HDR on, Sonar: Overwatch"). No sounds. Never steal focus. The
   config can turn toasts off.
-- **Settings window:** only if config editing proves painful. If built, same
-  design bar. Do not build it in v1.
+- **Settings window:** only if config editing proves painful. If you build it,
+  hold the same design bar. Do not build it in v1.
 - **Autostart:** register in `HKCU\...\Run` on first launch, toggleable from
   the menu. Standard user only. No service, no UAC, ever.
 
 ## Self-update and releases
 
-- GitHub Actions builds on every merge to `main`: `cargo build --release`
-  for `x86_64-pc-windows-msvc`, then publishes a GitHub Release with the
-  unsigned `latch.exe` attached. Version from `Cargo.toml`, bumped by the
-  release workflow or by hand; the workflow tags it.
+- GitHub Actions builds on every merge to `main`: `cargo build --release` for
+  `x86_64-pc-windows-msvc`, then publishes a GitHub Release with the unsigned
+  `latch.exe`. The version comes from `Cargo.toml`; the release workflow or a
+  person bumps it, and the workflow tags it.
 - Personal use does not need a signature. SmartScreen may warn on the first
   run of a new build. Expect no other friction.
 - The app checks GitHub Releases once a day (and on demand from the menu).
@@ -329,8 +329,8 @@ One exe serves both ways of running Latch; CI builds nothing else.
   checks rustfmt, clippy and the site; `task style:fix` fixes what it can;
   `task test`, `task build`, `task run`, `task smoke`, `task site:serve`. CI
   runs the same tasks. `task smoke` runs the built exe on a real desktop.
-- Single binary, no installer. Logs to `%LOCALAPPDATA%\Latch\latch.log`,
-  rotated at 1 MB. Log every engage, release, failure, and update.
+- Single binary, no installer. Logs to `%LOCALAPPDATA%\Latch\latch.log`, with
+  a new file at 1 MB. Log every engage, release, failure, and update.
 - Tests: config parsing and validation, game/profile resolution, the
   two-games-running fallback, version comparison for updates. Hardware
   dimensions sit behind traits with fakes in tests.
@@ -348,7 +348,7 @@ One exe serves both ways of running Latch; CI builds nothing else.
    config: last good config stays active, menu says so.
 5. Merge a Dependabot PR: release publishes, and within a day the running
    app has updated itself and restarted cleanly.
-6. The tray icon and menu look designed, in light and dark mode, at 100% and
+6. The tray icon and menu look finished, in light and dark mode, at 100% and
    150% scaling. Screenshots in the README prove it.
 7. With event access, HDR turns on within about a tenth of a second of
    Overwatch starting and restores the moment it exits. Without it, Latch

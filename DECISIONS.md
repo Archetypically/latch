@@ -1,21 +1,21 @@
 # Decisions for review
 
 Each entry says what I chose, why in one line, and what I'd change if you
-disagree. Built overnight Thursday, December 17th into Friday, December 18th,
-2026.
+disagree. I built this overnight, Thursday, December 17th into Friday,
+December 18th, 2026.
 
 ## Git and build
 
-- **Branch.** All work sits on `develop`, pushed after each milestone. Pushing
-  to `develop` worked; nothing went to `main`. If you disagree: nothing to
-  change.
+- **Branch.** All work sits on `develop`, and I pushed after each milestone.
+  Pushing to `develop` worked; nothing went to `main`. If you disagree:
+  nothing to change.
 - **Syncing with the new spec.** Your other agent moved `main` to `98d2d24`
   (pinned Sonar route and 24H2 HDR constants) after I cut `develop`. `develop`
   had no commits yet, so I fast-forwarded it to `98d2d24`: no merge commit, no
   rebase. If you disagree: nothing to change.
-- **Toolchain pinned to Rust 1.100.1** (`rust-toolchain.toml`). gpui 0.3's
-  macros use `str::trim_prefix`, which 1.97 rejects. If you disagree: no older
-  toolchain builds gpui 0.3.
+- **`rust-toolchain.toml` pins Rust 1.100.1.** gpui 0.3's macros use
+  `str::trim_prefix`, which 1.97 rejects. If you disagree: no older toolchain
+  builds gpui 0.3.
 - **How I checked Windows code on Linux.** `cargo clippy --target
   x86_64-pc-windows-msvc -- -D warnings` type-checks and lints everything
   without linking. I did not set up cargo-xwin: it downloads the MSVC CRT and
@@ -24,13 +24,13 @@ disagree. Built overnight Thursday, December 17th into Friday, December 18th,
   Windows anyway. The real `cargo build --release` runs in GitHub Actions on
   `windows-latest` (see CI below). If you disagree: run `cargo xwin` locally
   after accepting the license, with `GPUI_SHADERS_DIR` set.
-- **Clippy pedantic** runs on top of `-D warnings`, with four noisy lints
-  allowed in `Cargo.toml`. It caught real mistakes during the build. If you
-  disagree: delete the `[lints.clippy]` pedantic line.
+- **Clippy pedantic** runs on top of `-D warnings`, and `Cargo.toml` allows
+  four noisy lints. It caught real mistakes during the build. If you disagree:
+  delete the `[lints.clippy]` pedantic line.
 
 ## Overrides of SPEC.md (your instructions win)
 
-- **Settings window built** with gpui, although SPEC.md says no GUI in v1.
+- **I built a settings window** with gpui, although SPEC.md says no GUI in v1.
 - **No tests** while iterating, although SPEC.md lists required tests. CI
   still runs `cargo test`, ready for the first tests.
 - **Website in `site/`**, which SPEC.md does not mention.
@@ -50,11 +50,11 @@ disagree. Built overnight Thursday, December 17th into Friday, December 18th,
   so neither loop ever waits on the other. Left-click opens a gpui flyout;
   right-click opens the native menu. If you disagree: gpui 0.3 cannot draw a
   tray by itself.
-- **gpui quits only when told.** gpui 0.3 quits when its last window closes;
-  Latch sets `QuitMode::Explicit`, so closing settings or the flyout leaves it
-  running. Every quit path (menu, flyout, sign-out, `on_app_quit`) goes through
-  one `Releaser` that stops the runtime, releases HDR and Sonar, and removes
-  the tray icon, exactly once.
+- **gpui quits only when Latch says so.** gpui 0.3 quits when its last window
+  closes; Latch sets `QuitMode::Explicit`, so closing settings or the flyout
+  leaves it running. Every quit path (menu, flyout, sign-out, `on_app_quit`)
+  goes through one `Releaser` that stops the runtime, releases HDR and Sonar,
+  and removes the tray icon, exactly once.
 - **Runtime thread.** One thread polls processes every `poll_ms` (clamped to
   1 to 2 s) and owns the dimensions, so a slow GG never stalls the UI. The UI
   only sends `Command`s and receives `Snapshot`s.
@@ -85,8 +85,8 @@ disagree. Built overnight Thursday, December 17th into Friday, December 18th,
 ## HDR
 
 - **24H2 split API on build 26100+, legacy advanced color below.** Constants
-  and sizes come from SPEC, checked against mingw-w64 `wingdi.h`, with
-  compile-time size asserts.
+  and sizes come from SPEC. I checked them against mingw-w64 `wingdi.h` and
+  added compile-time size asserts.
 - **Legacy path skips displays with `wideColorEnforced`.** Before 24H2 Windows
   also sets the advanced-color bits for SDR displays using Auto Color
   Management, and SPEC forbids touching WCG. Cost: an HDR monitor running SDR
@@ -116,22 +116,21 @@ disagree. Built overnight Thursday, December 17th into Friday, December 18th,
   gives a connect 2 s and a whole call 5 s.
 - **Any failed call drops the cached address**, resolves once and retries
   once (SPEC point 5).
-- **A missing preset gives an error, never a guess:**
-  `Sonar has no Game preset named "X".` Exact match first, then
-  case-insensitive.
+- **A missing preset gives an error, never a guess:** `Sonar has no Game
+  preset "X".` Exact match first, then case-insensitive.
 
 ## Tray and icon
 
-- **The mark:** replaced on December 21st by the Corner mark; see "The Corner
-  mark" below. (Before, a keeper bracket and a sliding bolt.) Hinted to whole
-  pixels at 16, 20, 24 and 32 px; the site and the settings window use the
-  same geometry.
+- **The mark:** the Corner mark replaced it on December 21st; see "The Corner
+  mark" below. (Before, a keeper bracket and a sliding bolt.) It snaps to
+  whole pixels at 16, 20, 24 and 32 px; the site and the settings window use
+  the same geometry.
 - **Numeric icon id, not a GUID**, because a GUID ties the icon to the exe
   path, which self-update keeps but a moved exe would not. If Windows loses
   the icon's taskbar position across restarts, switch to a GUID.
 - **Straight alpha** in the icon bitmap. If you see dark fringes, premultiply.
-- **Dark menus** use undocumented uxtheme ordinals 135, 104 and 136, looked up
-  by ordinal and harmless if missing.
+- **Dark menus** use undocumented uxtheme ordinals 135, 104 and 136. Latch
+  looks them up by ordinal and does without them if Windows drops them.
 - **Hidden tool window, not message-only**, because message-only windows
   miss the TaskbarCreated and theme broadcasts.
 - A throwaway script rendered `assets/latch.ico`. It mirrors `small_app_svg`
@@ -170,22 +169,23 @@ disagree. Built overnight Thursday, December 17th into Friday, December 18th,
   manual install waits and tries again every 10 minutes, so HDR never flips
   mid-game. The tray menu reads "Update X waits for the game to close".
 - **Release workflow versions itself.** A merge to `main` releases
-  Cargo.toml's version if untagged; otherwise the highest `vX.Y.Z` tag plus
-  one patch. The bump lives only in the runner; it commits nothing to `main`.
-  So a Dependabot merge publishes. If you disagree: require a hand bump and
-  fail the release instead.
+  Cargo.toml's version if it has no tag yet; otherwise the highest `vX.Y.Z`
+  tag plus one patch. The bump lives only in the runner; it commits nothing to
+  `main`. So a Dependabot merge publishes. If you disagree: require a hand
+  bump and fail the release instead.
 - **Autostart** registers once on first launch (`HKCU\Software\Latch
   FirstRunDone`); turning it off sticks. Latch updates a stale Run entry only
   if it points at a file named `latch.exe`.
 
 ## Website (`site/`)
 
-- **Locked to DESIGN.md**, Hallmark stamp in `styles.css`. The hero shows a
-  simulated tray flyout with a switch that "starts Overwatch" and drops the
-  block into the mark, labelled as a simulation; it works without scripts and
-  under reduced motion.
+- **The site follows DESIGN.md**, with the Hallmark stamp in `styles.css`. The
+  hero shows a simulated tray flyout with a switch that "starts Overwatch" and
+  drops the block into the mark. A caption calls it a simulation; it works
+  without scripts and under reduced motion.
 - **No tracking, strict CSP, no third-party requests.** `wrangler.toml`
-  mirrors smolcast (`pages_build_output_dir = "public"`). Not deployed.
+  mirrors smolcast (`pages_build_output_dir = "public"`). I have not deployed
+  it.
 - **Focus rings measure 2 px**, not DESIGN.md's 1 px, for visibility.
 - **Download links to `releases/latest`**, not straight to `latch.exe`.
 - **`og.png` uses Inter Display** because Linux has no Segoe.
@@ -194,15 +194,15 @@ disagree. Built overnight Thursday, December 17th into Friday, December 18th,
 
 You asked whether the first pass used your four skills. The answer per skill,
 then what the second pass changed. Full per-folder ledgers, including every
-skill judged not applicable and why: `docs/skills-ledger-app.md` and
+skill that does not apply and why: `docs/skills-ledger-app.md` and
 `docs/skills-ledger-site.md`.
 
 | Skill | First pass | Second pass |
 | --- | --- | --- |
-| Hallmark | **Site only.** Its Floor and sloplint ran; I skipped the finish review and did not apply it to the app. | Site: Floor and gates re-run (0 FAIL, 0 WARN), hero and finish reviews done. App: its craft, states, microinteractions and dark-mode references used as checklists. |
-| unslop | **Loosely.** DESIGN.md points to it and briefs said to use it; nobody recorded a word-by-word audit. | Every user-facing string in the app, tray, toasts, errors and site audited and fixed. |
-| Jakub Krehel | **Loosely.** Briefs named it; nobody recorded an audit, and some skills (state-machine, break, viewport-audit) went unread. | All 17 folders read and applied to both app and site. |
-| Emil Kowalski | **No.** The brief pointed at his README and cheatsheets, not `skills/*`, so nobody read the skills themselves. | All 23 folders read and applied to both, with a dedicated motion pass on the app. |
+| Hallmark | **Site only.** Its Floor and sloplint ran; I skipped the finish review and did not apply it to the app. | Site: I re-ran the Floor and gates (0 FAIL, 0 WARN) and did the hero and finish reviews. App: I used its craft, states, microinteractions and dark-mode references as checklists. |
+| unslop | **Loosely.** DESIGN.md points to it and briefs said to use it; nobody recorded a word-by-word audit. | I audited and fixed every user-facing string in the app, tray, toasts, errors and site. |
+| Jakub Krehel | **Loosely.** Briefs named it; nobody recorded an audit, and some skills (state-machine, break, viewport-audit) went unread. | I read all 17 folders and applied them to both app and site. |
+| Emil Kowalski | **No.** The brief pointed at his README and cheatsheets, not `skills/*`, so nobody read the skills themselves. | I read all 23 folders and applied them to both, with a dedicated motion pass on the app. |
 
 ### What each changed
 
@@ -210,10 +210,10 @@ skill judged not applicable and why: `docs/skills-ledger-app.md` and
   ease-out, content fade plus 6 px travel). Switches slide on a critically
   damped spring, only when you toggle them, and can reverse mid-slide. A
   release mid-throw turns the bolt around from its current place instead of
-  jumping. Dropdowns fade and drop 4 px when opened by pointer, instantly from
-  the keyboard. Nothing animates on hover, on close or on a config reload.
-  Rejected as decoration: a sliding segmented indicator, crossfades on value
-  changes, row staggers.
+  jumping. Dropdowns fade and drop 4 px when you open them by pointer, and
+  appear at once from the keyboard. Nothing animates on hover, on close or on
+  a config reload. I rejected these as decoration: a sliding segmented
+  indicator, crossfades on value changes, row staggers.
 - **Emil, site:** reduced motion now removes only movement and keeps the
   fades. No controls appear late or shift on load. One press scale (0.96)
   everywhere.
@@ -232,7 +232,7 @@ skill judged not applicable and why: `docs/skills-ledger-app.md` and
   number; tooltip "Click for details."; no parentheses in menu labels.
 - **Hallmark:** drove the site's finish fixes and the app's state inventory.
 
-### Web rules translated to gpui
+### Web rules in gpui
 
 `prefers-reduced-motion` → Windows "Animation effects" via gpui's
 reduce-motion flag. `:focus-visible` → gpui focus rings on a transparent
@@ -252,13 +252,13 @@ relative offsets for every animation.
 - **Fades under reduced motion:** gpui's flag skips the whole animation, so
   reduced motion also drops the 120 to 160 ms fades that Emil would keep.
 
-### Rules not followed, for your call
+### Rules I did not follow, for your call
 
-- **Release vs throw: decided (Evan, Friday, December 18th).** Release now
-  takes 150 ms against the 180 ms throw, per Emil's "exits faster". DESIGN.md,
+- **Release vs throw: Evan decided, Friday, December 18th.** Release now takes
+  150 ms against the 180 ms throw, per Emil's "exits faster". DESIGN.md,
   `theme.rs` and `tokens.css` match.
-- **Flyout 160 ms and switch spring (about 150 ms): accepted (Evan).**
-  DESIGN.md now names both instead of capping everything at 120 ms.
+- **Evan accepted flyout 160 ms and switch spring (about 150 ms).** DESIGN.md
+  now names both instead of capping everything at 120 ms.
 - **Field and quiet-button borders stay about 1.6:1 for now (Evan).** Jakub
   asks for 3:1; Evan will judge on his own screen. To raise: lift the 16%
   border token in `theme.rs`.
@@ -277,7 +277,7 @@ A separate Opus reviewer for each surface found 16 issues; I fixed all but
 one. The serious ones: the site's theme switch injected a `<style>` that its
 own CSP blocks; config errors had lost their reason; the "Add game" hint never
 cleared; the site's SVG mark would render black under the page CSP; the hero
-flyout overflowed at 320 px. Not acted on: if `app.js` fails to load, the
+flyout overflowed at 320 px. I left one alone: if `app.js` fails to load, the
 theme and Copy buttons show but do nothing (making them appear late would
 bring back the layout shift).
 
@@ -325,23 +325,23 @@ SPEC.md "Game detection" holds the full design. The calls I made inside that:
 - **100 ms flush timer** (`EVENT_TRACE_USE_MS_FLUSH_TIMER`). The default
   real-time flush takes 1 s, no better than polling. If you disagree: raise
   `FLUSH_MS` in `src/win/events.rs` to cut wakeups.
-- **Payload read by name through TDH**, with the pid's fixed first field and
-  `QueryFullProcessImageNameW` as fallbacks.
+- **Latch reads the payload by name through TDH**, with the pid's fixed first
+  field and `QueryFullProcessImageNameW` as fallbacks.
 - **Housekeeping tick stays at `poll_ms`** in event mode, for config reloads
   and dimension refresh. It reads no process list.
 - **Taskfile.** `task up` installs the pinned toolchain (from
-  `rust-toolchain.toml`), fetches crates, installs the site's tools (skipped
-  when `package-lock.json` has not changed) and builds. Latch needs no running
+  `rust-toolchain.toml`), fetches crates, installs the site's tools (when
+  `package-lock.json` has changed) and builds. Latch needs no running
   services, so `up` starts nothing; `task run` starts Latch. It checks for
   rustup and Node.js rather than installing them. CI installs Task from npm
-  (`@go-task/cli` 3.55.0, published from go-task/task) and runs `task style`,
+  (`@go-task/cli` 3.55.0, which go-task/task publishes) and runs `task style`,
   `task test`, `task build`; it now lints the site too. `release.yml` stays
   the same, since it runs on `main`.
 - **`.gitattributes` keeps LF line endings.** Git for Windows checks files
   out with CRLF by default, and Prettier then fails the site check (it did
   in CI). With `eol=lf`, `task style` passes on your PC as well as in CI.
 
-### Not verified for this change
+### What I could not verify for this change
 
 Only a run on your PC can confirm: that the narrow grant alone lets an
 unelevated Latch start the session, enable Kernel-Process and consume it (if
@@ -354,7 +354,7 @@ happens; that the UAC flow works; that events arrive within about 100 ms; that
 Overwatch (and any anti-cheat game) allows a `SYNCHRONIZE` handle; and that
 `ProcessTrace` returns when Latch stops the session at quit. What I checked:
 `cargo clippy -D warnings` on the Windows target and the Linux core, rustfmt,
-the site lint, and `task up` run twice, on Linux.
+the site lint, and two runs of `task up`, on Linux.
 
 ## Setup, portable zip and interactions (Monday, December 21st, 2026)
 
@@ -366,11 +366,11 @@ and his own unslop skill (Archetypically/skills) on the copy.
   (their pages use Win32 dialogs, so the styling stops at a banner), no second
   binary, and the updater keeps replacing one `latch.exe`. The marker file
   makes portability a fact about a folder, so updates keep a portable copy
-  portable. Ported from smolcast: the offer rules, the Uninstall entry values,
-  the copy-aside install, the PowerShell self-delete. Not ported: the license
-  page (MIT/Apache need no click-through) and killing other copies with
-  `TerminateProcess`, which would skip Latch's release and leave a game's HDR
-  on.
+  portable. I ported these from smolcast: the offer rules, the Uninstall entry
+  values, the copy-aside install, the PowerShell self-delete. I did not port
+  the license page (MIT/Apache need no click-through) and killing other copies
+  with `TerminateProcess`, which would skip Latch's release and leave a game's
+  HDR on.
 - **Setup asks a running Latch to quit** through a named event
   (`Local\Latch.Quit`); it quits as from the tray menu, releasing first. Setup
   and uninstall wait 10 seconds. A version from before this change does not
@@ -383,15 +383,15 @@ and his own unslop skill (Archetypically/skills) on the copy.
   open.
 - **A picked folder gets `Latch` inside it**, as installers do, unless it
   already has that name.
-- **Autostart repoints only an entry whose exe no longer exists.** Before, a
-  portable copy run once would take the Start with Windows entry from the
+- **Autostart repoints only an entry whose exe no longer exists.** Before, one
+  run of a portable copy would take the Start with Windows entry from the
   installed copy.
 - **Setup ends on the engaged mark.** Its last page drops the block into the L
   (brass), uninstall's lifts it out. Brass appears nowhere else outside a
   game, and the motion matches the throw in DESIGN.md.
-- **Switches drag.** The knob follows the pointer 1:1 while held (no spring
-  during the drag, Emil's gestures rule) and springs to the nearer side on
-  release; a tap flips it. A press widens the knob 4 px. The release spring
+- **Switches drag.** The knob follows the pointer 1:1 while you hold it (no
+  spring during the drag, Emil's gestures rule) and springs to the nearer side
+  on release; a tap flips it. A press widens the knob 4 px. The release spring
   has no bounce, because the drag covers a short distance.
 - **The segmented fill slides** on the switch's spring between measured
   segment positions. The first pass rejected this for unequal widths; gpui's
@@ -407,7 +407,7 @@ and his own unslop skill (Archetypically/skills) on the copy.
   restart it.
 - **Remove's second-click window drains** along the button, linearly, since
   it shows time.
-- **Not done:** page transitions in settings (people click the rail often;
+- **Skipped:** page transitions in settings (people click the rail often;
   Jakub keeps tab content instant), hover transitions and press scale (gpui
   has no transitions or transforms on divs).
 - **Review fixes** (an independent reviewer read the change): a switch tap
@@ -419,7 +419,7 @@ and his own unslop skill (Archetypically/skills) on the copy.
   Latch's own settings or data folder as the install folder; a second start
   opens settings only outside an update or setup handoff; the drop overlay
   says when the list already has a game.
-- **Not done from the review:** the Start menu shortcut has no
+- **Left open from the review:** the Start menu shortcut has no
   AppUserModelID, so a pinned shortcut and Latch's windows may group apart on
   the taskbar. Toasts use the app id the app sets for itself.
 - **Copy:** Evan's unslop skill. Descriptions became whole sentences with an
@@ -432,13 +432,13 @@ and his own unslop skill (Archetypically/skills) on the copy.
 
 Evan ran kaankiziltug's logo-design skill on the mark. Round one refined the
 keeper and bolt; he asked for ideas as if that mark didn't exist, and picked
-Corner from round two, with attention shown as a red block. Sheets and the
+Corner from round two, with a red block for attention. Sheets and the
 generators live in the project's files (`latch-logo/`), not in this repo.
 
-- **The mark:** an L (stem x 2 to 6, foot y 10 to 14) with a 7-unit block
-  seated in its crook (x 7 to 14, y 2 to 9), one unit clear. Idle: the L
-  alone. Engaged: the block in brass. Outer corners round at 0.75 units, so 1
-  px at 16 px; the inner corner stays square.
+- **The mark:** an L (stem x 2 to 6, foot y 10 to 14) with a 7-unit block in
+  its crook (x 7 to 14, y 2 to 9), one unit clear. Idle: the L alone. Engaged:
+  the block in brass. Outer corners round at 0.75 units, so 1 px at 16 px; the
+  inner corner stays square.
 - **Attention recolors the block, and shows it, idle or not.** The tray has
   one attention state (attention beats engaged), so it can't say both, and the
   flyout and settings headline name the engaged game. A hollow or smaller red
@@ -453,24 +453,24 @@ generators live in the project's files (`latch-logo/`), not in this repo.
   colors, which meet text contrast. On a light taskbar the attention block
   reads dark red, close to the ink in lightness; the L and the block stay
   apart by the one-unit gap.
-- **Attention also has a shape (Evan's call):** a 3-unit notch cut from the
-  block's top-right corner, square-edged, so it makes a clean 3 px step at 16
-  px. Simulated red-green color blindness on a light taskbar left the brass
-  and red blocks only slightly apart in darkness; the notch reads either way.
-  A 2-unit notch looked too faint at real size.
+- **Attention also has a shape (Evan's call):** a square 3-unit notch in the
+  block's top-right corner, so it makes a clean 3 px step at 16 px. Simulated
+  red-green color blindness on a light taskbar left the brass and red blocks
+  only slightly apart in darkness; the notch reads either way. A 2-unit notch
+  looked too faint at real size.
 - **The throw drops the block:** it comes in from 2 units up and right, fading
   in, on the same 180/150 ms curve; `Throw` stays the same. In setup it drops
   in on the last page. On the site the logo placements (top bar, footer, 404)
-  keep the block seated, muted while idle, so the wordmark doesn't read as "L
-  Latch"; the demo and the three states follow the tray.
+  show the block in its place, in a muted color while idle, so the wordmark
+  doesn't read as "L Latch"; the demo and the three states follow the tray.
 - **App icon:** a tile with cubic corners, lighter at the top (`#363634` to
   `#1B1B1A`) so it shows on a dark taskbar, with a 9% white rim; at 32 px and
   below a 12% 1 px rim. The mark scales by 12 and sits 3 px above centre.
 - **Risk Evan accepted:** an L beside a square resembles a window-layout icon.
   The skills ledgers (`docs/skills-ledger-*.md`) describe the old bolt and
   stand as the record of that pass.
-- **Not verified:** how resvg draws the new tray at 20 and 24 px on Windows
-  (previewed with cairosvg here), and the gpui drop and fade.
+- **I could not verify** how resvg draws the new tray at 20 and 24 px on
+  Windows (I previewed it with cairosvg here), or the gpui drop and fade.
 
 ## The smoke job (Thursday, December 24th, 2026)
 
@@ -479,13 +479,13 @@ built exe on the `windows-latest` desktop (Windows Server 2025), as `task
 smoke` and as the `smoke` job in `ci.yml`. Each run uploads its screenshots,
 `latch.log` and timings.
 
-- **Checked:** setup opens on a first start, the taskbar has the tray icon,
+- **It checks:** setup opens on a first start, the taskbar has the tray icon,
   the ETW session starts, Latch sees five starts and exits of a dummy
   `Overwatch.exe` by event, setup, settings and the flyout draw, Latch stays
   up, and Quit exits with code 0 and stops the session.
-- **Not covered:** HDR (the runner has no HDR display), Sonar (no SteelSeries
-  GG), the admin prompt and the event access grant (the runner already has
-  admin rights), Mica and anti-cheat games.
+- **It cannot cover:** HDR (the runner has no HDR display), Sonar (no
+  SteelSeries GG), the admin prompt and the event access grant (the runner
+  already has admin rights), Mica and anti-cheat games.
 - **The median start gets 500 ms**, not the 100 ms in SPEC.md. It fails if
   events fall back to ETW's one-second flush. If you disagree: lower
   `LimitMs`.
@@ -501,8 +501,8 @@ What the first runs showed:
   320 px layout, and gpui logs `RefCell already borrowed` for the move and
   resize that `fit_flyout` makes.
 - Without SteelSeries GG, the tray shows attention after the first game, even
-  with no Sonar preset set: `transition` releases Sonar anyway and records the
-  error.
+  with no Sonar preset in the config: `transition` releases Sonar anyway and
+  records the error.
 - `latch.exe` has no embedded icon (the build has no resource step and nothing
   uses `assets/latch.ico`), so its taskbar button shows Windows' generic one.
 
@@ -520,13 +520,14 @@ the rules; `src/win/glyph.rs` has the list.
   highlighted item there but not of its bitmap, so an icon could vanish.
 - **Setting values have none:** segmented options, dropdown entries and
   switches choose a value and start no action.
-- **Three taken back out** when you said so: Cancel and Close, the plus on
+- **I took three back out** when you said so: Cancel and Close, the plus on
   "Running now" rows (now on hover and keyboard focus), and Start with Windows
   in the tray menu, whose icon hid the check mark.
-- **Sized to the text.** The first version drew icons at 16 px everywhere: 1.6
-  times the capitals in the windows and 1.8 times in the tray menu, which has
-  smaller text. Both now come to 1.4, in the label's ink. If you disagree:
-  `ICON` in `src/ui/theme.rs` and `IconSize` in `src/win/tray.rs`.
+- **Icons follow the text size.** The first version drew icons at 16 px
+  everywhere: 1.6 times the capitals in the windows and 1.8 times in the tray
+  menu, which has smaller text. Both now come to 1.4, in the label's ink. If
+  you disagree: `ICON` in `src/ui/theme.rs` and `IconSize` in
+  `src/win/tray.rs`.
 
 ## Each game's own icon (Friday, December 25th, 2026)
 
@@ -539,20 +540,21 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
   at once, also for a game already in the list, and so does typing its full
   path. Use the same steps for a game whose anti-cheat hides its path from
   Latch. Latch does not search the disk, Steam or the registry for games.
-- **Kept outside the config**, in `%LOCALAPPDATA%\Latch\game-paths.toml`. It
-  describes this PC, and an older Latch refuses a config with a key it does
-  not know. If you disagree: a `path` key per `[[game]]`.
+- **The path lives outside the config**, in
+  `%LOCALAPPDATA%\Latch\game-paths.toml`. That file describes this PC, and an
+  older Latch refuses a config with a key it does not know. If you disagree: a
+  `path` key per `[[game]]`.
 - **Latch keeps only the path, not the picture**, so the icon fits any display
   scale. A moved or uninstalled game falls back to the controller, and gets
   its icon back the next time it runs or you drop it in. If you disagree: save
   the picture too, and an uninstalled game keeps it.
-- **Read when shown.** The first time a window needs an icon, a background
-  thread reads it, and Latch keeps it until it quits. So a game's new icon, or
-  the fallback for a deleted one, shows after Latch restarts. Latch reads
-  nothing while it sits in the tray.
-- **Windows scales the icon** when the exe has none at the size needed. At
-  125% that means 20 px, which few exes carry, so some look a little soft
-  there. At 100%, 150% and 200% they look sharp.
+- **Latch reads an icon when it needs to show it.** The first time a window
+  needs an icon, a background thread reads it, and Latch keeps it until it
+  quits. So a game's new icon, or the fallback for a deleted one, shows after
+  Latch restarts. Latch reads nothing while it sits in the tray.
+- **Windows scales the icon** when the exe has none at the right size. At 125%
+  that means 20 px, which few exes carry, so some look a little soft there. At
+  100%, 150% and 200% they look sharp.
 - **The settings status bar has it too**, as the issue lists: it names the
   engaged game as the flyout does.
 - **Not in the right-click tray menu or in toasts.** The menu names the game
@@ -572,34 +574,38 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
   rather than through gpui, whose version cannot list only `.exe` files and
   shortcuts. It starts in Program Files, then in the last folder you used.
 
-## Text in E-Prime (Friday, December 25th, 2026)
+## Text in E-Prime and the active voice (Friday, December 25th, 2026)
 
-Evan asked: "All text should be unslopped and use E-Prime english". The app,
-setup, the log, `--help`, the website, the README and these docs now follow
-that. DESIGN.md "Words" holds the rule.
+Evan asked: "All text should be unslopped and use E-Prime english", then
+"Reword to active voice everywhere, no passive voice". The app, setup, the
+log, `--help`, the website, the README and these docs now follow that.
+DESIGN.md "Words" holds the rule.
 
 - **Code comments keep their wording for now.** Nobody sees them outside the
   source, and rewording them in some 40 files would tangle the paused
   animation branch. If you disagree: do it once that branch lands.
-- **Quotes stay as spoken**, and so do old interface strings that the ledgers
-  cite.
+- **State words stay:** Engaged, Released, Paused, Saved and Copied name a
+  state in one word, and the toasts, the tray and the site share them. If you
+  disagree: "Latch holds Overwatch" could replace "Overwatch engaged".
+- **Quotes keep their speaker's words**, and old interface strings in the
+  ledgers keep theirs.
 
-## Review findings not acted on
+## Review findings I left alone
 
 An independent Opus reviewer (not the authors) reviewed each area. 31 findings
-held up, and I fixed them. Not acted on:
+held up, and I fixed them. I left these alone:
 
-- **`panic = "abort"` skips release** on a panic. Kept for binary size; a
-  panic hook that releases would run inside a broken process. If you
-  disagree: `panic = "unwind"` plus a release in a panic hook.
-- **Default config leaves `[desktop]` commented**, so a crash or power loss
+- **`panic = "abort"` skips release** on a panic. I kept it for binary size; a
+  panic hook that releases would run inside a broken process. If you disagree:
+  `panic = "unwind"` plus a release in a panic hook.
+- **The default config comments out `[desktop]`**, so a crash or power loss
   mid-game leaves HDR on until the next game. If you disagree: default
   `[desktop] hdr = false` as SPEC's example does.
 - **ForceHdr with no game** makes HDR look engaged until the next release.
   Low impact.
 - **Pause releases** (see Architecture).
 
-## Not verified (before the smoke job)
+## What I could not verify (before the smoke job)
 
 I wrote this list before December 24th. "The smoke job" above says what has
 run on Windows since.

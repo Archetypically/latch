@@ -174,7 +174,7 @@ impl Detector for WinDetector {
         self.mode = Some(mode);
         match mode {
             DetectionMode::Polling => {
-                log::info!("detection: polling, as configured");
+                log::info!("detection: polling, as the config asks");
                 self.events = None;
                 self.fallback = None;
             }
@@ -657,7 +657,7 @@ fn start_session() -> Result<u64, StartError> {
     if status == ERROR_ALREADY_EXISTS {
         // A session from an earlier Latch that did not stop it (a crash):
         // ETW sessions outlive their process. Replace it.
-        log::info!("events: stopping a session left by an earlier run");
+        log::info!("events: stopping a session that an earlier run left");
         stop_session(None);
         properties = Properties::new();
         // SAFETY: as above.

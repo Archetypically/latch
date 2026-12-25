@@ -362,7 +362,7 @@ fn download_and_verify(
         let _ = fs::remove_file(&staged);
         return Err(e);
     }
-    log::info!("update: {version} verified");
+    log::info!("update: {version} passed the check");
     Ok(staged)
 }
 
@@ -594,7 +594,7 @@ fn remove_leftover_binaries() {
         if path != exe && path.exists() {
             match fs::remove_file(&path) {
                 Ok(()) => log::info!("update: removed {}", path.display()),
-                Err(e) => log::debug!("update: {} still locked: {e}", path.display()),
+                Err(e) => log::debug!("update: could not delete {} yet: {e}", path.display()),
             }
         }
     }

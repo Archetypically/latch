@@ -54,7 +54,7 @@ Release, which running copies install within a day. The website lives in [`site/
 
 ## License
 
-Licensed under either of
+You can use Latch under either of
 
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 - MIT license ([LICENSE-MIT](LICENSE-MIT))

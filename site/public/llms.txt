@@ -1,6 +1,6 @@
 # Latch
 
-> Latch, a small Windows tray app written in Rust, engages per-game settings when a game starts and releases them when it ends. Today it turns Windows HDR on or off per game and switches the SteelSeries Sonar Game channel to a named preset, then restores both to desktop defaults when the game quits. Its author built it for one PC and publishes the source under MIT or Apache-2.0.
+> Latch, a small Rust app for the Windows tray, engages per-game settings when a game starts and releases them when it ends. Today it turns Windows HDR on or off per game and switches the SteelSeries Sonar Game channel to a named preset, then restores both to desktop defaults when the game quits. Its author built it for one PC and publishes the source under MIT or Apache-2.0.
 
 Source: https://github.com/Archetypically/latch
 Download: https://github.com/Archetypically/latch/releases/latest (latch.exe, or latch-portable.zip; unsigned)
@@ -15,7 +15,7 @@ Download: https://github.com/Archetypically/latch/releases/latest (latch.exe, or
 
 ## Config
 
-One TOML file at %APPDATA%\Latch\config.toml, created with a commented example on first run and reloaded on save. A broken edit keeps the last good config and the tray menu says so. A settings window edits the same file.
+One TOML file at %APPDATA%\Latch\config.toml. Latch creates it with a commented example on first run and reloads it on save. A broken edit keeps the last good config and the tray menu says so. A settings window edits the same file.
 
 ```toml
 [desktop]
@@ -32,6 +32,6 @@ sonar_preset = "Overwatch"
 
 - Windows only. One executable. Its first run offers to install it per user (in %LOCALAPPDATA%\Programs\Latch, with a Start menu shortcut and an entry in Installed apps; no admin rights) or to run portable. latch-portable.zip holds the same exe with a latch.portable marker, so it never offers to install. No service.
 - The build has no signature, so SmartScreen may warn on first run of a new version.
-- Starts with Windows (current user) unless turned off in setup, settings or the tray menu.
+- Starts with Windows (current user) unless you turn that off in setup, settings or the tray menu.
 - Checks GitHub Releases once a day, swaps in the new latch.exe and restarts, rolling back if the new build fails to start.
-- Logs to %LOCALAPPDATA%\Latch\latch.log, rotated at 1 MB.
+- Logs to %LOCALAPPDATA%\Latch\latch.log and starts a new file at 1 MB.

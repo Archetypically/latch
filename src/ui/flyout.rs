@@ -193,7 +193,7 @@ impl FlyoutView {
                 ),
                 (None, false) => (
                     "No game running".into(),
-                    "Latch engages when a configured game starts.".into(),
+                    "Latch engages when a game in your list starts.".into(),
                 ),
             };
         div()
