@@ -67,18 +67,30 @@ rings are 1 px secondary text, like smolcast. Secondary text keeps at least
 
 ## Icons
 
-Every menu item, action and button leads with an icon: the flyout, the tray
-menu, the settings rail, and the buttons in settings and setup.
+Every menu item, action and button has an icon: the flyout, the tray menu,
+the settings rail, and the buttons in settings and setup. Three do not:
+
+- **Cancel and Close:** the window's own X already says it.
+- **Start with Windows in the tray menu:** Windows draws an icon in the check
+  mark's place, and the check says whether it is on.
+- **"Running now" rows at rest:** one plus per row is noise, so it shows on
+  hover and on keyboard focus.
+
+Rules:
 
 - The font is Windows' own, Segoe Fluent Icons (Segoe MDL2 Assets on Windows
   10). Latch ships no icon files, and never mixes in another set.
 - One glyph, one meaning, on every surface. The list is `src/win/glyph.rs`;
   add to it there, and check that both fonts have the glyph.
-- 16 px beside 14 px labels, the font's own grid. The gap is 6 px in buttons
+- Size follows the text. A full-height icon draws 1.4 times as tall as the
+  capitals beside it: a 14 px em with 14 px labels, 13 px with the tray
+  menu's 12 px. With secondary text (the "Saved" check) the ems match. The
+  window buttons keep Windows' 10 px.
+- The plus fills less of its em than the rest, so it gets 16 px where they
+  get 14.
+- Icons center in a 16 px cell, so labels line up. The gap is 6 px in buttons
   and 12 px in rows.
-- In rows the icon is secondary text and the label is text; the selected rail
-  row's icon is text. In buttons the icon takes the label's ink, disabled
-  included. Icons are never brass.
+- An icon takes its label's ink, disabled included. Icons are never brass.
 - An action that flips shows what a click does, like its label: Pause, then
   Resume; the sun to turn HDR on, the small sun to turn it off.
 - Setting values have none: the options of a segmented control, dropdown

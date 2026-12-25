@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId,
-    Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, SharedString, Subscription,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
-    WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px, relative, size,
+    Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, SharedString,
+    Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px,
+    relative, size,
 };
 
 use super::controls::{self, OnSelect, PickerItem, Tone};
@@ -166,6 +167,8 @@ pub struct SettingsView {
     /// The file's text as last read or written, to notice outside edits.
     disk_text: Option<String>,
     page: Page,
+    /// The page's scroll position.
+    scroll: ScrollHandle,
     problem: Option<Problem>,
 
     root_focus: FocusHandle,
@@ -442,6 +445,7 @@ impl SettingsView {
             config,
             disk_text,
             page,
+            scroll: ScrollHandle::new(),
             problem: None,
             root_focus,
             rail_focus: cx.focus_handle().tab_stop(true),
@@ -561,14 +565,15 @@ impl SettingsView {
         };
         self.disk_text = text;
         if self.config.is_err() {
-            self.page = Page::General;
+            self.show(Page::General);
         } else if let Page::Game(key) = &self.page
             && self.game(key).is_none()
         {
-            self.page = self
-                .games()
-                .first()
-                .map_or(Page::Add, |g| Page::Game(g.key()));
+            self.show(
+                self.games()
+                    .first()
+                    .map_or(Page::Add, |g| Page::Game(g.key())),
+            );
         }
         self.sync_inputs(window, cx);
         cx.notify();
@@ -933,6 +938,14 @@ impl SettingsView {
         self.select(Page::General, window, cx);
     }
 
+    /// Put `page` in the right pane, from its top.
+    fn show(&mut self, page: Page) {
+        if self.page != page {
+            self.page = page;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         if self.page == page {
             return;
@@ -941,7 +954,7 @@ impl SettingsView {
         if page == Page::Add {
             self.load_running(cx);
         }
-        self.page = page;
+        self.show(page);
         self.problem = None;
         self.picker = None;
         self.confirm_remove = None;
@@ -1041,11 +1054,7 @@ impl SettingsView {
             .when(!selected, |d| d.hover(move |s| s.bg(theme.hover)))
             .active(move |s| s.bg(theme.pressed))
             .cursor_pointer()
-            .child(controls::icon(glyph, cx).text_color(if selected {
-                theme.text
-            } else {
-                theme.text_secondary
-            }))
+            .child(controls::icon(glyph, cx))
             .child(
                 div()
                     .flex()
@@ -1643,7 +1652,7 @@ impl SettingsView {
                     .gap(px(12.))
                     .pt(space::SECTION_GAP)
                     .child(
-                        controls::button(
+                        controls::icon_button(
                             "remove",
                             glyph::REMOVE,
                             if confirming {
@@ -1745,6 +1754,7 @@ impl SettingsView {
                                 .tab_index(0)
                                 .flex()
                                 .items_center()
+                                .justify_between()
                                 .gap(px(12.))
                                 .h(px(36.))
                                 .px(px(10.))
@@ -1752,12 +1762,14 @@ impl SettingsView {
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(theme.hover))
+                                // The plus takes the row's ink: it shows under
+                                // the pointer and with keyboard focus.
+                                .text_color(gpui::transparent_black())
+                                .hover(move |s| s.bg(theme.hover).text_color(theme.text))
                                 .active(move |s| s.bg(theme.pressed))
-                                .focus_visible(move |s| s.border_color(theme.focus))
-                                .child(
-                                    controls::icon(glyph::ADD, cx).text_color(theme.text_secondary),
-                                )
+                                .focus_visible(move |s| {
+                                    s.border_color(theme.focus).text_color(theme.text)
+                                })
                                 .child(
                                     div()
                                         .min_w_0()
@@ -1768,6 +1780,7 @@ impl SettingsView {
                                         .text_color(theme.text)
                                         .child(exe.clone()),
                                 )
+                                .child(controls::icon(glyph::ADD, cx))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.add_game(&exe, window, cx);
                                 }))
@@ -1809,7 +1822,7 @@ impl SettingsView {
                     .child(
                         // Enabled even when empty: a click then says what to
                         // type, where a dimmed button would say nothing.
-                        controls::button(
+                        controls::icon_button(
                             "add",
                             glyph::ADD,
                             "Add game",
@@ -1946,9 +1959,10 @@ impl SettingsView {
                         ),
                 )
                 .child(
-                    controls::button(id, glyph, "Open", Tone::Quiet, false, theme, cx).on_click(
-                        cx.listener(move |_, _, _, cx| Live::get(cx).services.open_path(&path)),
-                    ),
+                    controls::icon_button(id, glyph, "Open", Tone::Quiet, false, theme, cx)
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| Live::get(cx).services.open_path(&path)),
+                        ),
                 )
         };
 
@@ -2030,7 +2044,7 @@ impl SettingsView {
                 "Updates",
                 (!update_failed).then(|| update_text.clone()),
                 false,
-                controls::button("check-now", glyph::SYNC, "Check now", Tone::Quiet, busy, theme, cx).when(
+                controls::icon_button("check-now", glyph::SYNC, "Check now", Tone::Quiet, busy, theme, cx).when(
                     !busy,
                     |d| {
                         d.on_click(cx.listener(|_, _, _, cx| {
@@ -2173,7 +2187,7 @@ impl SettingsView {
                         .into(),
                 ),
                 false,
-                controls::button(
+                controls::icon_button(
                     "remove-access",
                     glyph::REMOVE,
                     "Remove…",
@@ -2273,7 +2287,7 @@ impl SettingsView {
                     .gap(px(8.))
                     .pt(px(4.))
                     .child(
-                        controls::button(
+                        controls::icon_button(
                             "grant-access",
                             glyph::ADMIN,
                             if waiting {
@@ -2293,7 +2307,7 @@ impl SettingsView {
                         }),
                     )
                     .child(
-                        controls::button(
+                        controls::icon_button(
                             "keep-polling",
                             glyph::TIMER,
                             "Keep polling",
@@ -2478,7 +2492,7 @@ impl SettingsView {
             .child(
                 div()
                     .font_family(Fonts::global(cx).icons.clone())
-                    .text_size(type_size::GLYPH)
+                    .text_size(type_size::SMALL_ICON)
                     .child(glyph::CHECK),
             )
             .child("Saved");
@@ -2626,6 +2640,7 @@ impl Render for SettingsView {
                             .min_w_0()
                             .h_full()
                             .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
                             .child(
                                 div()
                                     .max_w(px(640.))

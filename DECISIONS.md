@@ -519,13 +519,17 @@ the rules; `src/win/glyph.rs` has the list.
 - **The right-click tray menu has them too.** Windows menus take bitmaps, not
   fonts, so Latch draws each glyph at the menu's size when it opens. If you
   disagree: drop `set_icon` in `src/win/tray.rs`.
-- **"Start with Windows" says "On" at the right edge** of that menu. The icon
-  takes the check mark's place, which hid whether it was on.
 - **Not in high contrast, in that menu only.** Windows swaps the colors of a
   highlighted item there but not of its bitmap, so an icon could vanish.
 - **Setting values have none:** segmented options, dropdown entries and
   switches choose a value and are not actions.
-- **"Running now" rows lead with the plus** instead of ending with it.
+- **Three taken back out** when you said so: Cancel and Close, the plus on
+  "Running now" rows (now on hover and keyboard focus), and Start with Windows
+  in the tray menu, whose icon hid the check mark.
+- **Sized to the text.** The first version drew icons at 16 px everywhere: 1.6
+  times the capitals in the windows and 1.8 times in the tray menu, whose text
+  is smaller. Both now come to 1.4, in the label's ink. If you disagree:
+  `ICON` in `src/ui/theme.rs` and `IconSize` in `src/win/tray.rs`.
 
 ## Review findings not acted on
 

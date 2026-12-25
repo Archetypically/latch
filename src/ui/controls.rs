@@ -28,11 +28,16 @@ pub enum Tone {
     Danger,
 }
 
-/// The icon that leads a menu item, an action or a button. It takes the
-/// ink of the text around it, so tones and disabled states carry over. Give
-/// the label a 20 px line: Segoe's capitals center 1 px below the middle of
-/// their line, and the icon sits down to match.
+/// The icon beside a menu item's, an action's or a button's label. It takes
+/// the ink of the text around it, so tones and disabled states carry over.
+/// Give the label a 20 px line: Segoe's capitals center 1 px below the
+/// middle of their line, and the icon sits down to match.
 pub fn icon(glyph: &'static str, cx: &App) -> Div {
+    let size = if glyph == glyph::ADD {
+        size::ICON_PLUS
+    } else {
+        size::ICON
+    };
     div()
         .flex()
         .flex_shrink_0()
@@ -40,17 +45,31 @@ pub fn icon(glyph: &'static str, cx: &App) -> Div {
         .justify_center()
         .relative()
         .top(px(1.))
-        .size(size::ACTION_ICON)
+        .size(size::ICON_CELL)
         .font_family(Fonts::global(cx).icons.clone())
         .font_weight(FontWeight::NORMAL)
-        .text_size(size::ACTION_ICON)
-        .line_height(size::ACTION_ICON)
+        .text_size(size)
+        .line_height(size::ICON_CELL)
         .child(glyph)
 }
 
-/// A button 32 px tall: an icon and a label. Add `.on_click` to it; a
-/// disabled button takes no clicks and no focus.
+/// A button 32 px tall with only a label, for Cancel and Close. Add
+/// `.on_click` to it; a disabled button takes no clicks and no focus.
 pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: Tone,
+    disabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let label = label.into();
+    button_frame(id.into(), label.clone(), tone, disabled, theme)
+        .px(px(12.))
+        .child(label)
+}
+
+/// [`button`] with an icon before the label.
+pub fn icon_button(
     id: impl Into<ElementId>,
     glyph: &'static str,
     label: impl Into<SharedString>,
@@ -60,6 +79,23 @@ pub fn button(
     cx: &App,
 ) -> Stateful<Div> {
     let label = label.into();
+    button_frame(id.into(), label.clone(), tone, disabled, theme)
+        .gap(px(6.))
+        // 2 px less beside the icon, whose cell has room of its own.
+        .pl(px(10.))
+        .pr(px(12.))
+        .child(icon(glyph, cx))
+        .child(label)
+}
+
+/// A button without its content or side padding.
+fn button_frame(
+    id: ElementId,
+    label: SharedString,
+    tone: Tone,
+    disabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
     let (fill, ink, border) = match tone {
         Tone::Quiet => (gpui::transparent_black(), theme.text, theme.control_border),
         Tone::Primary => (theme.text, theme.background, theme.text),
@@ -71,24 +107,18 @@ pub fn button(
     };
     let base = div()
         .id(id)
-        .aria_label(label.clone())
+        .aria_label(label)
         .role(gpui::Role::Button)
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .gap(px(6.))
         .h(space::CONTROL)
-        // 2 px less beside the icon, whose cell has room of its own.
-        .pl(px(10.))
-        .pr(px(12.))
         .rounded(space::RADIUS_CONTROL)
         .border_1()
         .text_size(size::BODY)
         .line_height(px(20.))
-        .whitespace_nowrap()
-        .child(icon(glyph, cx))
-        .child(label);
+        .whitespace_nowrap();
     if disabled {
         return base
             .border_color(theme.hairline)
@@ -566,7 +596,7 @@ pub fn picker_trigger(
             div()
                 .flex_shrink_0()
                 .font_family(icons)
-                .text_size(size::GLYPH)
+                .text_size(size::SMALL_ICON)
                 .text_color(if disabled {
                     theme.text_disabled
                 } else {
