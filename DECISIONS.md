@@ -590,6 +590,11 @@ and the order.
   disagree: add the best guess at once and let the Executable field fix it.
 - **Steam names more than one exe** for some games (DirectX 11 and 12 builds).
   Steam asks at launch, so Latch asks too.
+- **Latch doubts the store when another exe fits better.** Steam starts Final
+  Fantasy XIV as `ffxivboot.exe` and Stellaris through `dowser.exe`, and neither
+  keeps running. So a larger exe, or one named more like the title, turns the
+  store's word into a question. That asks now and then where the store had it
+  right.
 - **Battle.net names no exe on disk**, so `KNOWN` in
   `src/core/stores/battle_net.rs` lists 15 of its games. A game missing there
   (Call of Duty, whose file names change by the year) gets a guess and the
@@ -597,7 +602,8 @@ and the order.
 - **The search replaces "Running now".** Running apps follow the games in the
   same list. Windows' own programs, those under its folder, no longer show.
 - **"Add game" went.** Enter or a click on a row adds it. A typed file name gets
-  a row of its own when nothing else fits, or when it ends in `.exe`.
+  a row of its own when nothing else fits, when it ends in `.exe`, or when it
+  comes with a folder.
 - **The list opens when you open the page**, so one click shows every game.
 - **A listed game stays in the results**, marked "In your list", and opens its
   page. Two games with the same exe name (Half-Life 2 and its relatives) count

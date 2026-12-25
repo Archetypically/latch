@@ -6,7 +6,8 @@
 //!
 //! 1. The anti-cheat's own settings name the game it starts.
 //! 2. Unreal's `Binaries\Win64\...-Shipping.exe` is the game.
-//! 3. The exe the store starts, unless its name says launcher.
+//! 3. The exe the store starts, unless its name says launcher, or another
+//!    exe in the folder fits the game better.
 //! 4. Otherwise every exe in the folder that could be it, best guess first.
 
 use std::cmp::Reverse;
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 /// folder entries a search reads before it stops, so one huge folder cannot
 /// hold up the rest.
 const DEPTH: usize = 5;
-const ENTRIES: usize = 20_000;
+const ENTRIES: usize = 10_000;
 /// The most exes offered when a person has to choose.
 const CHOICES: usize = 8;
 
@@ -34,7 +35,7 @@ enum Kind {
 }
 
 /// Anywhere in a name, these settle it.
-const OTHER: [&str; 24] = [
+const OTHER: [&str; 25] = [
     "crashhandler",
     "crashreport",
     "crashpad",
@@ -53,6 +54,7 @@ const OTHER: [&str; 24] = [
     "beservice",
     "anticheat",
     "webhelper",
+    "webengine",
     "cefprocess",
     "subprocess",
     "unins",
@@ -85,14 +87,25 @@ const OTHER_WORDS: [&str; 21] = [
     "reporter",
     "eac",
 ];
-const LAUNCHER: [&str; 3] = ["launcher", "bootstrapper", "startprotectedgame"];
+const LAUNCHER: [&str; 5] = [
+    "launcher",
+    "bootstrapper",
+    "startprotectedgame",
+    // Paradox, and Final Fantasy XIV.
+    "dowser",
+    "ffxivboot",
+];
 /// `PlayGTAV.exe`, `start_game.exe`.
-const LAUNCHER_WORDS: [&str; 4] = ["play", "start", "launch", "boot"];
+const LAUNCHER_WORDS: [&str; 5] = ["play", "start", "starter", "launch", "boot"];
 
-fn kind(exe: &Path) -> Kind {
+/// `game` is the title: Tools Up! runs as `Tools Up!.exe`, and is no tool.
+fn kind(exe: &Path, game: &str) -> Kind {
     let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) else {
         return Kind::Other;
     };
+    if likeness(exe, game) == 3 {
+        return Kind::Game;
+    }
     let words = words(stem);
     let run_on = words.concat();
     if OTHER.iter().any(|bad| run_on.contains(bad))
@@ -134,10 +147,10 @@ fn words(name: &str) -> Vec<String> {
     words
 }
 
-/// Whether Latch would engage for this exe's name: not a launcher, a crash
-/// handler and so on.
-pub fn watched(exe: &Path) -> bool {
-    kind(exe) == Kind::Game
+/// Whether this exe could be the game with this title: not a launcher, a
+/// crash handler and so on.
+pub fn watched(exe: &Path, game: &str) -> bool {
+    kind(exe, game) == Kind::Game
 }
 
 fn is_exe(path: &Path) -> bool {
@@ -167,27 +180,47 @@ fn dedup(exes: &mut Vec<PathBuf>) {
 pub fn resolve(folder: &Path, name: &str, named: &[PathBuf]) -> (Vec<PathBuf>, bool) {
     let mut named: Vec<PathBuf> = named
         .iter()
-        .filter(|exe| is_exe(exe) && kind(exe) != Kind::Other && exe.is_file())
+        .filter(|exe| is_exe(exe) && kind(exe, name) != Kind::Other && exe.is_file())
         .cloned()
         .collect();
     dedup(&mut named);
 
-    // More than one here when the store asks which to start, like a DirectX
-    // 11 and a DirectX 12 build.
-    let mut runs: Vec<PathBuf> = match named_by_anti_cheat(folder, &named) {
-        Some(exe) => starts(&exe),
-        None => named.iter().flat_map(|exe| starts(exe)).collect(),
-    };
+    let mut runs = named_by_anti_cheat(folder, name, &named);
+    let mut proof = !runs.is_empty();
+    if runs.is_empty() {
+        runs.clone_from(&named);
+    }
+    runs = runs.iter().flat_map(|exe| starts(exe, name)).collect();
     dedup(&mut runs);
-    if !runs.is_empty() {
-        let sure = runs.len() == 1;
-        return (runs, sure);
+    proof |= runs.iter().any(|exe| is_shipping(exe));
+    if runs.len() > 1 {
+        // The store asks which to start, like a DirectX 11 and a DirectX 12
+        // build.
+        return (runs, false);
+    }
+    if proof {
+        return (runs, true);
     }
 
-    let (mut found, complete) = search(folder);
+    let (mut found, complete) = search(folder, name);
+    if let [only] = runs.as_slice() {
+        // Its name says nothing against it, but `dowser.exe` starts Stellaris
+        // and `ffxivboot.exe` Final Fantasy XIV: does another exe fit better?
+        let fit = likeness(only, name);
+        let bytes = fs::metadata(only).map_or(0, |m| m.len());
+        let rival = found.iter().any(|exe| {
+            let its = likeness(&exe.path, name);
+            kind(&exe.path, name) == Kind::Game
+                && !same_name(&exe.path, only)
+                && (its > fit || exe.bytes > bytes && (its == fit || fit < 2))
+        });
+        if !rival {
+            return (runs, true);
+        }
+    }
     found.sort_by_cached_key(|exe| {
         (
-            kind(&exe.path),
+            kind(&exe.path, name),
             !is_shipping(&exe.path),
             Reverse(likeness(&exe.path, name)),
             is_32_bit(&exe.path),
@@ -198,12 +231,14 @@ pub fn resolve(folder: &Path, name: &str, named: &[PathBuf]) -> (Vec<PathBuf>, b
     dedup(&mut exes);
     // Unreal's name for the game itself, or the only exe that could be it,
     // leaves nothing to choose.
-    let count = |test: fn(&Path) -> bool| exes.iter().filter(|exe| test(exe)).count();
-    if count(is_shipping) == 1 || (count(watched) == 1 && complete) {
+    let shipping = exes.iter().filter(|exe| is_shipping(exe)).count();
+    let games = exes.iter().filter(|exe| watched(exe, name)).count();
+    if shipping == 1 || (games == 1 && complete) {
         exes.truncate(1);
         return (exes, true);
     }
-    // A launcher the store names stays on offer, last: some do keep running.
+    // What the store names stays on offer, even a launcher: some keep running.
+    exes.truncate(CHOICES - 1);
     exes.extend(named);
     dedup(&mut exes);
     exes.truncate(CHOICES);
@@ -212,27 +247,29 @@ pub fn resolve(folder: &Path, name: &str, named: &[PathBuf]) -> (Vec<PathBuf>, b
 
 /// What starting `exe` leaves running: itself, nothing Latch can name if it
 /// is a launcher, or for the small exe at the top of an Unreal game,
-/// `Name\Binaries\Win64\Name-Win64-Shipping.exe`.
-fn starts(exe: &Path) -> Vec<PathBuf> {
+/// `Name\Binaries\Win64\Name-Win64-Shipping.exe`. A few games keep that one
+/// in `Engine`, and some stores have a platform folder of their own.
+fn starts(exe: &Path, name: &str) -> Vec<PathBuf> {
     if is_shipping(exe) {
         return vec![exe.to_owned()];
     }
+    let folders = |dir: PathBuf| {
+        fs::read_dir(dir)
+            .into_iter()
+            .flat_map(|entries| entries.flatten().take(ENTRIES))
+            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|entry| entry.path())
+    };
     let mut shipping: Vec<PathBuf> = exe
         .parent()
-        .and_then(|top| fs::read_dir(top).ok())
         .into_iter()
-        .flat_map(|top| top.flatten().take(ENTRIES))
-        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|entry| !entry.file_name().eq_ignore_ascii_case("Engine"))
-        .flat_map(|entry| {
-            let binaries = entry.path().join("Binaries");
-            ["Win64", "WinGDK"].map(|platform| binaries.join(platform))
-        })
-        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flat_map(|top| folders(top.to_owned()))
+        .flat_map(|project| folders(project.join("Binaries")))
+        .filter_map(|platform| fs::read_dir(platform).ok())
         .flat_map(|dir| dir.flatten().map(|entry| entry.path()))
         .filter(|path| is_shipping(path))
         .collect();
-    if shipping.is_empty() && watched(exe) {
+    if shipping.is_empty() && watched(exe, name) {
         shipping.push(exe.to_owned());
     }
     shipping
@@ -240,32 +277,47 @@ fn starts(exe: &Path) -> Vec<PathBuf> {
 
 fn is_shipping(exe: &Path) -> bool {
     is_exe(exe)
-        && kind(exe) == Kind::Game
+        && kind(exe, "") == Kind::Game
         && exe
             .file_stem()
             .and_then(|s| s.to_str())
             .is_some_and(|s| s.to_ascii_lowercase().ends_with("-shipping"))
 }
 
-/// The game an anti-cheat starts, from the settings it keeps beside it: Easy
-/// Anti-Cheat's `EasyAntiCheat\Settings.json`, `BattlEye`'s
-/// `BattlEye\BELauncher.ini`.
-fn named_by_anti_cheat(folder: &Path, named: &[PathBuf]) -> Option<PathBuf> {
+/// The games an anti-cheat starts, from the settings it keeps beside them:
+/// Easy Anti-Cheat's `EasyAntiCheat\Settings.json`, with a file more for each
+/// other build, and `BattlEye`'s `BattlEye\BELauncher.ini`.
+fn named_by_anti_cheat(folder: &Path, name: &str, named: &[PathBuf]) -> Vec<PathBuf> {
     // They sit beside the exe the store starts, which may be further down.
     let beside = named.iter().filter_map(|exe| exe.parent());
     let mut tops: Vec<&Path> = beside.chain([folder]).collect();
     tops.dedup();
-    tops.into_iter().find_map(|top| {
-        let easy = fs::read_to_string(top.join("EasyAntiCheat").join("Settings.json"))
+    for top in tops {
+        let easy = fs::read_dir(top.join("EasyAntiCheat"))
+            .into_iter()
+            .flat_map(Iterator::flatten)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                let file = file.to_ascii_lowercase();
+                file.starts_with("settings") && file.ends_with("json")
+            })
+            .filter_map(|path| easy_anti_cheat(&fs::read_to_string(path).ok()?));
+        let battl_eye = fs::read(top.join("BattlEye").join("BELauncher.ini"))
             .ok()
-            .and_then(|text| easy_anti_cheat(&text));
-        let exe = easy.or_else(|| {
-            let ini = fs::read(top.join("BattlEye").join("BELauncher.ini")).ok()?;
-            battl_eye(&String::from_utf8_lossy(&ini))
-        })?;
-        let exe = super::inside(top, &exe)?;
-        (is_exe(&exe) && kind(&exe) == Kind::Game && exe.is_file()).then_some(exe)
-    })
+            .and_then(|ini| battl_eye(&String::from_utf8_lossy(&ini)));
+        let mut exes: Vec<PathBuf> = easy
+            .chain(battl_eye)
+            .filter_map(|exe| super::inside(top, &exe))
+            .filter(|exe| is_exe(exe) && watched(exe, name) && exe.is_file())
+            .collect();
+        if !exes.is_empty() {
+            exes.sort();
+            dedup(&mut exes);
+            return exes;
+        }
+    }
+    Vec::new()
 }
 
 /// `"executable": "Discovery/Binaries/Win64/Discovery.exe"`.
@@ -294,10 +346,11 @@ struct Candidate {
     bytes: u64,
 }
 
-/// Every exe under `folder` that is not plainly something else, and whether
-/// the search saw the whole folder.
-fn search(folder: &Path) -> (Vec<Candidate>, bool) {
+/// Every exe under the folder of the game `name` that is not plainly something
+/// else, and whether the search saw the whole folder.
+fn search(folder: &Path, name: &str) -> (Vec<Candidate>, bool) {
     let mut found = Vec::new();
+    let mut complete = true;
     let mut left = ENTRIES;
     // Breadth first, so the top folders are read before the count runs out.
     let mut level = vec![folder.to_owned()];
@@ -305,6 +358,7 @@ fn search(folder: &Path) -> (Vec<Candidate>, bool) {
         let mut below = Vec::new();
         for dir in level {
             let Ok(entries) = fs::read_dir(&dir) else {
+                complete = false;
                 continue;
             };
             for entry in entries.flatten() {
@@ -321,7 +375,7 @@ fn search(folder: &Path) -> (Vec<Candidate>, bool) {
                     if !skipped_folder(&path) {
                         below.push(path);
                     }
-                } else if file_type.is_file() && is_exe(&path) && kind(&path) != Kind::Other {
+                } else if file_type.is_file() && is_exe(&path) && kind(&path, name) != Kind::Other {
                     let bytes = entry.metadata().map_or(0, |m| m.len());
                     found.push(Candidate { path, bytes });
                 }
@@ -329,7 +383,7 @@ fn search(folder: &Path) -> (Vec<Candidate>, bool) {
         }
         level = below;
     }
-    (found, true)
+    (found, complete && level.is_empty())
 }
 
 /// Folders of installers and tools that come with a game.
@@ -339,7 +393,7 @@ fn skipped_folder(path: &Path) -> bool {
         ["redist", "easyanticheat", "battleye", "directx", "prereq"]
             .iter()
             .any(|bad| name.contains(bad))
-            || ["engine", "support", "tools", "installers"].contains(&name.as_str())
+            || ["support", "tools", "installers"].contains(&name.as_str())
     })
 }
 
@@ -381,7 +435,7 @@ fn is_32_bit(exe: &Path) -> bool {
 /// Find an exe by its file name under `folder`, the newest one if it is there
 /// more than once (Heroes of the Storm keeps its last version around).
 pub fn find_named(folder: &Path, name: &str) -> Option<PathBuf> {
-    search(folder)
+    search(folder, "")
         .0
         .into_iter()
         .map(|exe| exe.path)

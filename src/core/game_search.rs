@@ -46,7 +46,7 @@ pub fn file_name(exe: &Path) -> &str {
 }
 
 /// Installed games by name, then running apps by file name. An app that is
-/// one of those games drops out, and settles which exe that game runs as.
+/// one of those games drops out.
 pub fn combine(mut games: Vec<FoundGame>, running: Vec<RunningApp>) -> Vec<Found> {
     let apps: Vec<RunningApp> = running
         .into_iter()
@@ -132,11 +132,20 @@ impl Query {
 /// they are still typing that ending.
 pub fn typed_stem(typed: &str) -> &str {
     let typed = typed.trim().trim_matches('"');
-    let name = typed.rsplit(['/', '\\']).next().unwrap_or(typed);
+    let name = if is_path(typed) {
+        typed.rsplit(['/', '\\']).next().unwrap_or(typed)
+    } else {
+        typed
+    };
     [".ex", ".e", "."]
         .iter()
         .find_map(|end| name.strip_suffix(end))
         .unwrap_or_else(|| exe_stem(name))
+}
+
+/// `C:\Games` or `C:/Games`, but not `Fate/Samurai Remnant`.
+pub fn is_path(typed: &str) -> bool {
+    typed.contains('\\') || typed.chars().nth(1) == Some(':')
 }
 
 /// Lowercase words, accents and punctuation dropped: `Ragnarök` can be typed

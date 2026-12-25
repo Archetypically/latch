@@ -295,14 +295,15 @@ this order, for the exe that keeps running:
 
 1. The game in the settings of Easy Anti-Cheat or BattlEye.
 2. Unreal's `*-Shipping.exe`.
-3. The store's own exe, unless its name says launcher.
+3. The store's own exe, unless its name says launcher or another exe in the
+   folder fits better: a name closer to the title, or a larger file.
 4. The game's folder, five levels deep, without crash handlers, installers,
    anti-cheat and tools. Order: a name like the game's, then 64-bit, then size.
 
 When one exe remains, picking the game adds it. When several could run the game,
 the row says so ("bg3.exe or 2 others") and picking it asks which file runs it,
-best guess first, with Browse as the way out. An exe that runs right now from a
-game's folder settles the question.
+best guess first, with Browse as the way out. An exe that runs right now from
+the game's folder becomes the best guess.
 
 ## Self-update and releases
 

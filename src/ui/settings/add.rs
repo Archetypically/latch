@@ -7,6 +7,7 @@
 //! engage and never say so.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, FocusHandle, Focusable as _, KeyDownEvent, MouseButton,
@@ -30,6 +31,9 @@ const ROWS: f32 = 6.5;
 /// Between the field and its list, and between the list and the status bar.
 const GAP: f32 = 4.;
 const STATUS_BAR: f32 = 36.;
+/// A game's files take the place of its row, so the second half of a double
+/// click, or a held Enter, would land on one unread. This long passes first.
+const READ_FOR: Duration = Duration::from_millis(600);
 /// Page Up and Page Down move this many rows.
 const PAGE: usize = 5;
 
@@ -56,6 +60,8 @@ pub(super) struct Search {
     at: Option<usize>,
     /// The game whose exe is being chosen; the list then shows its files.
     choosing: Option<FoundGame>,
+    /// When the question appeared, or someone last answered it too soon.
+    asked: Option<Instant>,
     scroll: gpui::UniformListScrollHandle,
 }
 
@@ -90,6 +96,11 @@ impl SettingsView {
                 this.search.scanning = false;
                 if this.search.finds.as_ref() == Some(&finds) {
                     return cx.notify();
+                }
+                if this.search.choosing.is_some() {
+                    // The highlight is on that game's files.
+                    this.search.finds = Some(finds);
+                    return;
                 }
                 // The list may be open with a row highlighted: stay on it.
                 let old = this.search.finds.replace(finds);
@@ -130,7 +141,9 @@ impl SettingsView {
 
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search.open = false;
-        self.search.choosing = None;
+        if self.search.choosing.take().is_some() {
+            self.list_rows();
+        }
         cx.notify();
     }
 
@@ -205,7 +218,7 @@ impl SettingsView {
 
     fn typed_a_file(&self) -> bool {
         let typed = self.search.typed.trim().trim_matches('"');
-        exe_stem(typed) != typed || typed.contains(['/', '\\'])
+        exe_stem(typed) != typed || game_search::is_path(typed)
     }
 
     fn has_exe(&self, exe: &str) -> bool {
@@ -298,6 +311,10 @@ impl SettingsView {
 
     fn take_row(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(game) = self.search.choosing.clone() {
+            let asked = self.search.asked.replace(Instant::now());
+            if asked.is_some_and(|at| at.elapsed() < READ_FOR) {
+                return;
+            }
             match game.exes.get(at) {
                 Some(exe) => self.add_found(&game, &exe.clone(), window, cx),
                 None => self.browse(Some(game), window, cx),
@@ -326,6 +343,7 @@ impl SettingsView {
                         self.add_found(&game, game.exe(), window, cx);
                     } else {
                         self.search.choosing = Some(game);
+                        self.search.asked = Some(Instant::now());
                         // The best guess, so a second Enter takes it.
                         self.search.at = Some(0);
                         self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -443,7 +461,10 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(Self::page_title("Add a game", theme))
-            .child(controls::secondary("Installed games and running apps.", theme))
+            .child(controls::secondary(
+                "Installed games and running apps.",
+                theme,
+            ))
             .child(
                 div()
                     .flex()
@@ -473,9 +494,7 @@ impl SettingsView {
                             theme,
                             cx,
                         )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.browse(None, window, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, window, cx| this.browse(None, window, cx))),
                     ),
             )
             // Under the open list there is nothing: the list lies in the
@@ -594,6 +613,10 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
+        // A problem with the last try, over a list that opened again after it.
+        if let Some(problem) = self.problem_at(Field::Add, theme) {
+            return Some(problem.px(px(8.)).py(px(10.)).into_any_element());
+        }
         let typed_only = matches!(search.rows.as_slice(), [Row::Typed(_)]);
         let text = if search.finds.is_none() && (search.rows.is_empty() || typed_only) {
             "Looking for games…"
@@ -691,9 +714,11 @@ impl SettingsView {
                 match found {
                     Found::Game(game) => {
                         let others = game.exes.len() - 1;
-                        let exe = file_name(game.exe());
+                        let in_list = game.exes.iter().find(|exe| self.has_exe(file_name(exe)));
+                        let path = in_list.map_or(game.exe(), PathBuf::as_path);
+                        let exe = file_name(path);
                         Look {
-                            icon: icon(Some(game.exe()), glyph::GAME),
+                            icon: icon(Some(path), glyph::GAME),
                             title: game.name.clone().into(),
                             mono: false,
                             detail: Some(match others {

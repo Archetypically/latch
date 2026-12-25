@@ -83,8 +83,16 @@ pub fn games(product_db: &[u8]) -> Vec<FoundGame> {
             let folder = inside(&folder, known.folder)
                 .filter(|own| own.is_dir())
                 .unwrap_or(folder);
-            let exe: Vec<PathBuf> = find_named(&folder, known.exe).into_iter().collect();
-            FoundGame::new(Store::BattleNet, known.name, &folder, &exe)
+            match find_named(&folder, known.exe) {
+                Some(exe) => Some(FoundGame {
+                    name: known.name.to_owned(),
+                    store: Store::BattleNet,
+                    folder,
+                    exes: vec![exe],
+                    sure: true,
+                }),
+                None => FoundGame::new(Store::BattleNet, known.name, &folder, &[]),
+            }
         })
         .collect()
 }

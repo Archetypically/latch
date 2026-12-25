@@ -390,8 +390,14 @@ impl SettingsView {
             cx.new(|cx| TextInput::new("Executable", "Overwatch.exe", true, window, cx));
         let dropdown = Self::search_dropdown(cx);
         let add_input = cx.new(|cx| {
-            TextInput::new("Find a game", "Search, or type a file name", false, window, cx)
-                .with_dropdown(glyph::SEARCH, dropdown)
+            TextInput::new(
+                "Find a game",
+                "Search, or type a file name",
+                false,
+                window,
+                cx,
+            )
+            .with_dropdown(glyph::SEARCH, dropdown)
         });
         let sonar_input =
             cx.new(|cx| TextInput::new("Sonar Game preset", "Don't change", false, window, cx));

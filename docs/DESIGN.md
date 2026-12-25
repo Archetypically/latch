@@ -126,7 +126,7 @@ and never acts as a button or a state.
 - A search field opens its list on focus, 4 px below it and as wide. Rows
   stand 48 px tall like the rail's: a name over the file name, and at the right
   edge one short note in secondary text. Six and a half rows show at most, and
-  the half one says there are more. Neither the pointer nor a click takes the
+  the half one hints at the rest. Neither the pointer nor a click takes the
   focus from the field.
 - Windows 11: Mica behind the settings window and flyout, real dark mode,
   follow the system theme.
