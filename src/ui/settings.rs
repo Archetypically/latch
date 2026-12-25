@@ -1662,13 +1662,17 @@ impl SettingsView {
                         .on_click(cx.listener(|this, _, window, cx| this.remove_game(window, cx))),
                     )
                     .when(confirming, |d| {
-                        d.child(controls::secondary(
-                            format!(
-                                "Removes {} from the list. The game itself stays installed.",
-                                game.exe
-                            ),
-                            theme,
-                        ))
+                        d.child(
+                            controls::secondary(
+                                format!(
+                                    "Removes {} from the list. The game itself stays installed.",
+                                    game.exe
+                                ),
+                                theme,
+                            )
+                            .flex_1()
+                            .min_w_0(),
+                        )
                     }),
             )
             .into_any_element()
@@ -1698,9 +1702,7 @@ impl SettingsView {
 
     #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render_add(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let fonts = Fonts::global(cx);
-        let mono = fonts.mono.clone();
-        let icons = fonts.icons.clone();
+        let mono = Fonts::global(cx).mono.clone();
         let theme = *theme;
         let empty = self.games().is_empty();
         let filter = self.add_filter.trim().to_lowercase();
@@ -1742,7 +1744,6 @@ impl SettingsView {
                                 .tab_index(0)
                                 .flex()
                                 .items_center()
-                                .justify_between()
                                 .gap(px(12.))
                                 .h(px(36.))
                                 .px(px(10.))
@@ -1754,6 +1755,9 @@ impl SettingsView {
                                 .active(move |s| s.bg(theme.pressed))
                                 .focus_visible(move |s| s.border_color(theme.focus))
                                 .child(
+                                    controls::icon(glyph::ADD, cx).text_color(theme.text_secondary),
+                                )
+                                .child(
                                     div()
                                         .min_w_0()
                                         .truncate()
@@ -1761,14 +1765,6 @@ impl SettingsView {
                                         .text_size(type_size::BODY)
                                         .text_color(theme.text)
                                         .child(exe.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .font_family(icons.clone())
-                                        .text_size(type_size::ICON)
-                                        .text_color(theme.text_secondary)
-                                        .child(glyph::ADD),
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.add_game(&exe, window, cx);

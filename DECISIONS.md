@@ -509,6 +509,22 @@ What the first runs showed:
 - `latch.exe` has no embedded icon (there is no resource step and nothing uses
   `assets/latch.ico`), so its taskbar button shows Windows' generic one.
 
+## Icons on every action (Thursday, December 24th, 2026)
+
+You asked for an icon on every menu, action and button. DESIGN.md "Icons" has
+the rules; `src/win/glyph.rs` has the list.
+
+- **Windows' own icon font**, which the window buttons and setup already used.
+  Nothing new ships with Latch, so there is no icon license to carry.
+- **The right-click tray menu has them too.** Windows menus take bitmaps, not
+  fonts, so Latch draws each glyph at the menu's size when it opens. If you
+  disagree: drop `set_icon` in `src/win/tray.rs`.
+- **Not in high contrast, in that menu only.** Windows swaps the colors of a
+  highlighted item there but not of its bitmap, so an icon could vanish.
+- **Setting values have none:** segmented options, dropdown entries and
+  switches choose a value and are not actions.
+- **"Running now" rows lead with the plus** instead of ending with it.
+
 ## Review findings not acted on
 
 An independent Opus reviewer (not the authors) reviewed each area. 31

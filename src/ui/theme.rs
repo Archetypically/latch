@@ -139,7 +139,7 @@ pub mod size {
     pub const SECONDARY: Pixels = px(12.);
     /// Caption glyphs in Segoe Fluent Icons.
     pub const GLYPH: Pixels = px(10.);
-    /// The check and plus in lists.
+    /// The check in dropdown lists.
     pub const ICON: Pixels = px(12.);
     /// The icon on a menu item, an action or a button: the icon font's own
     /// grid, so strokes land on whole pixels, and a little over body text.

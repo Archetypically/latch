@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{COLOR_MENUTEXT, CreateBitmap, GetSysColor};
+use windows::Win32::Graphics::Gdi::CreateBitmap;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -514,8 +514,9 @@ struct Menu {
     /// The items' icons, which the menu shows but does not own. Fields drop
     /// after `Drop::drop` has destroyed the menu, so they outlive it.
     icons: Vec<OwnedBitmap>,
-    painter: Option<Painter>,
-    ink: Ink,
+    /// `None` when the menu goes without icons: high contrast, or no icon
+    /// font.
+    painter: Option<(Painter, Ink)>,
 }
 
 impl Drop for Menu {
@@ -530,16 +531,11 @@ impl Menu {
     fn new(size: u32) -> Option<Self> {
         // SAFETY: no preconditions.
         let handle = unsafe { CreatePopupMenu() }.ok()?;
-        let painter = Painter::new(size);
-        if painter.is_none() {
-            log::debug!("no Windows icon font; the tray menu has no icons");
-        }
         Some(Self {
             handle,
             actions: Vec::new(),
             icons: Vec::new(),
-            painter,
-            ink: menu_ink(),
+            painter: menu_ink().and_then(|ink| Some((Painter::new(size)?, ink))),
         })
     }
 
@@ -578,11 +574,13 @@ impl Menu {
     /// Put `glyph` beside item `id`. Windows keeps the check mark in a
     /// column of its own, so a checked item shows both.
     fn set_icon(&mut self, id: u32, glyph: &str, disabled: bool) {
-        let ink = Ink {
-            alpha: if disabled { DISABLED_ALPHA } else { u8::MAX },
-            ..self.ink
+        let Some((painter, mut ink)) = self.painter.as_ref().map(|(p, ink)| (p, *ink)) else {
+            return;
         };
-        let Some(icon) = self.painter.as_ref().and_then(|p| p.paint(glyph, ink)) else {
+        if disabled {
+            ink.alpha = DISABLED_ALPHA;
+        }
+        let Some(icon) = painter.paint(glyph, ink) else {
             return;
         };
         let info = MENUITEMINFOW {
@@ -815,24 +813,21 @@ fn light_taskbar() -> bool {
 /// How strongly a disabled item's icon shows, near Windows' gray labels.
 const DISABLED_ALPHA: u8 = 102;
 
-/// The menu's text color, for its icons.
-fn menu_ink() -> Ink {
-    // The menu is dark when apps are, if this Windows has dark menus. High
-    // contrast draws menus in the theme's own colors instead.
-    let dark = !high_contrast()
-        && uxtheme_ordinal(135).is_some()
+/// The menu's text color, for its icons. `None` in high contrast: there a
+/// highlighted item swaps its colors, and an icon drawn in the old one could
+/// vanish into the highlight.
+fn menu_ink() -> Option<Ink> {
+    if high_contrast() {
+        return None;
+    }
+    // The menu is dark when apps are, if this Windows has dark menus.
+    let dark = uxtheme_ordinal(135).is_some()
         && windows_registry::CURRENT_USER
             .open(PERSONALIZE)
             .and_then(|key| key.get_u32("AppsUseLightTheme"))
             .is_ok_and(|light| light == 0);
-    let rgb = if dark {
-        [255; 3]
-    } else {
-        // SAFETY: a plain query. The color is 0x00BBGGRR.
-        let [r, g, b, _] = unsafe { GetSysColor(COLOR_MENUTEXT) }.to_le_bytes();
-        [r, g, b]
-    };
-    Ink { rgb, alpha: 255 }
+    let rgb = if dark { [255; 3] } else { [0; 3] };
+    Some(Ink { rgb, alpha: 255 })
 }
 
 fn high_contrast() -> bool {

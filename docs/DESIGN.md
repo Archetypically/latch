@@ -65,6 +65,25 @@ rings are 1 px secondary text, like smolcast. Secondary text keeps at least
 - Sizes (app): title 20, section 14 semibold, body 14, secondary 12.
 - Sentence case everywhere. Labels are the body face, never tracked caps.
 
+## Icons
+
+Every menu item, action and button leads with an icon: the flyout, the tray
+menu, the settings rail, and the buttons in settings and setup.
+
+- The font is Windows' own, Segoe Fluent Icons (Segoe MDL2 Assets on Windows
+  10). Latch ships no icon files, and never mixes in another set.
+- One glyph, one meaning, on every surface. The list is `src/win/glyph.rs`;
+  add to it there, and check that both fonts have the glyph.
+- 16 px beside 14 px labels, the font's own grid. The gap is 6 px in buttons
+  and 12 px in rows.
+- In rows the icon is secondary text and the label is text; the selected rail
+  row's icon is text. In buttons the icon takes the label's ink, disabled
+  included. Icons are never brass.
+- An action that flips shows what a click does, like its label: Pause, then
+  Resume; the sun to turn HDR on, the small sun to turn it off.
+- Setting values have none: the options of a segmented control, dropdown
+  entries, switches.
+
 ## Space and shape
 
 - 4 px grid. Window padding 24, section gap 24, row height 40, control
