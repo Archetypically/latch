@@ -560,6 +560,19 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
   engaged game as the flyout does.
 - **Not in the right-click tray menu or in toasts.** The menu names the game
   only in its gray status line.
+- **A gray tile behind icons that would vanish** (you asked for the fix): a
+  solid black icon in dark mode, a solid white one in light mode. Latch
+  measures each icon once, as it reads it. Recoloring was the other way, and
+  would have changed the games' own artwork. If you disagree: `Faint` in
+  `src/ui/app_icon.rs`.
+- **A long games list scrolls by itself** (you asked for the fix). The rail
+  used to shrink its rows to fit, from about seven games on. Now Add a game,
+  Desktop and General always stay in view. The list follows the arrow keys,
+  and scrolls when a dragged game is held near its top or bottom.
+- **Browse on Add a game** (you asked for it) opens Windows' file window, with
+  its search box, and can pick several at once. Latch opens the window itself
+  rather than through gpui, whose version cannot list only `.exe` files and
+  shortcuts. It starts in Program Files, then where it was last.
 
 ## Review findings not acted on
 

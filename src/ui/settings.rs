@@ -22,6 +22,7 @@ use gpui::{
 use super::app_icon::{AppIcon, AppIcons};
 use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
+use super::platform;
 use super::text_input::{TextInput, TextInputEvent};
 use super::theme::{
     Fonts, RAIL_WIDTH, TITLEBAR, Theme, enter_curve, glyph, motion, size as type_size, space,
@@ -34,7 +35,7 @@ use crate::core::state::{
 };
 use crate::core::watcher::RunningApp;
 use crate::win::hdr::DisplayInfo;
-use crate::win::{paths, setup as win_setup};
+use crate::win::{file_dialog, paths, setup as win_setup};
 
 /// How long "Click again" waits for the second click on Remove.
 const CONFIRM_FOR: Duration = Duration::from_secs(4);
@@ -215,6 +216,8 @@ pub struct SettingsView {
     confirm_remove: Option<(String, Instant)>,
     /// Counts Remove confirmations, so each one's countdown plays once.
     confirm_generation: u64,
+    /// The file window that Browse opened is up.
+    browsing: bool,
     /// Files dragged over the window: what a drop would do.
     file_drag: Option<FileDrag>,
     /// When the last change was saved, for "Saved" in the status bar, and
@@ -497,6 +500,7 @@ impl SettingsView {
             opened_throw: Live::get(cx).throw.generation,
             confirm_remove: None,
             confirm_generation: 0,
+            browsing: false,
             file_drag: None,
             saved: None,
             arrived: None,
@@ -860,15 +864,48 @@ impl SettingsView {
         (exes, other)
     }
 
-    /// Files dropped on the window: add each game not listed yet, in one
-    /// save, and show the last one.
-    fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open Windows' file window to find games' exes, and add what it picks.
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.browsing, true) {
+            return;
+        }
+        let owner = platform::hwnd(window).map(|hwnd| hwnd.0 as isize);
+        let (tx, rx) = async_channel::bounded(1);
+        // A thread of its own: the file window blocks it until it closes.
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(file_dialog::pick_exes(owner));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = rx.recv().await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.browsing = false;
+                match picked {
+                    Ok(Ok(paths)) if paths.is_empty() => {}
+                    Ok(Ok(paths)) => this.add_files(&paths, window, cx),
+                    failed => {
+                        log::warn!("settings: the file window failed: {failed:?}");
+                        this.set_problem(
+                            Field::Add,
+                            "Windows could not open its file window. Type the file name instead."
+                                .to_owned(),
+                            cx,
+                        );
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Files dropped on the window or picked with Browse: add each game not
+    /// listed yet, in one save, and show the last one.
+    fn add_files(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         self.file_drag = None;
         cx.notify();
         if self.config.is_err() {
             return;
         }
-        let (exes, _) = Self::games_in(paths.paths());
+        let (exes, _) = Self::games_in(paths);
         let fresh: Vec<String> = exes
             .iter()
             .map(|(exe, _)| exe)
@@ -879,7 +916,7 @@ impl SettingsView {
             self.select(Page::Add, window, cx);
             self.set_problem(
                 Field::Add,
-                "Drop a game's .exe file, or a shortcut to one.".to_owned(),
+                "Latch needs a game's .exe file, or a shortcut to one.".to_owned(),
                 cx,
             );
             return;
@@ -1975,15 +2012,18 @@ impl SettingsView {
             .child(Self::page_title("Add a game", &theme))
             .child(controls::secondary(
                 if empty {
-                    "No games yet. Type a game's file name, or pick it from the apps running now."
+                    "No games yet. Type a game's file name, browse for its .exe, or pick it from the apps \
+                     running now."
                 } else {
-                    "Type the game's file name, or pick it from the apps running now."
+                    "Type the game's file name, browse for its .exe, or pick it from the apps running now."
                 },
                 &theme,
             ))
             .child(
                 div()
                     .flex()
+                    // The buttons go under the field in a narrow window.
+                    .flex_wrap()
                     .items_start()
                     .gap(px(12.))
                     .pt(px(16.))
@@ -1993,27 +2033,48 @@ impl SettingsView {
                             .flex_col()
                             .gap(px(6.))
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(200.))
                             .child(self.add_input.clone())
                             .children(self.problem_at(Field::Add, &theme)),
                     )
                     .child(
-                        // Enabled even when empty: a click then says what to
-                        // type, where a dimmed button would say nothing.
-                        controls::icon_button(
-                            "add",
-                            glyph::ADD,
-                            "Add game",
-                            Tone::Primary,
-                            false,
-                            &theme,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.add_game(&typed, None, window, cx);
-                            },
-                        )),
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .gap(px(12.))
+                            .child(
+                                controls::icon_button(
+                                    "browse",
+                                    glyph::BROWSE,
+                                    "Browse…",
+                                    Tone::Quiet,
+                                    false,
+                                    &theme,
+                                    cx,
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.browse(window, cx)),
+                                ),
+                            )
+                            .child(
+                                // Enabled even when empty: a click then says
+                                // what to type, where a dimmed button would
+                                // say nothing.
+                                controls::icon_button(
+                                    "add",
+                                    glyph::ADD,
+                                    "Add game",
+                                    Tone::Primary,
+                                    false,
+                                    &theme,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.add_game(&typed, None, window, cx);
+                                    },
+                                )),
+                            ),
                     ),
             )
             .child(controls::section("Running now", &theme))
@@ -2797,7 +2858,7 @@ impl Render for SettingsView {
                 }),
             )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.drop_files(paths, window, cx);
+                this.add_files(paths.paths(), window, cx);
             }))
             .on_file_drop_exit(cx.listener(|this, _, _, cx| {
                 this.file_drag = None;

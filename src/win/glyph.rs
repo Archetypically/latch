@@ -58,7 +58,7 @@ pub const ADMIN: &str = "\u{EA18}";
 pub const TIMER: &str = "\u{E916}";
 pub const BACK: &str = "\u{E72B}";
 pub const FOLDER: &str = "\u{E8B7}";
-/// Pick a folder.
+/// Pick a folder or a file.
 pub const BROWSE: &str = "\u{E838}";
 /// Open a window.
 pub const OPEN: &str = "\u{E8A7}";

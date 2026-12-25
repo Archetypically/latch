@@ -107,7 +107,11 @@ and is never a button or a state.
 - 16 px, filling the cell the line icons center in: Windows' own small icon
   size, and as tall as a line icon looks. It is read from the exe at the
   display's exact pixel size, never scaled by the window.
-- No tile, outline, tint or rounding. The icon is the game's artwork.
+- The artwork is never recolored, outlined or rounded, and has no tile, except
+  when it would vanish: black on dark, or white on light. Then it sits on a
+  20 px tile in secondary text gray, 2 px past the icon on each side, corner
+  radius 4. An icon counts as vanishing when under a tenth of it reaches 3:1
+  contrast with the background.
 - Without one, the rail shows the controller and "Running now" the plain app
   glyph. The headlines show nothing: the mark beside them is enough.
 - While it is being read its place stays empty, so nothing flashes or moves.
@@ -118,6 +122,9 @@ and is never a button or a state.
   height 32.
 - Radii: window 8, controls 6, chips and key caps 4.
 - Hairline dividers instead of boxes. No card inside a card.
+- In the settings rail only the games scroll. Add a game, Desktop and General
+  stay in view, and no row shrinks. While some games are out of view, a 2 px
+  line in the rail's margin shows where the list is.
 - Windows 11: Mica behind the settings window and flyout, real dark mode,
   follow the system theme.
 

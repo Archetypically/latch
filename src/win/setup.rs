@@ -4,6 +4,8 @@
 //! admin rights or writes outside the user's profile, except a folder the
 //! user picked. The decisions live in [`crate::core::setup`].
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,7 +19,7 @@ use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs, FOLDERID_System, IShellLinkW,
     KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
 };
-use windows::core::{GUID, HSTRING, Interface, PCWSTR};
+use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR};
 use windows_registry::CURRENT_USER;
 
 use crate::core::setup::{
@@ -362,20 +364,29 @@ pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
 fn known_folder(id: &GUID) -> Option<PathBuf> {
     // SAFETY: a valid folder id; the returned string is freed below.
     let raw = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
-    // SAFETY: SHGetKnownFolderPath returned a valid null-terminated string.
-    let path = unsafe { raw.to_string() }.ok();
-    // SAFETY: the string came from the COM allocator and is freed once.
-    unsafe { CoTaskMemFree(Some(raw.0.cast())) };
-    path.map(PathBuf::from)
+    // SAFETY: the string is ours to free, and nothing uses it after this.
+    Some(PathBuf::from(unsafe { take_string(raw) }))
 }
 
-/// COM for this thread while it lives. Shortcuts need it.
-struct Com {
+/// Copy a string Windows allocated for us, and free it.
+///
+/// # Safety
+/// `raw` is a null-terminated string from the COM allocator, used only here.
+pub(super) unsafe fn take_string(raw: PWSTR) -> OsString {
+    // SAFETY: null-terminated, as promised.
+    let text = OsString::from_wide(unsafe { raw.as_wide() });
+    // SAFETY: from the COM allocator, as promised, and freed once.
+    unsafe { CoTaskMemFree(Some(raw.0.cast())) };
+    text
+}
+
+/// COM for this thread while it lives. Shortcuts and the file window need it.
+pub(super) struct Com {
     owned: bool,
 }
 
 impl Com {
-    fn enter() -> windows::core::Result<Self> {
+    pub(super) fn enter() -> windows::core::Result<Self> {
         // SAFETY: plain initialization; balanced by CoUninitialize on drop
         // when it succeeded. S_FALSE (already initialized) also needs it.
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };

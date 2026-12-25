@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod event_access;
 pub mod events;
 pub mod exe_icon;
+pub mod file_dialog;
 pub mod glyph;
 pub mod hdr;
 pub mod icon;

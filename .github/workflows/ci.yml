@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [develop, wip/game-icons-2]
+    branches: [develop, wip/game-icons-2, wip/game-icons-3]
   pull_request:
   workflow_dispatch:
 

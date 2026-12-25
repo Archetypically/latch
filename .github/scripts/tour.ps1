@@ -70,6 +70,7 @@ $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $start = Join-Path ([IO.Path]::GetTempPath()) 'tour'; New-Item -ItemType Directory -Force $start | Out-Null
 Set-Content "$start/dummy.cs" 'class Dummy { static void Main() { System.Threading.Thread.Sleep(600000); } }'
 
+$screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $sheetExes = @("C:\Program Files\Google\Chrome\Application\chrome.exe", "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "C:\Program Files\Git\git-bash.exe") | Where-Object { Test-Path $_ }
 # Two dummy games with real apps' icons, and one with none.
 function Game([string] $Name, [string] $From) {
@@ -136,6 +137,31 @@ foreach ($mode in 'light', 'dark') {
     $tray = [Desk]::Find($p.Id, 'Latch.Tray'); $icon = [Desk]::Icon($tray, 1)
     [Desk]::Click([int](($icon.Left + $icon.Right) / 2), [int](($icon.Top + $icon.Bottom) / 2)); $h = Win; WinShot "$mode-4-flyout" $h; Keys '{ESC}'
     Get-Process Overwatch, Black, White, Navy, NoIconGame -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+
+    # Browse: the file window, a pick, a shortcut, one already listed, a file that is no exe, a cancel.
+    Set-Content $cfg $short; Start-Sleep 2; Set-Content "$start\readme.txt" 'x'
+    $ws = New-Object -ComObject WScript.Shell; $ln = $ws.CreateShortcut("$start\Link to Hades.lnk"); $ln.TargetPath = "$start\Hades2.exe"; $ln.Save()
+    function Browse([string] $Shot, [string] $Text) {
+      ClickIn $h ($script:bx) 124
+      $d = [IntPtr]::Zero; for ($i = 0; $i -lt 60 -and $d -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 150; $d = [Desk]::Find($p.Id, '#32770') }
+      Write-Host "file window for ${Shot}: $d"
+      Start-Sleep 2; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+      if ($Text) { Keys $Text }
+      if ($Shot) { Shot "$mode-$Shot" 0 0 $sc.Width $sc.Height }
+      if ($Text) { Keys '{ENTER}' } else { Keys '{ESC}' }; Start-Sleep 2
+      Write-Host "file window left: $([Desk]::Find($p.Id, '#32770'))"
+    }
+    Start-Process "$start/latch.exe"; $h = Win; ClickIn $h 60 (137 + 4 * 52); $script:bx = 560; WinShot "$mode-b1-add" $h
+    [Sz]::To($h, 640, 440); Start-Sleep 1; WinShot "$mode-b2-add-smallest" $h; [Sz]::To($h, 762, 561); Start-Sleep 1
+    Browse 'b3-window' ''; WinShot "$mode-b4-cancelled" $h
+    Browse 'b5-folder' $start; $d = [Desk]::Find($p.Id, '#32770'); if ($d -ne [IntPtr]::Zero) { Shot "$mode-b6-folder-open" 0 0 $screen.Width $screen.Height; Keys "$start\Dropped.exe{ENTER}"; Start-Sleep 2 }
+    WinShot "$mode-b7-picked" $h
+    ClickIn $h 60 (137 + 5 * 52); Browse '' "$start\Link to Hades.lnk"; WinShot "$mode-b8-shortcut" $h
+    ClickIn $h 60 (137 + 6 * 52); Browse '' "$start\Overwatch.exe"; WinShot "$mode-b9-listed" $h
+    ClickIn $h 60 (137 + 6 * 52); Browse '' "$start\readme.txt"; WinShot "$mode-b10-not-an-exe" $h
+    Get-Content "$env:LOCALAPPDATA\Latch\game-paths.toml"; (Select-String -Path $cfg -Pattern '^exe').Line
+    if ([Desk]::Find($p.Id, '#32770') -ne [IntPtr]::Zero) { Keys '{ESC}' }
+    [Desk]::Close($h); Start-Sleep 1
 
     # A long list, at the default size and at the smallest.
     Set-Content $cfg $long; Start-Sleep 3
