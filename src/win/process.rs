@@ -27,11 +27,11 @@ impl ProcessControl for WinProcessControl {
                 Ok(handle) => OwnedHandle(handle),
                 // No such process any more: it is already stopped.
                 Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(()),
-                Err(e) => return Err(format!("Latch could not stop the game: {}", e.message())),
+                Err(e) => return Err(format!("Could not stop the game: {}", e.message())),
             };
         // SAFETY: the handle is valid and has PROCESS_TERMINATE access.
         unsafe { TerminateProcess(handle.0, 1) }
-            .map_err(|e| format!("Latch could not stop the game: {}", e.message()))?;
+            .map_err(|e| format!("Could not stop the game: {}", e.message()))?;
         // SAFETY: the handle is valid and has SYNCHRONIZE access.
         let waited = unsafe { WaitForSingleObject(handle.0, EXIT_WAIT_MS) };
         if waited == WAIT_OBJECT_0 {
@@ -63,7 +63,7 @@ pub fn launch_detached<S: AsRef<OsStr>>(path: &Path, args: &[S]) -> Result<(), S
     command
         .spawn()
         .map(|child| log::debug!("launched {} as {}", path.display(), child.id()))
-        .map_err(|e| format!("Latch could not start {}: {e}", path.display()))
+        .map_err(|e| format!("Could not start {}: {e}", path.display()))
 }
 
 /// Closes the handle when dropped.

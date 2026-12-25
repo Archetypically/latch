@@ -25,7 +25,7 @@ pub fn is_enabled() -> bool {
 /// Add or remove the Run entry.
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     if enabled {
-        let exe = current_exe().ok_or("Latch could not find its own file.")?;
+        let exe = current_exe().ok_or("Could not find latch.exe.")?;
         write_entry(&exe)
     } else {
         remove_entry()
@@ -133,7 +133,7 @@ fn write_entry(exe: &Path) -> Result<(), String> {
     CURRENT_USER
         .create(RUN_KEY)
         .and_then(|key| key.set_string(VALUE_NAME, &value))
-        .map_err(|e| format!("Latch could not add itself to startup: {e}"))?;
+        .map_err(|e| format!("Could not turn on Start with Windows: {e}"))?;
     log::debug!("autostart: Run\\{VALUE_NAME} = {value}");
     Ok(())
 }
@@ -147,7 +147,7 @@ fn remove_entry() -> Result<(), String> {
         return Ok(());
     }
     key.remove_value(VALUE_NAME)
-        .map_err(|e| format!("Latch could not remove itself from startup: {e}"))
+        .map_err(|e| format!("Could not turn off Start with Windows: {e}"))
 }
 
 /// Windows paths compare case-insensitively.

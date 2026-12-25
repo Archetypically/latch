@@ -770,7 +770,7 @@ fn update_line(status: &AppStatus) -> (&'static str, String, bool) {
         UpdateStatus::Checking => (glyph::SYNC, "Checking for updates…".to_owned(), true),
         UpdateStatus::UpToDate => (
             glyph::SYNC,
-            format!("Latch {}, the latest version", status.version),
+            format!("Latch {}, latest version", status.version),
             false,
         ),
         UpdateStatus::Installing { version } => {

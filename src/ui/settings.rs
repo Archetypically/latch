@@ -669,7 +669,7 @@ impl SettingsView {
                 log::warn!("settings: could not save the config: {e}");
                 self.set_problem(
                     field,
-                    format!("Latch could not save. {}", sentence(&e.to_string())),
+                    format!("Could not save. {}", sentence(&e.to_string())),
                     cx,
                 );
                 false
@@ -933,7 +933,7 @@ impl SettingsView {
             self.select(Page::Add, window, cx);
             self.set_problem(
                 Field::Add,
-                "Latch needs a game's .exe file, or a shortcut to one.".to_owned(),
+                "Choose a game's .exe, or a shortcut to one.".to_owned(),
                 cx,
             );
             return;
@@ -1790,21 +1790,21 @@ impl SettingsView {
             )
             .child(controls::row(
                 "Name",
-                Some("Latch shows it in the tray menu and in toasts.".into()),
+                Some("For the tray menu and toasts.".into()),
                 false,
                 self.stack(Field::Name, self.name_input.clone(), Vec::new(), theme),
                 theme,
             ))
             .child(controls::row(
                 "Executable",
-                Some("Latch watches for this file name.".into()),
+                Some("The file name to watch for.".into()),
                 false,
                 self.stack(Field::Exe, self.exe_input.clone(), Vec::new(), theme),
                 theme,
             ))
             .child(controls::row(
                 "HDR",
-                Some("Latch sets HDR this way while the game runs.".into()),
+                Some("While the game runs.".into()),
                 false,
                 controls::segmented(
                     "hdr",
@@ -1820,9 +1820,9 @@ impl SettingsView {
             .child(controls::row(
                 "Monitor",
                 Some(if hdr_unset {
-                    "Latch uses it once you set HDR to On or Off.".into()
+                    "Set HDR to On or Off first.".into()
                 } else {
-                    "The display where Latch changes HDR.".into()
+                    "The display to switch.".into()
                 }),
                 hdr_unset,
                 self.stack(
@@ -1835,7 +1835,7 @@ impl SettingsView {
             ))
             .child(controls::row(
                 "Sonar Game preset",
-                Some("Latch selects it in SteelSeries GG while the game runs.".into()),
+                Some("While the game runs.".into()),
                 false,
                 self.preset_control(Picker::Sonar, Field::Sonar, theme, cx),
                 theme,
@@ -1844,10 +1844,10 @@ impl SettingsView {
                 "Compatibility restart",
                 Some(
                     if compat_disabled {
-                        "Set HDR to On to use this. It helps games that read HDR only at launch."
+                        "Set HDR to On first. For games that read HDR only at launch."
                     } else {
-                        "Some games read HDR only at launch. If such a game started with HDR off, \
-                         Latch turns it on, then closes and reopens the game once."
+                        "For games that read HDR only at launch. Reopens the game once if it \
+                         started with HDR off."
                     }
                     .into(),
                 ),
@@ -1897,15 +1897,9 @@ impl SettingsView {
                     )
                     .when(confirming, |d| {
                         d.child(
-                            controls::secondary(
-                                format!(
-                                    "Removes {} from the list. The game itself stays on your PC.",
-                                    game.exe
-                                ),
-                                theme,
-                            )
-                            .flex_1()
-                            .min_w_0(),
+                            controls::secondary("The game stays on your PC.", theme)
+                                .flex_1()
+                                .min_w_0(),
                         )
                     }),
             )
@@ -1960,7 +1954,7 @@ impl SettingsView {
                         if filter.is_empty() {
                             "No running apps to add. Start the game, then come back."
                         } else {
-                            "No running app matches. Press Enter to add what you typed."
+                            "No match. Press Enter to add it."
                         },
                         &theme,
                     )
@@ -2038,10 +2032,9 @@ impl SettingsView {
             .child(Self::page_title("Add a game", &theme))
             .child(controls::secondary(
                 if empty {
-                    "No games yet. Type a game's file name, browse for its .exe, or pick it from the apps \
-                     running now."
+                    "No games yet. Type a file name, browse, or pick a running app."
                 } else {
-                    "Type the game's file name, browse for its .exe, or pick it from the apps running now."
+                    "Type a file name, browse, or pick a running app."
                 },
                 &theme,
             ))
@@ -2123,13 +2116,13 @@ impl SettingsView {
             .flex_col()
             .child(Self::page_title("Desktop", theme))
             .child(controls::secondary(
-                "Latch sets these when no game in your list runs.",
+                "When no game in your list runs.",
                 theme,
             ))
             .child(div().h(px(8.)))
             .child(controls::row(
                 "HDR",
-                Some("Restore previous puts back what each display had before the game.".into()),
+                Some("After the game quits.".into()),
                 false,
                 controls::segmented(
                     "desktop-hdr",
@@ -2144,7 +2137,7 @@ impl SettingsView {
             ))
             .child(controls::row(
                 "Sonar Game preset",
-                Some("Restore previous goes back to the preset you had before the game.".into()),
+                Some("After the game quits.".into()),
                 false,
                 self.preset_control(Picker::DesktopSonar, Field::DesktopSonar, theme, cx),
                 theme,
@@ -2163,15 +2156,15 @@ impl SettingsView {
         let check_updates = config.is_some_and(|c| c.general.check_updates);
 
         let (update_text, update_failed): (SharedString, bool) = match &status.update {
-            UpdateStatus::Idle => ("Latch has not checked since it started.".into(), false),
+            UpdateStatus::Idle => ("No check yet.".into(), false),
             UpdateStatus::Checking => ("Checking…".into(), false),
             UpdateStatus::UpToDate => ("You have the latest version.".into(), false),
             UpdateStatus::Installing { version } => (
-                format!("Installing {version}. Latch restarts when it finishes.").into(),
+                format!("Installing {version}, then restarting.").into(),
                 false,
             ),
             UpdateStatus::Deferred { version } => (
-                format!("Latch {version} installs when the game closes.").into(),
+                format!("{version} installs when the game closes.").into(),
                 false,
             ),
             UpdateStatus::Failed(message) => (sentence(message).into(), true),
@@ -2243,18 +2236,18 @@ impl SettingsView {
                         .gap(px(4.))
                         .pb(px(8.))
                         .child(controls::attention(
-                            format!("Latch can't read the config file. {error}"),
+                            format!("Can't read the config file. {error}"),
                             theme,
                         ))
                         .child(controls::secondary(
-                            "Fix it in a text editor and save. This window reloads it when you come back.",
+                            "Fix it in a text editor, save, and come back here.",
                             theme,
                         )),
                 )
             })
             .child(controls::row(
                 "Show toasts",
-                Some("Latch shows a notification when a game engages or releases.".into()),
+                Some("When a game engages or releases.".into()),
                 !editable,
                 controls::switch(
                     "toasts",
@@ -2272,7 +2265,7 @@ impl SettingsView {
             ))
             .child(controls::row(
                 "Start with Windows",
-                Some("Latch starts in the tray when you sign in.".into()),
+                Some("Opens in the tray at sign-in.".into()),
                 false,
                 controls::switch(
                     "autostart",
@@ -2289,7 +2282,7 @@ impl SettingsView {
             ))
             .child(controls::row(
                 "Check for updates daily",
-                Some("Latch looks for a new release on GitHub once a day.".into()),
+                Some("From GitHub.".into()),
                 !editable,
                 controls::switch(
                     "updates",
@@ -2309,29 +2302,50 @@ impl SettingsView {
                 "Updates",
                 (!update_failed).then(|| update_text.clone()),
                 false,
-                controls::icon_button("check-now", glyph::SYNC, "Check now", Tone::Quiet, busy, theme, cx).when(
-                    !busy,
-                    |d| {
-                        d.on_click(cx.listener(|_, _, _, cx| {
-                            Live::get(cx).services.check_for_updates();
-                        }))
-                    },
-                ),
+                controls::icon_button(
+                    "check-now",
+                    glyph::SYNC,
+                    "Check now",
+                    Tone::Quiet,
+                    busy,
+                    theme,
+                    cx,
+                )
+                .when(!busy, |d| {
+                    d.on_click(cx.listener(|_, _, _, cx| {
+                        Live::get(cx).services.check_for_updates();
+                    }))
+                }),
                 theme,
             ))
             .when(update_failed, |d| {
-                d.child(div().pt(px(8.)).child(controls::attention(update_text, theme)))
+                d.child(
+                    div()
+                        .pt(px(8.))
+                        .child(controls::attention(update_text, theme)),
+                )
             })
             .children(self.page_problem(theme))
             .child(self.render_detection(theme, cx))
             .child(controls::section("Files", theme))
-            .child(file_row("open-config", glyph::FILE, "Config file", self.path.clone(), cx))
-            .child(file_row("open-log", glyph::LOG, "Log", paths::log_path(), cx))
-            .child(
-                div()
-                    .pt(space::SECTION_GAP)
-                    .child(controls::secondary(format!("Latch {}", status.version), theme)),
-            )
+            .child(file_row(
+                "open-config",
+                glyph::FILE,
+                "Config file",
+                self.path.clone(),
+                cx,
+            ))
+            .child(file_row(
+                "open-log",
+                glyph::LOG,
+                "Log",
+                paths::log_path(),
+                cx,
+            ))
+            .child(div().pt(space::SECTION_GAP).child(controls::secondary(
+                format!("Latch {}", status.version),
+                theme,
+            )))
             .into_any_element()
     }
 
@@ -2347,10 +2361,7 @@ impl SettingsView {
         let granted = live.status.event_access;
         let mode = config.general.detection;
         let seconds = config.general.poll_interval().as_secs_f32();
-        let lag = format!(
-            "Latch checks for games every {seconds:.1} seconds, so HDR and Sonar can change up to \
-             that long after a game starts or quits."
-        );
+        let lag = format!("changes can lag up to {seconds:.1} seconds.");
         let view = cx.entity().downgrade();
         let on_mode: OnSelect = Rc::new(move |index, _, cx| {
             let mode = if index == 0 {
@@ -2363,16 +2374,11 @@ impl SettingsView {
             });
         });
         let description: Option<SharedString> = match (&detection, mode) {
-            (Detection::Events, _) => Some("Windows tells Latch as a game starts or quits.".into()),
-            (_, DetectionMode::Polling) => Some(lag.clone().into()),
-            (Detection::Fallback(Fallback::SignOutPending), _) => Some(
-                format!(
-                    "Your account has event access from your next sign-in. Sign out of Windows \
-                     and back in to switch. Until then Latch checks for games every {seconds:.1} \
-                     seconds."
-                )
-                .into(),
-            ),
+            (Detection::Events, _) => Some("Reacts as a game starts or quits.".into()),
+            (_, DetectionMode::Polling) => Some(sentence(&lag).into()),
+            (Detection::Fallback(Fallback::SignOutPending), _) => {
+                Some(format!("Sign out of Windows and back in to switch. Until then, {lag}").into())
+            }
             _ => None,
         };
         let mut body = div().flex().flex_col();
@@ -2394,11 +2400,7 @@ impl SettingsView {
         match &detection {
             Detection::Fallback(Fallback::Unavailable(message)) => {
                 body = body.child(div().pt(px(8.)).child(controls::attention(
-                    format!(
-                        "{} Latch checks for games every {seconds:.1} seconds until events \
-                         work, and keeps trying.",
-                        sentence(message)
-                    ),
+                    format!("{} Still trying. Until then, {lag}", sentence(message)),
                     theme,
                 )));
             }
@@ -2447,10 +2449,7 @@ impl SettingsView {
         if granted {
             rows.push(controls::row(
                 "Event access",
-                Some(
-                    "Remove what Latch's admin step added to Windows. Latch switches to polling."
-                        .into(),
-                ),
+                Some("Undoes the admin step and switches to polling.".into()),
                 false,
                 controls::icon_button(
                     "remove-access",
@@ -2471,10 +2470,11 @@ impl SettingsView {
         }
         match grant {
             GrantStatus::Removed => {
-                rows.push(div().pt(px(8.)).child(controls::secondary(
-                    "Latch removed event access and now polls.",
-                    theme,
-                )));
+                rows.push(
+                    div()
+                        .pt(px(8.))
+                        .child(controls::secondary("Switched to polling.", theme)),
+                );
             }
             GrantStatus::Failed(message)
                 if !matches!(
@@ -2507,23 +2507,22 @@ impl SettingsView {
         let (title, detail, allow) = if step == AccessStep::Group {
             (
                 "Windows refused the narrow grant on this PC.",
-                "Latch can add your account to Windows' Performance Log Users group instead. \
-                 That takes one more admin step and works from your next sign-in. The group \
-                 also lets other apps you run read Windows performance traces.",
+                "Join Windows' Performance Log Users group instead? It takes one more admin step and \
+                 works from your next sign-in. Your other apps can then read Windows performance \
+                 traces too.",
                 "Use the group…",
             )
         } else {
             (
                 "Event-driven detection needs a one-time admin step.",
-                "Windows lets your account start Latch's own event session and see programs \
-                 start, and nothing else. Latch then hears about a game as it starts, instead of \
-                 checking on a timer. It works right away, and you can remove it here later.",
+                "It lets your account see programs start, and nothing else. It works right away, and \
+                 you can remove it here later.",
                 "Allow…",
             )
         };
         let outcome = match grant {
             GrantStatus::Cancelled => Some(controls::secondary(
-                "Windows got no approval, so Latch keeps polling. You can ask again.",
+                "No approval, so still polling. You can ask again.",
                 theme,
             )),
             GrantStatus::Failed(message) => Some(controls::attention(sentence(message), theme)),
@@ -2792,7 +2791,7 @@ impl SettingsView {
         let (title, detail): (SharedString, Option<SharedString>) =
             match (drag.new.as_slice(), drag.listed.as_slice()) {
                 ([], []) => (
-                    "Latch adds games by their .exe file".into(),
+                    "No game .exe here".into(),
                     Some("Drop the game's .exe, or a shortcut to it.".into()),
                 ),
                 ([], [one]) => (format!("Your list already has {one}").into(), None),
@@ -2801,8 +2800,7 @@ impl SettingsView {
                 (many, _) => (format!("Drop to add {} games", many.len()).into(), None),
             };
         let detail = detail.or_else(|| {
-            (drag.skipped > 0)
-                .then(|| "Latch skips every file except an .exe or a shortcut to one.".into())
+            (drag.skipped > 0).then(|| "Skips anything but an .exe or a shortcut to one.".into())
         });
         div()
             .absolute()

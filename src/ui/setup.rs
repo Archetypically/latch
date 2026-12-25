@@ -244,8 +244,7 @@ impl SetupView {
             access_granted,
             step: None,
             error: refused.then(|| {
-                "This copy of Latch runs without an install, so it has nothing to remove. \
-                 Uninstall Latch from Installed apps in Windows Settings."
+                "Nothing to remove here. Uninstall Latch from Installed apps in Windows Settings."
                     .to_owned()
             }),
             refused,
@@ -462,8 +461,7 @@ impl SetupView {
     }
 }
 
-const STILL_RUNNING: &str =
-    "Latch still runs. Quit it from its icon in the notification area, then try again.";
+const STILL_RUNNING: &str = "Latch still runs. Quit it from its tray icon, then try again.";
 
 /// Uninstall: event access first, since removing it needs this exe.
 fn uninstall(
@@ -477,8 +475,7 @@ fn uninstall(
             Outcome::Done => {}
             Outcome::Cancelled => {
                 return Err(
-                    "Windows did not approve, so Latch removed nothing. Try again, or \
-                            turn off Remove event access."
+                    "No approval, so everything stays. Try again, or turn off Remove event access."
                         .to_owned(),
                 );
             }
@@ -619,9 +616,8 @@ impl SetupView {
             .child(self.arrive(
                 1,
                 Self::body(
-                    "Latch turns on HDR and your Sonar preset when a game starts, and puts them \
-                     back when it quits. Installing puts it in your user folder, adds it to \
-                     Start and to Installed apps, and needs no admin rights.",
+                    "Turns on HDR and your Sonar preset when a game starts, and puts them back when \
+                     it quits. Installs in your user folder, with no admin rights.",
                     theme,
                 ),
             ))
@@ -659,8 +655,7 @@ impl SetupView {
                             )),
                         )
                         .child(controls::secondary(
-                            "Portable runs latch.exe from its current folder, with no shortcuts and no \
-                             entry in Installed apps.",
+                            "Portable runs from its current folder, with no shortcuts.",
                             theme,
                         )),
                 ),
@@ -755,7 +750,7 @@ impl SetupView {
                         .child(toggle(
                             "start-menu",
                             "Start menu shortcut",
-                            "Find Latch by name in Start.",
+                            "Find Latch in Start.",
                             self.choices.start_menu,
                             |this, on| this.choices.start_menu = on,
                             cx,
@@ -763,7 +758,7 @@ impl SetupView {
                         .child(toggle(
                             "desktop",
                             "Desktop shortcut",
-                            "A desktop icon that starts Latch, or opens its settings while it runs.",
+                            "Open Latch from the desktop.",
                             self.choices.desktop,
                             |this, on| this.choices.desktop = on,
                             cx,
@@ -771,7 +766,7 @@ impl SetupView {
                         .child(toggle(
                             "autostart",
                             "Start with Windows",
-                            "Latch waits in the notification area for a game to start.",
+                            "Opens in the tray at sign-in.",
                             self.choices.autostart,
                             |this, on| this.choices.autostart = on,
                             cx,
@@ -786,7 +781,7 @@ impl SetupView {
     fn render_confirm(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mut choices = div().flex().flex_col().child(controls::row(
             "Delete settings and log",
-            Some("Deletes your game list and Latch's log. Keep them, and a later install starts with the same games.".into()),
+            Some("Keep them to start with the same games next time.".into()),
             false,
             controls::switch(
                 "remove-data",
@@ -805,7 +800,7 @@ impl SetupView {
         if self.access_granted {
             choices = choices.child(controls::row(
                 "Remove event access",
-                Some("Removes what Latch's admin step added to Windows. Windows asks you to approve.".into()),
+                Some("Undoes the admin step. Windows asks you to approve.".into()),
                 false,
                 controls::switch(
                     "remove-access",
@@ -830,8 +825,8 @@ impl SetupView {
             .child(self.arrive(
                 1,
                 Self::body(
-                    "Latch quits first and puts HDR and Sonar back if a game runs. Then it \
-                     removes latch.exe, its shortcuts and its Start with Windows entry.",
+                    "Puts HDR and Sonar back if a game runs, then removes latch.exe, its shortcuts \
+                     and its Start with Windows entry.",
                     theme,
                 ),
             ))
@@ -899,11 +894,11 @@ impl SetupView {
         let (title, text) = match self.mode {
             Mode::Install => (
                 "Setup finished",
-                "Latch runs from the notification area. Open it to choose your games.",
+                "Look for the tray icon. Open it to choose your games.",
             ),
             Mode::Uninstall => (
                 "Uninstall finished",
-                "Latch deletes latch.exe when you close this window.",
+                "Closing this window deletes latch.exe.",
             ),
         };
         div()

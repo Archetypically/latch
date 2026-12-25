@@ -171,7 +171,7 @@ impl Client {
         if !is_loopback_authority(&gg) {
             log::warn!("Sonar: refusing GG's address {gg}, which leaves this computer");
             return Err(DimensionError::new(
-                "GG gave an address outside this computer, so Latch will not use it.",
+                "Refused GG's address, which points outside this PC.",
             ));
         }
 
@@ -182,9 +182,9 @@ impl Client {
                     CallError::Unreachable => {
                         DimensionError::new("SteelSeries GG has not started.")
                     }
-                    CallError::Status(_) | CallError::Garbled => DimensionError::new(
-                        "SteelSeries GG sent an answer Latch does not understand.",
-                    ),
+                    CallError::Status(_) | CallError::Garbled => {
+                        DimensionError::new("SteelSeries GG sent an unexpected answer.")
+                    }
                 }
             })?;
 
@@ -220,7 +220,7 @@ impl Client {
                 "Sonar: refusing web server address {base}, which needs plain HTTP on this computer"
             );
             return Err(DimensionError::new(
-                "GG gave a Sonar address outside this computer, so Latch will not use it.",
+                "Refused Sonar's address, which points outside this PC.",
             ));
         }
         log::debug!("Sonar: web server at {base}");
@@ -258,7 +258,7 @@ impl std::fmt::Display for CallError {
             Self::Unreachable => "GG's Sonar API did not answer.",
             Self::Status(404) => "GG's Sonar API has changed; Latch needs an update.",
             Self::Status(_) => "GG's Sonar API returned an error.",
-            Self::Garbled => "GG's Sonar API sent something Latch does not understand.",
+            Self::Garbled => "GG's Sonar API sent an unexpected answer.",
         })
     }
 }
@@ -286,9 +286,9 @@ fn read_gg_address() -> Result<String, DimensionError> {
     let text = std::fs::read_to_string(&path).map_err(|error| {
         log::debug!("Sonar: cannot read {}: {error}", path.display());
         if error.kind() == std::io::ErrorKind::NotFound {
-            DimensionError::new("Latch found no SteelSeries GG on this PC.")
+            DimensionError::new("No SteelSeries GG on this PC.")
         } else {
-            DimensionError::new("Latch could not read SteelSeries GG's settings.")
+            DimensionError::new("Could not read SteelSeries GG's settings.")
         }
     })?;
     let props: CoreProps = serde_json::from_str(&text).map_err(|error| {
@@ -296,7 +296,7 @@ fn read_gg_address() -> Result<String, DimensionError> {
             "Sonar: {} does not hold the JSON Latch expects: {error}",
             path.display()
         );
-        DimensionError::new("Latch could not read SteelSeries GG's settings.")
+        DimensionError::new("Could not read SteelSeries GG's settings.")
     })?;
     props
         .gg_encrypted_address

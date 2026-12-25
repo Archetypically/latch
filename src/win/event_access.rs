@@ -185,10 +185,10 @@ pub fn run_step(step: AccessStep) -> Outcome {
     };
     let user = match current_user_sid().and_then(|sid| sid_string(&sid)) {
         Ok(sid) => sid,
-        Err(e) => return Outcome::Failed(format!("Latch could not read your account: {e}")),
+        Err(e) => return Outcome::Failed(format!("Could not read your account: {e}")),
     };
     let Ok(exe) = std::env::current_exe() else {
-        return Outcome::Failed("Latch could not find its own file.".to_owned());
+        return Outcome::Failed("Could not find latch.exe.".to_owned());
     };
     let file = HSTRING::from(exe.as_os_str());
     let params = HSTRING::from(format!("{flag} {user}"));
@@ -230,12 +230,11 @@ pub fn run_step(step: AccessStep) -> Outcome {
     let outcome = match u8::try_from(code) {
         Ok(EXIT_OK) => Outcome::Done,
         Ok(EXIT_ROLLED_BACK) => Outcome::Failed(
-            "Windows would have dropped its default trace rules, so Latch undid the grant."
-                .to_owned(),
+            "The grant would drop Windows' default trace rules, so it rolled back.".to_owned(),
         ),
         Ok(EXIT_PARTIAL) => Outcome::Failed(
-            "Latch removed what it could, but its rule on the Kernel-Process provider or \
-             your Performance Log Users membership remains."
+            "Could not remove everything. The Kernel-Process rule or your Performance Log \
+             Users membership remains."
                 .to_owned(),
         ),
         _ => Outcome::Failed(format!("The admin step failed (code {code}).")),

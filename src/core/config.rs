@@ -260,7 +260,7 @@ impl Config {
 }
 
 /// The file written on first run.
-pub const DEFAULT_CONFIG: &str = r#"# Latch config. Latch reloads this file when it changes.
+pub const DEFAULT_CONFIG: &str = r#"# Latch config. Changes apply on save.
 # A latch engages when a game starts and releases when it ends.
 
 [general]

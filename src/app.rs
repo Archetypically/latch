@@ -487,7 +487,7 @@ impl Hub {
                 let _ = events.send_blocking(AppEvent::Access(step, status));
             });
         if let Err(e) = spawned {
-            self.status.grant = GrantStatus::Failed(format!("Latch could not start: {e}"));
+            self.status.grant = GrantStatus::Failed(format!("Could not start the admin step: {e}"));
             self.refresh(cx, false, true);
         }
     }

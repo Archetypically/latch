@@ -15,8 +15,10 @@ Options:
       --setup      Open setup, to install a portable copy
       --uninstall  Remove the installed copy (Settings > Apps runs this)
 
-With no options Latch starts in the notification area. Its config lives in
-%APPDATA%\\Latch\\config.toml and its log in %LOCALAPPDATA%\\Latch\\latch.log.";
+With no options, Latch starts in the notification area.
+
+Config: %APPDATA%\\Latch\\config.toml
+Log:    %LOCALAPPDATA%\\Latch\\latch.log";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
