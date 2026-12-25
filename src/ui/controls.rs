@@ -408,7 +408,7 @@ struct SegmentIntent {
 
 impl Global for SegmentIntent {}
 
-/// One choice among a few short options, like Leave alone / On / Off.
+/// One choice among a few short options, like Don't change / On / Off.
 ///
 /// The selection is one fill that slides to the clicked option on the
 /// switch's spring (Jakub: a tab indicator travels between tabs), so the

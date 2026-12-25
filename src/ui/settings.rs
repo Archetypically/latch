@@ -354,7 +354,7 @@ fn with_current(
     (items, Some(index))
 }
 
-/// HDR choice to segment index: leave alone / restore, on, off.
+/// HDR choice to segment index: don't change / restore, on, off.
 const fn hdr_index(hdr: Option<bool>) -> usize {
     match hdr {
         None => 0,
@@ -390,7 +390,7 @@ impl SettingsView {
         let add_input =
             cx.new(|cx| TextInput::new("Executable to add", "Overwatch.exe", true, window, cx));
         let sonar_input =
-            cx.new(|cx| TextInput::new("Sonar Game preset", "Leave alone", false, window, cx));
+            cx.new(|cx| TextInput::new("Sonar Game preset", "Don't change", false, window, cx));
         let desktop_sonar_input = cx.new(|cx| {
             TextInput::new(
                 "Desktop Sonar preset",
@@ -1473,7 +1473,7 @@ impl SettingsView {
             }
             Picker::Sonar => {
                 let current = self.selected_game().and_then(|g| g.sonar_preset.clone());
-                self.preset_items("Leave alone", current)
+                self.preset_items("Don't change", current)
             }
             Picker::DesktopSonar => {
                 let current = self
@@ -1808,7 +1808,7 @@ impl SettingsView {
                 false,
                 controls::segmented(
                     "hdr",
-                    &["Leave alone", "On", "Off"],
+                    &["Don't change", "On", "Off"],
                     hdr_index(game.hdr),
                     false,
                     theme,
