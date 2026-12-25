@@ -116,8 +116,8 @@ foreach ($mode in 'light', 'dark') {
     Set-Content $cfg $one; Remove-Item "$env:LOCALAPPDATA\Latch\game-paths.toml" -ErrorAction SilentlyContinue
     $p = Start-Process "$start/latch.exe" -PassThru; Start-Sleep 2
     Start-Process "$start/latch.exe"; $h = Win; WinShot "$mode-00-game" $h
-    ClickIn $h 400 14; ClickIn $h 90 171; Start-Sleep 1; WinShot "$mode-01-open" $h
-    ClickIn $h 90 171; Start-Sleep 1; WinShot "$mode-01b-reclicked" $h; Keys 'el'; WinShot "$mode-01c-reclicked-typed" $h; Keys '^a{BACKSPACE}'
+    ClickIn $h 400 14; ClickIn $h 90 138; Start-Sleep 1; WinShot "$mode-01-open" $h
+    ClickIn $h 90 138; Start-Sleep 1; WinShot "$mode-01b-reclicked" $h; Keys 'el'; WinShot "$mode-01c-reclicked-typed" $h; Keys '^a{BACKSPACE}'
     Keys '{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}'; WinShot "$mode-02-keys-down-8" $h
     Keys '{UP}{UP}'; WinShot "$mode-03-keys-up-2" $h
     Keys 'hades'; WinShot "$mode-04-typing" $h
