@@ -481,10 +481,26 @@ impl SettingsView {
             cx.notify();
         }));
         let search_focus = add_input.focus_handle(cx);
-        subscriptions.push(cx.on_focus(&search_focus, window, |this, window, cx| {
-            this.open_search(window, cx);
+        // gpui sends focus events while it draws, and drops a redraw asked
+        // for then, so the list opens and closes just after.
+        let focus = search_focus.clone();
+        subscriptions.push(cx.on_focus(&search_focus, window, move |_, window, cx| {
+            let focus = focus.clone();
+            cx.defer_in(window, move |this, window, cx| {
+                if focus.is_focused(window) {
+                    this.open_search(window, cx);
+                }
+            });
         }));
-        subscriptions.push(cx.on_blur(&search_focus, window, |this, _, cx| this.close_search(cx)));
+        let focus = search_focus.clone();
+        subscriptions.push(cx.on_blur(&search_focus, window, move |_, window, cx| {
+            let focus = focus.clone();
+            cx.defer_in(window, move |this, window, cx| {
+                if !focus.is_focused(window) {
+                    this.close_search(cx);
+                }
+            });
+        }));
         let mut this = Self {
             path,
             config,
