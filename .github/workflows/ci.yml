@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, wip/icons]
   pull_request:
   workflow_dispatch:
 
@@ -99,3 +99,22 @@ jobs:
           name: smoke-${{ github.sha }}
           path: target/smoke
           retention-days: 14
+
+  tour:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+      - shell: pwsh
+        run: |
+          $exe = (Get-ChildItem -Recurse -Filter latch.exe | Select-Object -First 1).FullName
+          ./.github/scripts/tour.ps1 -Exe $exe -Out tour
+          Get-ChildItem tour -Filter *.png | ForEach-Object {
+            Write-Host "BEGIN $($_.Name)"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Host "END $($_.Name)"
+          }
