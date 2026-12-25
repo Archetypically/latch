@@ -16,7 +16,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::CreateBitmap;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
-use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi,
+};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
     NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
@@ -26,13 +28,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, HMENU,
     ICONINFO, MENU_ITEM_FLAGS, MENUITEMINFOW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-    MIIM_BITMAP, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SM_CXSMICON, SM_MENUDROPALIGNMENT, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SetForegroundWindow, SetMenuDefaultItem, SetMenuItemInfoW, SystemParametersInfoW,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON,
-    TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_POPUP,
+    MIIM_BITMAP, MSG, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SM_CXSMICON, SM_MENUDROPALIGNMENT, SPI_GETHIGHCONTRAST,
+    SPI_GETNONCLIENTMETRICS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
+    SetMenuDefaultItem, SetMenuItemInfoW, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, w};
 
@@ -506,6 +508,45 @@ fn split_signed(value: usize) -> (i32, i32) {
 // The menu
 // ---------------------------------------------------------------------------
 
+/// The size of a menu's icons, in physical pixels.
+#[derive(Debug, Clone, Copy)]
+struct IconSize {
+    /// The bitmap's edge: Windows' small-icon size.
+    cell: u32,
+    /// The glyph's em inside it.
+    em: u32,
+}
+
+impl IconSize {
+    /// Sized from the menu's own font, a twelfth over its em. A full-height
+    /// icon then draws 1.4 times as tall as the capitals, the same as in
+    /// Latch's windows (DESIGN.md "Icons").
+    fn new(window: HWND, cell: u32) -> Self {
+        let mut metrics = NONCLIENTMETRICSW {
+            cbSize: cb_size::<NONCLIENTMETRICSW>(),
+            ..Default::default()
+        };
+        // SAFETY: `metrics` is the struct this query fills, with its size
+        // set, and `window` is our own.
+        let text = unsafe {
+            SystemParametersInfoForDpi(
+                SPI_GETNONCLIENTMETRICS.0,
+                metrics.cbSize,
+                Some((&raw mut metrics).cast()),
+                0,
+                GetDpiForWindow(window),
+            )
+        }
+        .map_or(0, |()| metrics.lfMenuFont.lfHeight.unsigned_abs());
+        // Without an answer, Windows' default: 12 px text beside 16 px icons.
+        let text = if text == 0 { cell * 3 / 4 } else { text };
+        Self {
+            cell,
+            em: (text * 13 + 6) / 12,
+        }
+    }
+}
+
 /// A popup menu and the action behind each command id.
 struct Menu {
     handle: HMENU,
@@ -527,26 +568,19 @@ impl Drop for Menu {
 }
 
 impl Menu {
-    /// `size` is the icons' edge in physical pixels.
-    fn new(size: u32) -> Option<Self> {
+    fn new(icons: IconSize) -> Option<Self> {
         // SAFETY: no preconditions.
         let handle = unsafe { CreatePopupMenu() }.ok()?;
         Some(Self {
             handle,
             actions: Vec::new(),
             icons: Vec::new(),
-            painter: menu_ink().and_then(|ink| Some((Painter::new(size)?, ink))),
+            painter: menu_ink().and_then(|ink| Some((Painter::new(icons.cell, icons.em)?, ink))),
         })
     }
 
     fn append(&self, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
-        let mut text = menu_text(text);
-        // An item's icon takes the place of its check mark, so a checked
-        // item also says "On", in the column at the right edge.
-        if flags.contains(MF_CHECKED) {
-            text.push_str("\tOn");
-        }
-        let text = HSTRING::from(text);
+        let text = HSTRING::from(menu_text(text));
         // SAFETY: `handle` is our live menu and `text` outlives the call; the
         // menu copies the string.
         let _ = unsafe { AppendMenuW(self.handle, flags, id, &text) };
@@ -557,14 +591,16 @@ impl Menu {
         self.append(MF_STRING | MF_GRAYED, 0, text);
     }
 
-    /// A command; returns its id.
+    /// A command with an icon; returns its id.
     fn item(&mut self, glyph: &str, text: &str, action: TrayAction) -> u32 {
-        self.item_with(glyph, text, action, MF_STRING)
+        self.item_with(Some(glyph), text, action, MF_STRING)
     }
 
+    /// `glyph` is `None` for an item that can be checked: Windows draws an
+    /// icon in the check mark's place, which would hide it.
     fn item_with(
         &mut self,
-        glyph: &str,
+        glyph: Option<&str>,
         text: &str,
         action: TrayAction,
         flags: MENU_ITEM_FLAGS,
@@ -573,7 +609,9 @@ impl Menu {
         let id = self.actions.len();
         self.append(flags, id, text);
         let id = u32::try_from(id).expect("a tray menu has a handful of items");
-        self.set_icon(id, glyph, flags.contains(MF_GRAYED));
+        if let Some(glyph) = glyph {
+            self.set_icon(id, glyph, flags.contains(MF_GRAYED));
+        }
         id
     }
 
@@ -611,8 +649,8 @@ impl Menu {
     }
 
     /// The whole menu for this state. Built fresh each time it opens.
-    fn build(snapshot: &Snapshot, status: &AppStatus, icon_size: u32) -> Option<Self> {
-        let mut menu = Self::new(icon_size)?;
+    fn build(snapshot: &Snapshot, status: &AppStatus, icons: IconSize) -> Option<Self> {
+        let mut menu = Self::new(icons)?;
 
         menu.info(&headline(snapshot));
         for row in &snapshot.dimensions {
@@ -672,7 +710,7 @@ impl Menu {
             MF_STRING
         };
         menu.item_with(
-            glyph::PC,
+            None,
             "Start with Windows",
             TrayAction::SetAutostart(!status.autostart),
             autostart,
@@ -684,7 +722,7 @@ impl Menu {
             MF_STRING
         };
         menu.item_with(
-            update_icon,
+            Some(update_icon),
             &update_label,
             TrayAction::CheckForUpdates,
             update_flags,
@@ -765,10 +803,10 @@ fn menu_text(text: &str) -> String {
 /// Shows the menu at (`x`, `y`) and runs what was chosen. Runs a modal loop,
 /// so it must not hold the [`WINDOW`] borrow.
 fn show_menu(window: HWND, x: i32, y: i32) {
-    let Some(((snapshot, status), size)) = with_window(|w| (w.snapshot(), w.size)) else {
+    let Some(((snapshot, status), cell)) = with_window(|w| (w.snapshot(), w.size)) else {
         return;
     };
-    let Some(menu) = Menu::build(&snapshot, &status, size) else {
+    let Some(menu) = Menu::build(&snapshot, &status, IconSize::new(window, cell)) else {
         return;
     };
     // SAFETY: plain calls on our own window and menu, on the thread that owns

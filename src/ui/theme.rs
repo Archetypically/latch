@@ -137,13 +137,18 @@ pub mod size {
     pub const TITLE: Pixels = px(20.);
     pub const BODY: Pixels = px(14.);
     pub const SECONDARY: Pixels = px(12.);
-    /// Caption glyphs in Segoe Fluent Icons.
+    /// The window buttons' glyphs, at Windows' own size.
     pub const GLYPH: Pixels = px(10.);
-    /// The check in dropdown lists.
-    pub const ICON: Pixels = px(12.);
-    /// The icon on a menu item, an action or a button: the icon font's own
-    /// grid, so strokes land on whole pixels, and a little over body text.
-    pub const ACTION_ICON: Pixels = px(16.);
+    /// Beside secondary text, and the dropdown's chevron.
+    pub const SMALL_ICON: Pixels = SECONDARY;
+    /// Beside body text: the same em as the text, so a full-height icon
+    /// draws 1.4 times as tall as the capitals.
+    pub const ICON: Pixels = BODY;
+    /// The plus fills 13/16 of its em where other icons fill 14 to 16, so
+    /// it gets a larger em to look the same size.
+    pub const ICON_PLUS: Pixels = px(16.);
+    /// The square every icon is centered in, so labels line up in a column.
+    pub const ICON_CELL: Pixels = px(16.);
 }
 
 /// Space and shape on the 4 px grid.
