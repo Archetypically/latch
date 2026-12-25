@@ -6,6 +6,9 @@
 //! tells the runtime to reload. If the file changes on disk, the window
 //! reloads it when it regains focus or when the runtime reports new state.
 
+mod about;
+mod add;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,10 +16,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId,
-    Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, Pixels, ScrollHandle,
-    SharedString, Subscription, Task, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowOptions, anchored, canvas, deferred, div,
-    fill, point, prelude::*, px, relative, size,
+    Entity, ExternalPaths, FocusHandle, Focusable as _, FontWeight, KeyDownEvent, Pixels,
+    ScrollHandle, SharedString, Subscription, Task, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions,
+    anchored, canvas, deferred, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::app_icon::{AppIcon, AppIcons};
@@ -31,9 +34,8 @@ use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::config::DetectionMode;
 use crate::core::config::{self, Config, Game};
 use crate::core::state::{
-    AccessStep, Command, Detection, Fallback, GrantStatus, IconState, Snapshot, UpdateStatus,
+    AccessStep, Command, Detection, Fallback, GrantStatus, IconState, Snapshot,
 };
-use crate::core::watcher::RunningApp;
 use crate::win::hdr::DisplayInfo;
 use crate::win::{file_dialog, paths, setup as win_setup};
 
@@ -42,8 +44,6 @@ const CONFIRM_FOR: Duration = Duration::from_secs(4);
 /// A dropdown closed by a click outside ignores a reopen this soon, since
 /// that click was on its own trigger.
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
-/// Running apps listed on the add page, at most.
-const RUNNING_LIMIT: usize = 60;
 /// Width of text fields and dropdowns on the right of a row.
 const FIELD_WIDTH: f32 = 248.;
 /// Width of a caption button (minimize, maximize, close), as Windows draws them.
@@ -123,6 +123,7 @@ enum Page {
     Add,
     Desktop,
     General,
+    About,
 }
 
 /// The dropdowns.
@@ -195,8 +196,8 @@ pub struct SettingsView {
 
     displays: Load<Vec<DisplayInfo>>,
     presets: Load<Vec<String>>,
-    running: Load<Vec<RunningApp>>,
-    add_filter: String,
+    /// Add a game's search.
+    search: add::Search,
 
     picker: Option<Picker>,
     highlight: usize,
@@ -387,8 +388,11 @@ impl SettingsView {
             cx.new(|cx| TextInput::new("Name", "Same as the file name", false, window, cx));
         let exe_input =
             cx.new(|cx| TextInput::new("Executable", "Overwatch.exe", true, window, cx));
-        let add_input =
-            cx.new(|cx| TextInput::new("Executable to add", "Overwatch.exe", true, window, cx));
+        let dropdown = Self::search_dropdown(cx);
+        let add_input = cx.new(|cx| {
+            TextInput::new("Find a game", "Search, or type a file name", false, window, cx)
+                .with_dropdown(glyph::SEARCH, dropdown)
+        });
         let sonar_input =
             cx.new(|cx| TextInput::new("Sonar Game preset", "Don't change", false, window, cx));
         let desktop_sonar_input = cx.new(|cx| {
@@ -429,14 +433,13 @@ impl SettingsView {
                 window,
                 |this, _, event, window, cx| match event {
                     TextInputEvent::Changed(text) => {
-                        this.add_filter.clone_from(text);
-                        // Typing answers the "add" hint, so it goes.
+                        // Typing answers a problem with the last try.
                         if this.problem.as_ref().is_some_and(|p| p.field == Field::Add) {
                             this.problem = None;
                         }
-                        cx.notify();
+                        this.search_typed(text, cx);
                     }
-                    TextInputEvent::Submit(text) => this.add_game(text, None, window, cx),
+                    TextInputEvent::Submit(_) => this.search_entered(window, cx),
                     TextInputEvent::Commit(_) => {}
                 },
             ),
@@ -471,6 +474,11 @@ impl SettingsView {
             this.reveal_game();
             cx.notify();
         }));
+        let search_focus = add_input.focus_handle(cx);
+        subscriptions.push(cx.on_focus(&search_focus, window, |this, window, cx| {
+            this.open_search(window, cx);
+        }));
+        subscriptions.push(cx.on_blur(&search_focus, window, |this, _, cx| this.close_search(cx)));
         let mut this = Self {
             path,
             config,
@@ -490,8 +498,7 @@ impl SettingsView {
             desktop_sonar_input,
             displays: Load::Loading,
             presets: Load::Loading,
-            running: Load::Loading,
-            add_filter: String::new(),
+            search: add::Search::default(),
             picker: None,
             highlight: 0,
             menu_focus: cx.focus_handle(),
@@ -516,7 +523,8 @@ impl SettingsView {
         this.load_displays(cx);
         this.load_presets(cx);
         if this.page == Page::Add {
-            this.load_running(cx);
+            this.scan_games(cx);
+            window.focus(&this.search_focus(cx), cx);
         }
         this
     }
@@ -561,22 +569,6 @@ impl SettingsView {
                         Load::Failed(sentence(&e))
                     }
                 };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn load_running(&mut self, cx: &mut Context<Self>) {
-        self.running = Load::Loading;
-        let services = Live::get(cx).services.clone();
-        cx.spawn(async move |this, cx| {
-            let list = cx
-                .background_executor()
-                .spawn(async move { services.running_apps() })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.running = Load::Ready(list);
                 cx.notify();
             });
         })
@@ -808,39 +800,30 @@ impl SettingsView {
         }
     }
 
-    /// Add the game in `raw`, a file name or a full path. `path` is where
-    /// its exe is, when the caller knows better.
+    /// Add the game that runs as `exe`, a file name the list does not have,
+    /// and show its page. `path` is where it is, if known.
     fn add_game(
         &mut self,
-        raw: &str,
+        exe: &str,
         path: Option<&Path>,
+        name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let exe = match normalize_exe(raw) {
-            Ok(exe) => exe,
-            Err(message) => return self.set_problem(Field::Add, message, cx),
-        };
-        let typed = typed_path(raw, &exe);
         let key = exe.to_lowercase();
-        if self.game(&key).is_some() {
-            return self.set_problem(Field::Add, format!("Your list already has {exe}."), cx);
-        }
-        if self.save(Field::Add, cx, |c| c.games.push(Game::new(exe))) {
-            if let Some(path) = path.map(Path::to_owned).or(typed) {
-                AppIcons::learn(cx, &key, &path);
+        let mut game = Game::new(exe);
+        game.name = name;
+        if self.save(Field::Add, cx, |c| c.games.push(game)) {
+            if let Some(path) = path {
+                AppIcons::learn(cx, &key, path);
             }
-            self.clear_add(cx);
+            self.clear_search(cx);
             self.arrive(&key);
             self.select(Page::Game(key), window, cx);
+        } else {
+            // The problem shows where the list is.
+            self.close_search(cx);
         }
-    }
-
-    /// Empty the field on Add a game, which also filters its list.
-    fn clear_add(&mut self, cx: &mut Context<Self>) {
-        self.add_input
-            .update(cx, |input, cx| input.set_text("", cx));
-        self.add_filter.clear();
     }
 
     fn arrive(&mut self, key: &str) {
@@ -873,45 +856,6 @@ impl SettingsView {
             }
         }
         (exes, other)
-    }
-
-    /// Open Windows' file window to find games' exes, and add what it picks.
-    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.browsing, true) {
-            return;
-        }
-        let owner = platform::hwnd(window).map(|hwnd| hwnd.0 as isize);
-        let (tx, rx) = async_channel::bounded(1);
-        // A thread of its own: the file window blocks it until it closes.
-        std::thread::spawn(move || {
-            let _ = tx.send_blocking(file_dialog::pick_exes(owner));
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = rx.recv().await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.browsing = false;
-                match picked {
-                    Ok(Ok(paths)) if paths.is_empty() => {}
-                    Ok(Ok(paths)) => {
-                        this.add_files(&paths, window, cx);
-                        // The button that had the focus went with the page.
-                        if this.page != Page::Add {
-                            window.focus(&this.rail_focus, cx);
-                        }
-                    }
-                    failed => {
-                        log::warn!("settings: the file window failed: {failed:?}");
-                        this.set_problem(
-                            Field::Add,
-                            "Windows could not open its file window. Type the file name instead."
-                                .to_owned(),
-                            cx,
-                        );
-                    }
-                }
-            });
-        })
-        .detach();
     }
 
     /// Files dropped on the window or picked with Browse: add each game not
@@ -952,7 +896,7 @@ impl SettingsView {
         {
             return;
         }
-        self.clear_add(cx);
+        self.clear_search(cx);
         // Listed games too: dropping a game that moved finds its icon again.
         for (exe, path) in &exes {
             AppIcons::learn(cx, &exe.to_lowercase(), path);
@@ -1139,8 +1083,11 @@ impl SettingsView {
             return;
         }
         self.save_pending_edits(window, cx);
+        if self.page == Page::Add {
+            self.clear_search(cx);
+        }
         if page == Page::Add {
-            self.load_running(cx);
+            self.scan_games(cx);
         }
         self.show(page);
         self.problem = None;
@@ -1155,7 +1102,7 @@ impl SettingsView {
     /// The pages in rail order, for arrow keys.
     fn rail_pages(&self) -> Vec<Page> {
         let mut pages: Vec<Page> = self.games().iter().map(|g| Page::Game(g.key())).collect();
-        pages.extend([Page::Add, Page::Desktop, Page::General]);
+        pages.extend([Page::Add, Page::Desktop, Page::General, Page::About]);
         pages
     }
 
@@ -1274,7 +1221,14 @@ impl SettingsView {
             .when(dot, |d| d.child(controls::engaged_dot(theme.brass)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.select(page.clone(), window, cx);
-                window.focus(&this.rail_focus, cx);
+                // Someone who opens Add a game means to search. Arrow keys
+                // passing it leave the focus in the rail.
+                let focus = if page == Page::Add {
+                    this.search_focus(cx)
+                } else {
+                    this.rail_focus.clone()
+                };
+                window.focus(&focus, cx);
             }))
     }
 
@@ -1444,6 +1398,17 @@ impl SettingsView {
                 Page::General,
                 controls::icon(glyph::SETTINGS, cx).into_any_element(),
                 "General".into(),
+                None,
+                false,
+                theme,
+                window,
+                cx,
+            ))
+            .child(self.rail_item(
+                count + 3,
+                Page::About,
+                controls::icon(glyph::INFO, cx).into_any_element(),
+                "About".into(),
                 None,
                 false,
                 theme,
@@ -1928,179 +1893,6 @@ impl SettingsView {
             )
     }
 
-    #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
-    fn render_add(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let mono = Fonts::global(cx).mono.clone();
-        let theme = *theme;
-        let empty = self.games().is_empty();
-        let filter = self.add_filter.trim().to_lowercase();
-        let configured: Vec<String> = self.games().iter().map(Game::key).collect();
-
-        let list: AnyElement = match &self.running {
-            Load::Loading => {
-                controls::secondary("Looking for running apps…", &theme).into_any_element()
-            }
-            Load::Failed(error) => controls::attention(error.clone(), &theme).into_any_element(),
-            Load::Ready(running) => {
-                let matches: Vec<RunningApp> = running
-                    .iter()
-                    .filter(|app| !configured.contains(&app.exe.to_lowercase()))
-                    .filter(|app| filter.is_empty() || app.exe.to_lowercase().contains(&filter))
-                    .take(RUNNING_LIMIT)
-                    .cloned()
-                    .collect();
-                if matches.is_empty() {
-                    controls::secondary(
-                        if filter.is_empty() {
-                            "No running apps to add. Start the game, then come back."
-                        } else {
-                            "No match. Press Enter to add it."
-                        },
-                        &theme,
-                    )
-                    .into_any_element()
-                } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(matches.into_iter().enumerate().map(|(index, app)| {
-                            let RunningApp { exe, path } = app;
-                            let icon = path
-                                .as_deref()
-                                .map_or(AppIcon::Missing, |path| AppIcons::exe(path, window, cx));
-                            let label: SharedString = format!("Add {exe}").into();
-                            let group: SharedString = format!("running-{index}").into();
-                            let focus = window
-                                .use_keyed_state(("running-focus", index), cx, |_, cx| {
-                                    cx.focus_handle().tab_stop(true)
-                                })
-                                .read(cx)
-                                .clone();
-                            let ringed =
-                                focus.is_focused(window) && window.last_input_was_keyboard();
-                            div()
-                                .id(("running", index))
-                                .role(gpui::Role::Button)
-                                .aria_label(label)
-                                .group(group.clone())
-                                .track_focus(&focus)
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .h(px(36.))
-                                .px(px(10.))
-                                .rounded(space::RADIUS_CONTROL)
-                                .border_1()
-                                .border_color(gpui::transparent_black())
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(theme.hover))
-                                .active(move |s| s.bg(theme.pressed))
-                                .focus_visible(move |s| s.border_color(theme.focus))
-                                .child(icon.or_glyph(glyph::APP, &theme, cx))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_family(mono.clone())
-                                        .text_size(type_size::BODY)
-                                        .line_height(px(20.))
-                                        .text_color(theme.text)
-                                        .child(exe.clone()),
-                                )
-                                // One plus per row is noise, so it shows under
-                                // the pointer and with keyboard focus.
-                                .child(
-                                    controls::icon(glyph::ADD, cx)
-                                        .text_color(theme.text)
-                                        .opacity(if ringed { 1. } else { 0. })
-                                        .group_hover(group, |s| s.opacity(1.)),
-                                )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.add_game(&exe, path.as_deref(), window, cx);
-                                }))
-                        }))
-                        .into_any_element()
-                }
-            }
-        };
-
-        let typed = self.add_filter.clone();
-        div()
-            .flex()
-            .flex_col()
-            .child(Self::page_title("Add a game", &theme))
-            .child(controls::secondary(
-                if empty {
-                    "No games yet. Type a file name, browse, or pick a running app."
-                } else {
-                    "Type a file name, browse, or pick a running app."
-                },
-                &theme,
-            ))
-            .child(
-                div()
-                    .flex()
-                    // The buttons go under the field in a narrow window.
-                    .flex_wrap()
-                    .items_start()
-                    .gap(px(12.))
-                    .pt(px(16.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .flex_1()
-                            .min_w(px(200.))
-                            .child(self.add_input.clone())
-                            .children(self.problem_at(Field::Add, &theme)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .gap(px(12.))
-                            .child(
-                                controls::icon_button(
-                                    "browse",
-                                    glyph::BROWSE,
-                                    "Browse…",
-                                    Tone::Quiet,
-                                    false,
-                                    &theme,
-                                    cx,
-                                )
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.browse(window, cx)),
-                                ),
-                            )
-                            .child(
-                                // Enabled even when empty: a click then says
-                                // what to type, where a dimmed button would
-                                // say nothing.
-                                controls::icon_button(
-                                    "add",
-                                    glyph::ADD,
-                                    "Add game",
-                                    Tone::Primary,
-                                    false,
-                                    &theme,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.add_game(&typed, None, window, cx);
-                                    },
-                                )),
-                            ),
-                    ),
-            )
-            .child(controls::section("Running now", &theme))
-            .child(list)
-            .into_any_element()
-    }
-
     fn render_desktop(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Ok(config) = &self.config else {
             return controls::nothing();
@@ -2148,81 +1940,10 @@ impl SettingsView {
 
     #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
     fn render_general(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let status = Live::get(cx).status.clone();
-        let mono = Fonts::global(cx).mono.clone();
+        let autostart = Live::get(cx).status.autostart;
         let config = self.config.as_ref().ok();
         let editable = config.is_some();
         let toasts = config.is_some_and(|c| c.general.toasts);
-        let check_updates = config.is_some_and(|c| c.general.check_updates);
-
-        let (update_text, update_failed): (SharedString, bool) = match &status.update {
-            UpdateStatus::Idle => ("No check yet.".into(), false),
-            UpdateStatus::Checking => ("Checking…".into(), false),
-            UpdateStatus::UpToDate => ("You have the latest version.".into(), false),
-            UpdateStatus::Installing { version } => (
-                format!("Installing {version}, then restarting.").into(),
-                false,
-            ),
-            UpdateStatus::Deferred { version } => (
-                format!("{version} installs when the game closes.").into(),
-                false,
-            ),
-            UpdateStatus::Failed(message) => (sentence(message).into(), true),
-        };
-        let busy = matches!(
-            status.update,
-            UpdateStatus::Checking
-                | UpdateStatus::Installing { .. }
-                | UpdateStatus::Deferred { .. }
-        );
-        let autostart = status.autostart;
-        let path_note = |path: &Path| -> SharedString { path.display().to_string().into() };
-        let file_row = |id: &'static str,
-                        glyph: &'static str,
-                        label: &'static str,
-                        path: PathBuf,
-                        cx: &mut Context<Self>| {
-            let shown = path_note(&path);
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(space::SECTION_GAP)
-                .min_h(space::ROW)
-                .py(px(12.))
-                .border_b_1()
-                .border_color(theme.hairline)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .text_size(type_size::BODY)
-                                .line_height(px(20.))
-                                .text_color(theme.text)
-                                .child(label),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .font_family(mono.clone())
-                                .text_size(type_size::SECONDARY)
-                                .line_height(px(16.))
-                                .text_color(theme.text_secondary)
-                                .child(shown),
-                        ),
-                )
-                .child(
-                    controls::icon_button(id, glyph, "Open", Tone::Quiet, false, theme, cx)
-                        .on_click(
-                            cx.listener(move |_, _, _, cx| Live::get(cx).services.open_path(&path)),
-                        ),
-                )
-        };
 
         div()
             .flex()
@@ -2242,7 +1963,14 @@ impl SettingsView {
                         .child(controls::secondary(
                             "Fix it in a text editor, save, and come back here.",
                             theme,
-                        )),
+                        ))
+                        .child(div().flex().pt(px(8.)).child(Self::open_button(
+                            "fix-config",
+                            glyph::FILE,
+                            &self.path,
+                            theme,
+                            cx,
+                        ))),
                 )
             })
             .child(controls::row(
@@ -2280,72 +2008,8 @@ impl SettingsView {
                 ),
                 theme,
             ))
-            .child(controls::row(
-                "Check for updates daily",
-                Some("From GitHub.".into()),
-                !editable,
-                controls::switch(
-                    "updates",
-                    check_updates,
-                    !editable,
-                    "Check for updates daily",
-                    theme,
-                    cx,
-                    Rc::new(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.save(Field::Page, cx, |c| c.general.check_updates = on);
-                    })),
-                ),
-                theme,
-            ))
-            .child(controls::row(
-                "Updates",
-                (!update_failed).then(|| update_text.clone()),
-                false,
-                controls::icon_button(
-                    "check-now",
-                    glyph::SYNC,
-                    "Check now",
-                    Tone::Quiet,
-                    busy,
-                    theme,
-                    cx,
-                )
-                .when(!busy, |d| {
-                    d.on_click(cx.listener(|_, _, _, cx| {
-                        Live::get(cx).services.check_for_updates();
-                    }))
-                }),
-                theme,
-            ))
-            .when(update_failed, |d| {
-                d.child(
-                    div()
-                        .pt(px(8.))
-                        .child(controls::attention(update_text, theme)),
-                )
-            })
             .children(self.page_problem(theme))
             .child(self.render_detection(theme, cx))
-            .child(controls::section("Files", theme))
-            .child(file_row(
-                "open-config",
-                glyph::FILE,
-                "Config file",
-                self.path.clone(),
-                cx,
-            ))
-            .child(file_row(
-                "open-log",
-                glyph::LOG,
-                "Log",
-                paths::log_path(),
-                cx,
-            ))
-            .child(div().pt(space::SECTION_GAP).child(controls::secondary(
-                format!("Latch {}", status.version),
-                theme,
-            )))
             .into_any_element()
     }
 
@@ -2850,9 +2514,10 @@ impl Render for SettingsView {
                 Some(game) => self.render_game(&game, &theme, cx),
                 None => controls::nothing(),
             },
-            Page::Add => self.render_add(&theme, window, cx),
+            Page::Add => self.render_add(&theme, cx),
             Page::Desktop => self.render_desktop(&theme, cx),
             Page::General => self.render_general(&theme, cx),
+            Page::About => self.render_about(&theme, cx),
         };
 
         div()

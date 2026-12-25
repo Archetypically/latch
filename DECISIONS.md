@@ -481,8 +481,9 @@ smoke` and as the `smoke` job in `ci.yml`. Each run uploads its screenshots,
 
 - **It checks:** setup opens on a first start, the taskbar has the tray icon,
   the ETW session starts, Latch sees five starts and exits of a dummy
-  `Overwatch.exe` by event, setup, settings and the flyout draw, Latch stays
-  up, and Quit exits with code 0 and stops the session.
+  `Overwatch.exe` by event, setup, settings and the flyout draw, the search
+  finds a game that Epic installed and adds it, Latch stays up, and Quit exits
+  with code 0 and stops the session.
 - **It cannot cover:** HDR (the runner has no HDR display), Sonar (no
   SteelSeries GG), the admin prompt and the event access grant (the runner
   already has admin rights), Mica and anti-cheat games.
@@ -539,7 +540,8 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
   with this version. Dropping the `.exe` or a shortcut on settings teaches it
   at once, also for a game already in the list, and so does typing its full
   path. Use the same steps for a game whose anti-cheat hides its path from
-  Latch. Latch does not search the disk, Steam or the registry for games.
+  Latch. Add a game's search now finds a path too, from the stores' own
+  records (see "Game search and About").
 - **The path lives outside the config**, in
   `%LOCALAPPDATA%\Latch\game-paths.toml`. That file describes this PC, and an
   older Latch refuses a config with a key it does not know. If you disagree: a
@@ -573,6 +575,45 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
   its search box, and can pick several at once. Latch opens the window itself
   rather than through gpui, whose version cannot list only `.exe` files and
   shortcuts. It starts in Program Files, then in the last folder you used.
+
+## Game search and About (Friday, December 25th, 2026)
+
+You asked whether Add a game should search your installed games, then for an
+About tab, then "Build both". SPEC.md "Finding installed games" has the sources
+and the order.
+
+- **Latch now reads the stores' records.** That reverses the earlier rule that
+  it never looks in Steam or the registry. It reads them only when you open Add
+  a game, never in the tray, and sends nothing anywhere.
+- **A guess never goes in unasked.** A wrong file name fails silently, so a game
+  with several possible exes asks which one, once, before Latch adds it. If you
+  disagree: add the best guess at once and let the Executable field fix it.
+- **Steam names more than one exe** for some games (DirectX 11 and 12 builds).
+  Steam asks at launch, so Latch asks too.
+- **Battle.net names no exe on disk**, so `KNOWN` in
+  `src/core/stores/battle_net.rs` lists 15 of its games. A game missing there
+  (Call of Duty, whose file names change by the year) gets a guess and the
+  question. If you disagree: tell me the exe and it joins the list.
+- **The search replaces "Running now".** Running apps follow the games in the
+  same list. Windows' own programs, those under its folder, no longer show.
+- **"Add game" went.** Enter or a click on a row adds it. A typed file name gets
+  a row of its own when nothing else fits, or when it ends in `.exe`.
+- **The list opens when you open the page**, so one click shows every game.
+- **A listed game stays in the results**, marked "In your list", and opens its
+  page. Two games with the same exe name (Half-Life 2 and its relatives) count
+  as one, because Latch tells games apart by that name only.
+- **A picked game brings its title**, so toasts say "Baldur's Gate 3", not
+  "bg3". You can clear it on the game's page.
+- **EA, Ubisoft and others** show up only while they run. If you want them, their
+  records need a reader each.
+- **About took the update settings along** with the version, the config file and
+  the log, so General keeps toasts, startup and detection. When Latch cannot
+  read the config, General still offers to open it.
+
+What only your PC can show: your real Steam, Battle.net and Xbox records (I
+built stand-ins from their documented formats), whether anti-cheat lets Latch
+read a game's icon, and how long the search takes on your drives. The log says:
+"found installed games in 85 ms: Steam 12, Battle.net 2, ...".
 
 ## Text in E-Prime and the active voice (Friday, December 25th, 2026)
 

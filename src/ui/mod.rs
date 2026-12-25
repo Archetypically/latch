@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use gpui::{App, Global, KeyBinding, Window, actions};
 
 use crate::core::game_paths::GamePaths;
+use crate::core::game_search::Found;
 use crate::core::state::{AppStatus, Command, Snapshot};
-use crate::core::watcher::RunningApp;
 use crate::win::hdr::DisplayInfo;
 
 use self::app_icon::AppIcons;
@@ -43,12 +43,15 @@ pub trait Services: Send + Sync + 'static {
     fn displays(&self) -> Result<Vec<DisplayInfo>, String>;
     /// Sonar Game presets by name, for the preset picker. Slow: HTTP.
     fn sonar_presets(&self) -> Result<Vec<String>, String>;
-    /// Running apps, for "Running now". Slow-ish.
-    fn running_apps(&self) -> Vec<RunningApp>;
+    /// Installed games and running apps, for Add a game. Slow: reads the
+    /// stores' files and the process list.
+    fn games_to_add(&self) -> Vec<Found>;
     fn set_autostart(&self, enabled: bool);
     fn check_for_updates(&self);
     /// Open a file or folder with its default app.
     fn open_path(&self, path: &Path);
+    /// Open a web page in the browser.
+    fn open_link(&self, url: &'static str);
     /// Quit Latch.
     fn quit(&self);
     /// Run an event access step (one UAC prompt).

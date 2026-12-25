@@ -2,7 +2,7 @@
 //! but not one that lists only exes, and a game's folder holds hundreds of
 //! other files.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -10,9 +10,9 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
     FOLDERID_ProgramFiles, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
     FOS_NOCHANGEDIR, FileOpenDialog, IFileOpenDialog, IShellItem, KF_FLAG_DEFAULT,
-    SHGetKnownFolderItem, SIGDN_FILESYSPATH,
+    SHCreateItemFromParsingName, SHGetKnownFolderItem, SIGDN_FILESYSPATH,
 };
-use windows::core::{GUID, Result, w};
+use windows::core::{GUID, HSTRING, Result, w};
 
 use super::setup::{Com, take_string};
 
@@ -20,9 +20,9 @@ use super::setup::{Com, take_string};
 const DIALOG: GUID = GUID::from_u128(0x3b7f_4d0a_92c1_4e6d_8a55_c0d1_7e2f_6b94);
 
 /// Ask for one or more exes, or shortcuts to them, in a window over `owner`.
-/// Empty when the user cancels. Blocks until the window closes, so call it on
-/// a thread of its own.
-pub fn pick_exes(owner: Option<isize>) -> Result<Vec<PathBuf>> {
+/// Empty when the user cancels. Opens in `folder`, or without one where it was
+/// last. Blocks until the window closes, so call it on a thread of its own.
+pub fn pick_exes(owner: Option<isize>, folder: Option<&Path>) -> Result<Vec<PathBuf>> {
     let _com = Com::enter()?;
     let types = [COMDLG_FILTERSPEC {
         pszName: w!("Games and shortcuts"),
@@ -46,6 +46,14 @@ pub fn pick_exes(owner: Option<isize>) -> Result<Vec<PathBuf>> {
             SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)
         {
             let _ = dialog.SetDefaultFolder(&folder);
+        }
+        if let Some(folder) = folder
+            && let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &HSTRING::from(folder.as_os_str()),
+                None,
+            )
+        {
+            let _ = dialog.SetFolder(&folder);
         }
         match dialog.Show(owner.map(|hwnd| HWND(hwnd as *mut _))) {
             Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(Vec::new()),

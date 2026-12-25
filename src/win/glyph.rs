@@ -60,6 +60,10 @@ pub const BACK: &str = "\u{E72B}";
 pub const FOLDER: &str = "\u{E8B7}";
 /// Pick a folder or a file.
 pub const BROWSE: &str = "\u{E838}";
+/// Find something by typing.
+pub const SEARCH: &str = "\u{E721}";
+/// About Latch.
+pub const INFO: &str = "\u{E946}";
 /// Open a window.
 pub const OPEN: &str = "\u{E8A7}";
 

@@ -37,14 +37,29 @@ const KNOWN: [Known; 15] = [
     known("pro", "Overwatch", "Overwatch.exe", ""),
     known("wow", "World of Warcraft", "Wow.exe", "_retail_"),
     known("wowf", "World of Warcraft: Forever", "Wow.exe", "_forever_"),
-    known("wow_classic", "World of Warcraft Classic", "WowClassic.exe", "_classic_"),
-    known("wow_classic_era", "World of Warcraft Classic Era", "WowClassic.exe", "_classic_era_"),
+    known(
+        "wow_classic",
+        "World of Warcraft Classic",
+        "WowClassic.exe",
+        "_classic_",
+    ),
+    known(
+        "wow_classic_era",
+        "World of Warcraft Classic Era",
+        "WowClassic.exe",
+        "_classic_era_",
+    ),
     known("fenris", "Diablo IV", "Diablo IV.exe", ""),
     known("d3", "Diablo III", "Diablo III64.exe", ""),
     known("osi", "Diablo II: Resurrected", "D2R.exe", ""),
     known("anbs", "Diablo Immortal", "DiabloImmortal.exe", ""),
     known("hsb", "Hearthstone", "Hearthstone.exe", ""),
-    known("hero", "Heroes of the Storm", "HeroesOfTheStorm_x64.exe", ""),
+    known(
+        "hero",
+        "Heroes of the Storm",
+        "HeroesOfTheStorm_x64.exe",
+        "",
+    ),
     known("s1", "StarCraft", "StarCraft.exe", ""),
     known("s2", "StarCraft II", "SC2_x64.exe", ""),
     known("w3", "Warcraft III: Reforged", "Warcraft III.exe", ""),
@@ -56,18 +71,20 @@ pub fn games(product_db: &[u8]) -> Vec<FoundGame> {
     products(product_db)
         .into_iter()
         .filter_map(|product| {
-            let known = KNOWN.iter().find(|k| k.code.eq_ignore_ascii_case(&product.code));
+            let known = KNOWN
+                .iter()
+                .find(|k| k.code.eq_ignore_ascii_case(&product.code));
             let folder = product.folder;
             let Some(known) = known else {
                 // Battle.net names the folder after the game.
                 let name = folder.file_name()?.to_string_lossy().into_owned();
-                return FoundGame::new(Store::BattleNet, &name, folder, &[]);
+                return FoundGame::new(Store::BattleNet, &name, &folder, &[]);
             };
             let folder = inside(&folder, known.folder)
                 .filter(|own| own.is_dir())
                 .unwrap_or(folder);
             let exe: Vec<PathBuf> = find_named(&folder, known.exe).into_iter().collect();
-            FoundGame::new(Store::BattleNet, known.name, folder, &exe)
+            FoundGame::new(Store::BattleNet, known.name, &folder, &exe)
         })
         .collect()
 }
@@ -81,7 +98,7 @@ struct Product {
 /// Latch reads: product 1 { code 2, settings 3 { folder 1 }, state 4 { base 1
 /// { installed 1, playable 2 } } }.
 fn products(bytes: &[u8]) -> Vec<Product> {
-    Fields(bytes)
+    Message(bytes)
         .messages(1)
         .filter_map(|product| {
             let code = product.text(2)?;
@@ -98,9 +115,9 @@ fn products(bytes: &[u8]) -> Vec<Product> {
         .collect()
 }
 
-/// The fields of a protobuf message.
+/// A protobuf message.
 #[derive(Clone, Copy)]
-struct Fields<'a>(&'a [u8]);
+struct Message<'a>(&'a [u8]);
 
 enum Field<'a> {
     Number(u64),
@@ -108,10 +125,29 @@ enum Field<'a> {
     Other,
 }
 
-impl<'a> Fields<'a> {
+impl<'a> Message<'a> {
+    /// Its fields by number, up to the first thing that is no protobuf.
+    fn fields(self) -> impl Iterator<Item = (u64, Field<'a>)> {
+        let mut rest = self.0;
+        std::iter::from_fn(move || {
+            let head = varint(&mut rest)?;
+            let field = match head & 7 {
+                0 => Field::Number(varint(&mut rest)?),
+                1 => take(&mut rest, 8).map(|_| Field::Other)?,
+                2 => {
+                    let size = usize::try_from(varint(&mut rest)?).ok()?;
+                    Field::Bytes(take(&mut rest, size)?)
+                }
+                5 => take(&mut rest, 4).map(|_| Field::Other)?,
+                _ => return None,
+            };
+            Some((head >> 3, field))
+        })
+    }
+
     fn messages(self, tag: u64) -> impl Iterator<Item = Self> {
-        self.filter_map(move |(at, field)| match field {
-            Field::Bytes(bytes) if at == tag => Some(Fields(bytes)),
+        self.fields().filter_map(move |(at, field)| match field {
+            Field::Bytes(bytes) if at == tag => Some(Message(bytes)),
             _ => None,
         })
     }
@@ -124,46 +160,25 @@ impl<'a> Fields<'a> {
     }
 
     fn flag(self, tag: u64) -> bool {
-        self.into_iter()
+        self.fields()
             .any(|(at, field)| at == tag && matches!(field, Field::Number(n) if n != 0))
-    }
-
-    fn varint(&mut self) -> Option<u64> {
-        let mut value = 0;
-        for shift in (0..64).step_by(7) {
-            let (&byte, rest) = self.0.split_first()?;
-            self.0 = rest;
-            value |= u64::from(byte & 0x7F) << shift;
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-        }
-        None
-    }
-
-    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
-        let (taken, rest) = self.0.split_at_checked(count)?;
-        self.0 = rest;
-        Some(taken)
     }
 }
 
-/// Ends at the first thing that is no protobuf.
-impl<'a> Iterator for Fields<'a> {
-    type Item = (u64, Field<'a>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let head = self.varint()?;
-        let field = match head & 7 {
-            0 => Field::Number(self.varint()?),
-            1 => self.take(8).map(|_| Field::Other)?,
-            2 => {
-                let size = usize::try_from(self.varint()?).ok()?;
-                Field::Bytes(self.take(size)?)
-            }
-            5 => self.take(4).map(|_| Field::Other)?,
-            _ => return None,
-        };
-        Some((head >> 3, field))
+fn varint(rest: &mut &[u8]) -> Option<u64> {
+    let mut value = 0;
+    for shift in (0..64).step_by(7) {
+        let byte = take(rest, 1)?[0];
+        value |= u64::from(byte & 0x7F) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
     }
+    None
+}
+
+fn take<'a>(rest: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
+    let (taken, after) = rest.split_at_checked(count)?;
+    *rest = after;
+    Some(taken)
 }

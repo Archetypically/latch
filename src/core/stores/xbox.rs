@@ -65,5 +65,5 @@ fn game(folder: &Path) -> Option<FoundGame> {
             || folder.file_name().map(|n| n.to_string_lossy().into_owned()),
             |title| Some(title.to_owned()),
         )?;
-    FoundGame::new(Store::Xbox, &title, content, &named)
+    FoundGame::new(Store::Xbox, &title, &content, &named)
 }

@@ -59,9 +59,9 @@ pub struct FoundGame {
 impl FoundGame {
     /// `None` when the folder is gone or holds no exe a game could run as.
     /// `named` are the exes the store says it starts.
-    fn new(store: Store, name: &str, folder: PathBuf, named: &[PathBuf]) -> Option<Self> {
+    fn new(store: Store, name: &str, folder: &Path, named: &[PathBuf]) -> Option<Self> {
         let name = clean_name(name);
-        let folder = tidy(&folder);
+        let folder = tidy(folder);
         let (exes, sure) = exe::resolve(&folder, &name, named);
         (!name.is_empty() && !exes.is_empty()).then_some(Self {
             name,
@@ -95,7 +95,7 @@ impl FoundGame {
 }
 
 /// `Path::starts_with`, but blind to case, as Windows paths are.
-fn starts_with(path: &Path, folder: &Path) -> bool {
+pub fn starts_with(path: &Path, folder: &Path) -> bool {
     let mut parts = path.components();
     folder.components().all(|want| {
         parts

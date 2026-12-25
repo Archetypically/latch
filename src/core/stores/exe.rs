@@ -96,7 +96,9 @@ fn kind(exe: &Path) -> Kind {
     let words = words(stem);
     let run_on = words.concat();
     if OTHER.iter().any(|bad| run_on.contains(bad))
-        || words.iter().any(|word| OTHER_WORDS.contains(&word.as_str()))
+        || words
+            .iter()
+            .any(|word| OTHER_WORDS.contains(&word.as_str()))
     {
         Kind::Other
     } else if LAUNCHER.iter().any(|bad| run_on.contains(bad))
@@ -139,7 +141,8 @@ pub fn watched(exe: &Path) -> bool {
 }
 
 fn is_exe(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
 }
 
 /// Same file name, whatever the folder: all Latch can tell apart.
@@ -245,7 +248,7 @@ fn is_shipping(exe: &Path) -> bool {
 }
 
 /// The game an anti-cheat starts, from the settings it keeps beside it: Easy
-/// Anti-Cheat's `EasyAntiCheat\Settings.json`, BattlEye's
+/// Anti-Cheat's `EasyAntiCheat\Settings.json`, `BattlEye`'s
 /// `BattlEye\BELauncher.ini`.
 fn named_by_anti_cheat(folder: &Path, named: &[PathBuf]) -> Option<PathBuf> {
     // They sit beside the exe the store starts, which may be further down.
@@ -267,8 +270,7 @@ fn named_by_anti_cheat(folder: &Path, named: &[PathBuf]) -> Option<PathBuf> {
 
 /// `"executable": "Discovery/Binaries/Win64/Discovery.exe"`.
 fn easy_anti_cheat(json: &str) -> Option<String> {
-    let json: serde_json::Value =
-        serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
+    let json: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
     json.as_object()?
         .iter()
         .find(|(key, _)| key.to_ascii_lowercase().starts_with("executable"))
@@ -335,8 +337,8 @@ fn skipped_folder(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
         let name = n.to_ascii_lowercase();
         ["redist", "easyanticheat", "battleye", "directx", "prereq"]
-                .iter()
-                .any(|bad| name.contains(bad))
+            .iter()
+            .any(|bad| name.contains(bad))
             || ["engine", "support", "tools", "installers"].contains(&name.as_str())
     })
 }

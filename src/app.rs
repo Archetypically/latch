@@ -21,18 +21,21 @@ use gpui::{App, AsyncApp, QuitMode, SystemNotification};
 
 use crate::core::config;
 use crate::core::game_paths::GamePaths;
+use crate::core::game_search::{self, Found};
 use crate::core::runtime::{Runtime, Sink};
 use crate::core::setup;
 use crate::core::state::{
     AccessStep, AppStatus, Command, Detection, Fallback, GrantStatus, Notice, Snapshot,
     UpdateStatus,
 };
-use crate::core::watcher::{RunningApp, Watcher};
+use crate::core::stores;
+use crate::core::watcher::Watcher;
 use crate::ui::{self, Services};
 use crate::win::events::{self, Waker, WinDetector};
 use crate::win::hdr::{self, DisplayInfo, Hdr};
 use crate::win::setup as win_setup;
 use crate::win::sonar::{self, Sonar};
+use crate::win::stores as win_stores;
 use crate::win::tray::{Tray, TrayAction};
 use crate::win::{autostart, event_access, instance, paths, process::WinProcessControl, update};
 
@@ -113,10 +116,20 @@ impl Services for AppServices {
         sonar::list_game_presets().map_err(|e| e.message)
     }
 
-    fn running_apps(&self) -> Vec<RunningApp> {
-        self.watcher
+    fn games_to_add(&self) -> Vec<Found> {
+        let mut running = self
+            .watcher
             .lock()
-            .map_or_else(|_| Vec::new(), |mut w| w.running_apps(events::image_path))
+            .map_or_else(|_| Vec::new(), |mut w| w.running_apps(events::image_path));
+        // Windows' own programs are no one's games.
+        if let Some(windows) = std::env::var_os("SystemRoot").map(PathBuf::from) {
+            running.retain(|app| {
+                !app.path
+                    .as_deref()
+                    .is_some_and(|path| stores::starts_with(path, &windows))
+            });
+        }
+        game_search::combine(win_stores::installed_games(), running)
     }
 
     fn set_autostart(&self, enabled: bool) {
@@ -133,6 +146,10 @@ impl Services for AppServices {
 
     fn open_path(&self, path: &Path) {
         open_path(path);
+    }
+
+    fn open_link(&self, url: &'static str) {
+        open_path(Path::new(url));
     }
 
     fn quit(&self) {
@@ -629,7 +646,7 @@ fn spawn_update_check(events: EventTx, engaged: Arc<AtomicBool>) -> bool {
         .is_ok()
 }
 
-/// Open a file or folder with its default app.
+/// Open a file, a folder or a web address with its default app.
 fn open_path(path: &Path) {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;

@@ -45,7 +45,7 @@ pub fn games(root: &Path) -> Vec<FoundGame> {
                 .flat_map(|info| info.starts)
                 .filter_map(|exe| inside(&app.folder, &exe))
                 .collect();
-            FoundGame::new(Store::Steam, &app.name, app.folder, &named)
+            FoundGame::new(Store::Steam, &app.name, &app.folder, &named)
         })
         .collect()
 }
@@ -53,9 +53,16 @@ pub fn games(root: &Path) -> Vec<FoundGame> {
 /// Steam's own tools install beside the games.
 fn tool_by_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    ["steamworks", "redistributable", "proton", "steam linux", "dedicated server", "soundtrack"]
-        .iter()
-        .any(|tool| name.contains(tool))
+    [
+        "steamworks",
+        "redistributable",
+        "proton",
+        "steam linux",
+        "dedicated server",
+        "soundtrack",
+    ]
+    .iter()
+    .any(|tool| name.contains(tool))
 }
 
 /// An installed app.
@@ -242,7 +249,8 @@ impl Info {
 fn starts_the_game(option: &Value) -> bool {
     let kind = option.get("type").and_then(Value::text).unwrap_or_default();
     let kind = kind.to_ascii_lowercase();
-    let plain = kind.is_empty() || kind == "default" || kind == "none" || kind.starts_with("option");
+    let plain =
+        kind.is_empty() || kind == "default" || kind == "none" || kind.starts_with("option");
     let config = option.get("config");
     let says = |key| config.and_then(|c| c.get(key)?.text()).unwrap_or_default();
     let os = says("oslist").to_ascii_lowercase();
@@ -393,12 +401,7 @@ fn parse_binary(bytes: &[u8], keys: Option<&[String]>) -> Option<Value> {
         *at += end + 1;
         Some(String::from_utf8_lossy(&rest[..end]).into_owned())
     }
-    fn table(
-        bytes: &[u8],
-        at: &mut usize,
-        keys: Option<&[String]>,
-        depth: usize,
-    ) -> Option<Value> {
+    fn table(bytes: &[u8], at: &mut usize, keys: Option<&[String]>, depth: usize) -> Option<Value> {
         let mut entries = Vec::new();
         loop {
             let Some(&kind) = bytes.get(*at) else {

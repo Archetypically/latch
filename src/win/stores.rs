@@ -11,13 +11,16 @@ use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
 use crate::core::stores::{FoundGame, battle_net, epic, gog, steam, xbox};
 
+/// A store's name, for the log, and what reads it.
+type Reader = (&'static str, fn() -> Vec<FoundGame>);
+
 /// Every game the stores installed. Reads a few files per game, so call it
 /// off the UI thread.
 pub fn installed_games() -> Vec<FoundGame> {
     let began = Instant::now();
     // Each store waits on the disk, not on the processor.
     let games: Vec<(&str, Vec<FoundGame>)> = std::thread::scope(|scope| {
-        let stores: [(&str, fn() -> Vec<FoundGame>); 5] = [
+        let stores: [Reader; 5] = [
             ("Steam", steam_games),
             ("Battle.net", battle_net_games),
             ("Epic", epic_games),

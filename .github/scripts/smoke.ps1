@@ -358,9 +358,16 @@ if (-not $firstRun) {
     Set-ItemProperty $latchKey FirstRunDone 1 -Type DWord
 }
 
-$realAppData, $realLocal = $env:APPDATA, $env:LOCALAPPDATA
+$realAppData, $realLocal, $realProgramData = $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData
 $env:APPDATA = (New-Item -ItemType Directory -Force -Path (Join-Path $stage 'roaming')).FullName
 $env:LOCALAPPDATA = (New-Item -ItemType Directory -Force -Path (Join-Path $stage 'local')).FullName
+# One game installed through Epic, whose records live in ProgramData.
+$env:ProgramData = (New-Item -ItemType Directory -Force -Path (Join-Path $stage 'programdata')).FullName
+$installed = (New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Smoke test game')).FullName
+Copy-Item -LiteralPath $game -Destination (Join-Path $installed 'SmokeGame.exe')
+$manifests = New-Item -ItemType Directory -Force -Path (Join-Path $env:ProgramData 'Epic\EpicGamesLauncher\Data\Manifests')
+@{ DisplayName = 'Smoke test game'; InstallLocation = $installed; LaunchExecutable = 'SmokeGame.exe'; AppName = 'smoke'; AppCategories = @('games') } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifests 'smoke.item')
 $log = Join-Path $env:LOCALAPPDATA 'Latch\latch.log'
 $gamePaths = Join-Path $env:LOCALAPPDATA 'Latch\game-paths.toml'
 $config = Join-Path $env:APPDATA 'Latch\config.toml'
@@ -449,6 +456,20 @@ try {
         $pixels = Measure-Icon 'settings'
         Check "the games list shows the game's own icon" ($pixels -ge 200) "$pixels of its pixels"
         Save-Taskbar 'taskbar-with-settings'
+
+        # Add a game: from the rail's first row down to it, into the field,
+        # and Enter on the one installed game that fits.
+        $frame = [Desk]::Frame($window)
+        $scale = [Desk]::Scale($window)
+        [Desk]::Click($frame.Left + [int](100 * $scale), $frame.Top + [int](84 * $scale))
+        Start-Sleep -Milliseconds 300
+        [Windows.Forms.SendKeys]::SendWait('{DOWN}{TAB}smoke')
+        $found = Wait-For { Select-String -LiteralPath $log -Pattern 'found installed games in .*' | Select-Object -First 1 } 10
+        Check 'the search reads the stores' ($found -and $found.Line -match 'Epic 1\b') ($found ? $found.Matches[0].Value : '')
+        Save-Window 'search' $window
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $added = Wait-For { (Get-Content -Raw $config) -match 'exe = "SmokeGame\.exe"\s+name = "Smoke test game"' } 5
+        Check 'Enter adds the installed game with its exe and title' ([bool] $added)
         [Desk]::Close($window)
         [void] (Wait-For { [Desk]::Find($latch.Id, '') -eq [IntPtr]::Zero } 5)
     }
@@ -482,7 +503,7 @@ try {
     Save-Desktop 'error'
 } finally {
     if ($latch -and -not $latch.HasExited) { $latch.Kill(); $latch.WaitForExit() }
-    $env:APPDATA, $env:LOCALAPPDATA = $realAppData, $realLocal
+    $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData = $realAppData, $realLocal, $realProgramData
     if (-not $firstRun) { Remove-ItemProperty $latchKey FirstRunDone }
     if (Test-Path $log) { Copy-Item -LiteralPath $log -Destination $Out }
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue

@@ -31,7 +31,10 @@ pub fn games(manifests: &Path) -> Vec<FoundGame> {
     entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("item")))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("item"))
+        })
         .filter_map(|path| {
             let text = fs::read_to_string(&path).ok()?;
             serde_json::from_str::<Manifest>(&text)
@@ -57,5 +60,5 @@ fn game(item: &Manifest) -> Option<FoundGame> {
     let named: Vec<PathBuf> = inside(&folder, &item.launch_executable)
         .into_iter()
         .collect();
-    FoundGame::new(Store::Epic, &item.display_name, folder, &named)
+    FoundGame::new(Store::Epic, &item.display_name, &folder, &named)
 }

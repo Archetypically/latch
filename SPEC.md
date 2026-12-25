@@ -246,9 +246,9 @@ Latch keeps the last place it saw each game's exe in
 `%LOCALAPPDATA%\Latch\game-paths.toml`, apart from the config: it describes
 this PC, Latch learns it by itself, and deleting it loses nothing but the
 games' icons until they run again. Latch learns a path when a configured game
-runs, and when you drop its `.exe` or a shortcut on settings, pick it with
-Browse or from "Running now", or type it with its folder. It forgets a game
-you remove in settings.
+runs, and when you drop its `.exe` or a shortcut on settings, pick it in the
+search or with Browse, or type it with its folder. It forgets a game you remove
+in settings.
 
 ## Interface
 
@@ -269,8 +269,40 @@ Most use of Latch happens in the tray, so design it with care.
   config can turn toasts off.
 - **Settings window:** only if config editing proves painful. If you build it,
   hold the same design bar. Do not build it in v1.
+- **Add a game:** one search field with a list of installed games and running
+  apps. See "Finding installed games".
+- **About:** the version, updates, source, license, config file and log.
 - **Autostart:** register in `HKCU\...\Run` on first launch, toggleable from
   the menu. Standard user only. No service, no UAC, ever.
+
+### Finding installed games
+
+Opening Add a game reads what the stores recorded on this PC, in the
+background. Nothing goes online, and Latch reads none of it while it sits in
+the tray. A store without records, or with a file Latch cannot read, adds no
+games and stops nothing else.
+
+| Store | Install folders | What names the exe |
+| --- | --- | --- |
+| Steam | `libraryfolders.vdf`, `appmanifest_*.acf` | the launch options in `appcache\appinfo.vdf`, or in `appcache\appinfo\` since November 2026 |
+| Battle.net | `Battle.net\Agent\product.db` | a list of its games in `src/core/stores/battle_net.rs` |
+| Epic | `EpicGamesLauncher\Data\Manifests\*.item` | `LaunchExecutable` there |
+| GOG | the registry | the play tasks in `goggame-*.info`, or the registry |
+| Xbox | `.GamingRoot` on each fixed drive | `MicrosoftGame.config` |
+
+A store often names a program that only starts the game. Latch then looks, in
+this order, for the exe that keeps running:
+
+1. The game in the settings of Easy Anti-Cheat or BattlEye.
+2. Unreal's `*-Shipping.exe`.
+3. The store's own exe, unless its name says launcher.
+4. The game's folder, five levels deep, without crash handlers, installers,
+   anti-cheat and tools. Order: a name like the game's, then 64-bit, then size.
+
+When one exe remains, picking the game adds it. When several could run the game,
+the row says so ("bg3.exe or 2 others") and picking it asks which file runs it,
+best guess first, with Browse as the way out. An exe that runs right now from a
+game's folder settles the question.
 
 ## Self-update and releases
 

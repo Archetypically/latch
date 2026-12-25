@@ -29,7 +29,7 @@ pub struct RunningGame {
     pub args: Vec<OsString>,
 }
 
-/// A running program, for the settings window's "Running now" list.
+/// A running program, for the search on Add a game.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunningApp {
     /// Its file name, `Overwatch.exe`.

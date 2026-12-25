@@ -51,5 +51,5 @@ pub fn game(id: &str, name: &str, folder: &Path, exe: Option<&Path>) -> Option<F
     if named.is_empty() {
         named.extend(exe.map(Path::to_owned));
     }
-    FoundGame::new(Store::Gog, name, folder.to_owned(), &named)
+    FoundGame::new(Store::Gog, name, folder, &named)
 }

@@ -89,7 +89,7 @@ struct Query {
 
 impl Query {
     fn new(typed: &str) -> Self {
-        let words = words(exe_stem(file_part(typed)));
+        let words = words(typed_stem(typed));
         Self {
             run_on: words.concat(),
             words,
@@ -128,10 +128,15 @@ impl Query {
     }
 }
 
-/// The part after the last slash, of a path someone pasted.
-fn file_part(typed: &str) -> &str {
+/// What someone typed or pasted, without its folder and `.exe`, also while
+/// they are still typing that ending.
+pub fn typed_stem(typed: &str) -> &str {
     let typed = typed.trim().trim_matches('"');
-    typed.rsplit(['/', '\\']).next().unwrap_or(typed)
+    let name = typed.rsplit(['/', '\\']).next().unwrap_or(typed);
+    [".ex", ".e", "."]
+        .iter()
+        .find_map(|end| name.strip_suffix(end))
+        .unwrap_or_else(|| exe_stem(name))
 }
 
 /// Lowercase words, accents and punctuation dropped: `Ragnarök` can be typed
