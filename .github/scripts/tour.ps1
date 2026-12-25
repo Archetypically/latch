@@ -79,6 +79,10 @@ Start-Process "$start/portable/latch.exe"; Start-Sleep 3
 Start-Process "$start/portable/latch.exe"; $h = Win
 $tray = $null; foreach ($p in Get-Process latch) { $t = [Desk]::Find($p.Id, 'Latch.Tray'); if ($t -ne [IntPtr]::Zero) { $tray = $t } }
 $scr = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+foreach ($key in Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue) {
+    if ((Get-ItemProperty -LiteralPath $key.PSPath).ExecutablePath -like '*latch*') { Set-ItemProperty -LiteralPath $key.PSPath -Name IsPromoted -Value 1 -Type DWord; "promoted" }
+}
+Start-Sleep 3
 function TrayMenu([string] $Name) {
     $i = [Desk]::Icon($tray, 1); if (-not $i) { "no tray icon"; return }
     [Mouse]::Right([int](($i.Left + $i.Right) / 2), [int](($i.Top + $i.Bottom) / 2)); Start-Sleep 1
