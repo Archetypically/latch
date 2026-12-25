@@ -575,7 +575,6 @@ impl SetupView {
         cx: &App,
     ) -> gpui::Stateful<Div> {
         let theme = *theme;
-        let icons = Fonts::global(cx).icons.clone();
         div()
             .id(id)
             .role(gpui::Role::Button)
@@ -593,15 +592,7 @@ impl SetupView {
             .hover(move |s| s.bg(theme.hover).border_color(theme.control_border))
             .active(move |s| s.bg(theme.pressed))
             .focus_visible(move |s| s.border_color(theme.focus))
-            .child(
-                div()
-                    .w(px(16.))
-                    .flex_shrink_0()
-                    .font_family(icons)
-                    .text_size(type_size::BODY)
-                    .text_color(theme.text)
-                    .child(icon),
-            )
+            .child(controls::icon(icon, cx).text_color(theme.text))
             .child(
                 div()
                     .flex_1()
@@ -712,8 +703,16 @@ impl SetupView {
                     ),
             )
             .child(
-                controls::button("folder", "Change…", Tone::Quiet, false, theme)
-                    .on_click(cx.listener(|_, _, _, cx| Self::pick_folder(cx))),
+                controls::button(
+                    "folder",
+                    glyph::BROWSE,
+                    "Change…",
+                    Tone::Quiet,
+                    false,
+                    theme,
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| Self::pick_folder(cx))),
             );
         let toggle = |id: &'static str,
                       label: &'static str,
@@ -921,38 +920,41 @@ impl SetupView {
             Page::Options => format!("Uses {}", megabytes(win_setup::exe_size())).into(),
             _ => format!("Latch {}", env!("CARGO_PKG_VERSION")).into(),
         };
+        let button = |id: &'static str, icon, label: &'static str, tone| {
+            controls::button(id, icon, label, tone, false, theme, cx)
+        };
         match (self.page, self.mode) {
             (Page::Welcome, _) => {
                 buttons = buttons.child(
-                    controls::button("cancel", "Cancel", Tone::Quiet, false, theme)
+                    button("cancel", glyph::DISMISS, "Cancel", Tone::Quiet)
                         .on_click(|_, window, cx| Self::close(window, cx)),
                 );
             }
             (Page::Options, _) => {
                 buttons = buttons
                     .child(
-                        controls::button("back", "Back", Tone::Quiet, false, theme)
+                        button("back", glyph::BACK, "Back", Tone::Quiet)
                             .on_click(cx.listener(|this, _, _, cx| this.go(Page::Welcome, cx))),
                     )
                     .child(
-                        controls::button("go", "Install", Tone::Primary, false, theme)
+                        button("go", glyph::DOWNLOAD, "Install", Tone::Primary)
                             .on_click(cx.listener(|this, _, _, cx| this.start_work(cx))),
                     );
             }
             (Page::Confirm, _) if self.refused => {
                 buttons = buttons.child(
-                    controls::button("close", "Close", Tone::Primary, false, theme)
+                    button("close", glyph::DISMISS, "Close", Tone::Primary)
                         .on_click(|_, window, cx| Self::close(window, cx)),
                 );
             }
             (Page::Confirm, _) => {
                 buttons = buttons
                     .child(
-                        controls::button("cancel", "Cancel", Tone::Quiet, false, theme)
+                        button("cancel", glyph::DISMISS, "Cancel", Tone::Quiet)
                             .on_click(|_, window, cx| Self::close(window, cx)),
                     )
                     .child(
-                        controls::button("go", "Uninstall", Tone::Danger, false, theme)
+                        button("go", glyph::REMOVE, "Uninstall", Tone::Danger)
                             .on_click(cx.listener(|this, _, _, cx| this.start_work(cx))),
                     );
             }
@@ -960,22 +962,23 @@ impl SetupView {
             (Page::Done, Mode::Install) => {
                 buttons = buttons
                     .child(
-                        controls::button("close", "Close", Tone::Quiet, false, theme).on_click(
+                        button("close", glyph::DISMISS, "Close", Tone::Quiet).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.leave_installed(false, window, cx);
                             }),
                         ),
                     )
                     .child(
-                        controls::button("open", "Open Latch", Tone::Primary, false, theme)
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        button("open", glyph::OPEN, "Open Latch", Tone::Primary).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.leave_installed(true, window, cx);
-                            })),
+                            }),
+                        ),
                     );
             }
             (Page::Done, Mode::Uninstall) => {
                 buttons = buttons.child(
-                    controls::button("close", "Close", Tone::Primary, false, theme)
+                    button("close", glyph::DISMISS, "Close", Tone::Primary)
                         .on_click(|_, window, cx| Self::close(window, cx)),
                 );
             }

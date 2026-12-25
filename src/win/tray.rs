@@ -13,11 +13,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteObject, HBITMAP,
-};
+use windows::Win32::Graphics::Gdi::{COLOR_MENUTEXT, CreateBitmap, GetSysColor};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -27,17 +25,20 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, HMENU,
-    ICONINFO, MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SM_MENUDROPALIGNMENT,
-    SetForegroundWindow, SetMenuDefaultItem, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP,
-    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NULL,
-    WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    ICONINFO, MENU_ITEM_FLAGS, MENUITEMINFOW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+    MIIM_BITMAP, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SM_CXSMICON, SM_MENUDROPALIGNMENT, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SetForegroundWindow, SetMenuDefaultItem, SetMenuItemInfoW, SystemParametersInfoW,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NULL, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, w};
 
 use crate::core::dimension::{DimensionKind, DimensionState};
 use crate::core::state::{AppStatus, Command, IconState, Snapshot, UpdateStatus};
+use crate::win::glyph::{self, Ink, OwnedBitmap, Painter};
 use crate::win::icon;
 
 /// What the tray asks the app to do.
@@ -201,16 +202,6 @@ impl Drop for OwnedIcon {
         // SAFETY: we created this icon and nothing else destroys it; the
         // shell keeps its own copy.
         let _ = unsafe { DestroyIcon(self.0) };
-    }
-}
-
-/// A GDI bitmap deleted on drop.
-struct OwnedBitmap(HBITMAP);
-
-impl Drop for OwnedBitmap {
-    fn drop(&mut self) {
-        // SAFETY: we created this bitmap; `CreateIconIndirect` copies it.
-        let _ = unsafe { DeleteObject(self.0.into()) };
     }
 }
 
@@ -520,6 +511,11 @@ struct Menu {
     handle: HMENU,
     /// Command id `n` runs `actions[n - 1]`. Id 0 means "nothing chosen".
     actions: Vec<TrayAction>,
+    /// The items' icons, which the menu shows but does not own. Fields drop
+    /// after `Drop::drop` has destroyed the menu, so they outlive it.
+    icons: Vec<OwnedBitmap>,
+    painter: Option<Painter>,
+    ink: Ink,
 }
 
 impl Drop for Menu {
@@ -530,12 +526,20 @@ impl Drop for Menu {
 }
 
 impl Menu {
-    fn new() -> Option<Self> {
+    /// `size` is the icons' edge in physical pixels.
+    fn new(size: u32) -> Option<Self> {
         // SAFETY: no preconditions.
         let handle = unsafe { CreatePopupMenu() }.ok()?;
+        let painter = Painter::new(size);
+        if painter.is_none() {
+            log::debug!("no Windows icon font; the tray menu has no icons");
+        }
         Some(Self {
             handle,
             actions: Vec::new(),
+            icons: Vec::new(),
+            painter,
+            ink: menu_ink(),
         })
     }
 
@@ -552,15 +556,46 @@ impl Menu {
     }
 
     /// A command; returns its id.
-    fn item(&mut self, text: &str, action: TrayAction) -> u32 {
-        self.item_with(text, action, MF_STRING)
+    fn item(&mut self, glyph: &str, text: &str, action: TrayAction) -> u32 {
+        self.item_with(glyph, text, action, MF_STRING)
     }
 
-    fn item_with(&mut self, text: &str, action: TrayAction, flags: MENU_ITEM_FLAGS) -> u32 {
+    fn item_with(
+        &mut self,
+        glyph: &str,
+        text: &str,
+        action: TrayAction,
+        flags: MENU_ITEM_FLAGS,
+    ) -> u32 {
         self.actions.push(action);
         let id = self.actions.len();
         self.append(flags, id, text);
-        u32::try_from(id).expect("a tray menu has a handful of items")
+        let id = u32::try_from(id).expect("a tray menu has a handful of items");
+        self.set_icon(id, glyph, flags.contains(MF_GRAYED));
+        id
+    }
+
+    /// Put `glyph` beside item `id`. Windows keeps the check mark in a
+    /// column of its own, so a checked item shows both.
+    fn set_icon(&mut self, id: u32, glyph: &str, disabled: bool) {
+        let ink = Ink {
+            alpha: if disabled { DISABLED_ALPHA } else { u8::MAX },
+            ..self.ink
+        };
+        let Some(icon) = self.painter.as_ref().and_then(|p| p.paint(glyph, ink)) else {
+            return;
+        };
+        let info = MENUITEMINFOW {
+            cbSize: cb_size::<MENUITEMINFOW>(),
+            fMask: MIIM_BITMAP,
+            hbmpItem: icon.0,
+            ..Default::default()
+        };
+        // SAFETY: `id` is a command in our live menu, `info` is initialized
+        // for its mask, and the bitmap is kept until the menu is gone.
+        if unsafe { SetMenuItemInfoW(self.handle, id, false, &raw const info) }.is_ok() {
+            self.icons.push(icon);
+        }
     }
 
     fn separator(&self) {
@@ -573,8 +608,8 @@ impl Menu {
     }
 
     /// The whole menu for this state. Built fresh each time it opens.
-    fn build(snapshot: &Snapshot, status: &AppStatus) -> Option<Self> {
-        let mut menu = Self::new()?;
+    fn build(snapshot: &Snapshot, status: &AppStatus, icon_size: u32) -> Option<Self> {
+        let mut menu = Self::new(icon_size)?;
 
         menu.info(&headline(snapshot));
         for row in &snapshot.dimensions {
@@ -593,47 +628,66 @@ impl Menu {
             .dimension(DimensionKind::Hdr)
             .and_then(|row| row.state.as_ref())
             .is_some_and(|state| state.value.eq_ignore_ascii_case("on"));
-        let (hdr_label, hdr_target) = if hdr_on {
-            ("Turn HDR off", false)
+        let (hdr_icon, hdr_label, hdr_target) = if hdr_on {
+            (glyph::HDR_OFF, "Turn HDR off", false)
         } else {
-            ("Turn HDR on", true)
+            (glyph::HDR_ON, "Turn HDR on", true)
         };
         menu.item(
+            hdr_icon,
             hdr_label,
             TrayAction::Command(Command::ForceHdr(hdr_target)),
         );
-        menu.item("Re-apply profile", TrayAction::Command(Command::Reapply));
-        menu.item("Release all", TrayAction::Command(Command::ReleaseAll));
+        menu.item(
+            glyph::REAPPLY,
+            "Re-apply profile",
+            TrayAction::Command(Command::Reapply),
+        );
+        menu.item(
+            glyph::RELEASE,
+            "Release all",
+            TrayAction::Command(Command::ReleaseAll),
+        );
         menu.separator();
 
-        let (pause_label, pause) = if snapshot.paused {
-            ("Resume watching", false)
+        let (pause_icon, pause_label, pause) = if snapshot.paused {
+            (glyph::RESUME, "Resume watching", false)
         } else {
-            ("Pause watching", true)
+            (glyph::PAUSE, "Pause watching", true)
         };
-        menu.item(pause_label, TrayAction::Command(Command::SetPaused(pause)));
-        let settings = menu.item("Settings…", TrayAction::OpenSettings);
-        menu.item("Open config file", TrayAction::OpenConfigFile);
-        menu.item("Open log", TrayAction::OpenLog);
+        menu.item(
+            pause_icon,
+            pause_label,
+            TrayAction::Command(Command::SetPaused(pause)),
+        );
+        let settings = menu.item(glyph::SETTINGS, "Settings…", TrayAction::OpenSettings);
+        menu.item(glyph::FILE, "Open config file", TrayAction::OpenConfigFile);
+        menu.item(glyph::LOG, "Open log", TrayAction::OpenLog);
         let autostart = if status.autostart {
             MF_STRING | MF_CHECKED
         } else {
             MF_STRING
         };
         menu.item_with(
+            glyph::PC,
             "Start with Windows",
             TrayAction::SetAutostart(!status.autostart),
             autostart,
         );
-        let (update_label, busy) = update_line(status);
+        let (update_icon, update_label, busy) = update_line(status);
         let update_flags = if busy {
             MF_STRING | MF_GRAYED
         } else {
             MF_STRING
         };
-        menu.item_with(&update_label, TrayAction::CheckForUpdates, update_flags);
+        menu.item_with(
+            update_icon,
+            &update_label,
+            TrayAction::CheckForUpdates,
+            update_flags,
+        );
         menu.separator();
-        menu.item("Quit Latch", TrayAction::Quit);
+        menu.item(glyph::QUIT, "Quit Latch", TrayAction::Quit);
 
         // SAFETY: `settings` is a command id in our live menu.
         let _ = unsafe { SetMenuDefaultItem(menu.handle, settings, 0) };
@@ -667,19 +721,26 @@ fn dimension_line(
     }
 }
 
-/// The update item's label, and whether an update is in progress (the item
-/// is disabled then).
-fn update_line(status: &AppStatus) -> (String, bool) {
+/// The update item's icon and label, and whether an update is in progress
+/// (the item is disabled then).
+fn update_line(status: &AppStatus) -> (&'static str, String, bool) {
     match &status.update {
-        UpdateStatus::Idle => ("Check for updates".to_owned(), false),
-        UpdateStatus::Checking => ("Checking for updates…".to_owned(), true),
-        UpdateStatus::UpToDate => (format!("Latch {} is up to date", status.version), false),
-        UpdateStatus::Installing { version } => (format!("Installing {version}…"), true),
+        UpdateStatus::Idle => (glyph::SYNC, "Check for updates".to_owned(), false),
+        UpdateStatus::Checking => (glyph::SYNC, "Checking for updates…".to_owned(), true),
+        UpdateStatus::UpToDate => (
+            glyph::SYNC,
+            format!("Latch {} is up to date", status.version),
+            false,
+        ),
+        UpdateStatus::Installing { version } => {
+            (glyph::DOWNLOAD, format!("Installing {version}…"), true)
+        }
         UpdateStatus::Deferred { version } => (
+            glyph::DOWNLOAD,
             format!("Update {version} waits for the game to close"),
             true,
         ),
-        UpdateStatus::Failed(_) => ("Retry the update check".to_owned(), false),
+        UpdateStatus::Failed(_) => (glyph::SYNC, "Retry the update check".to_owned(), false),
     }
 }
 
@@ -701,10 +762,10 @@ fn menu_text(text: &str) -> String {
 /// Shows the menu at (`x`, `y`) and runs what was chosen. Runs a modal loop,
 /// so it must not hold the [`WINDOW`] borrow.
 fn show_menu(window: HWND, x: i32, y: i32) {
-    let Some((snapshot, status)) = with_window(|w| w.snapshot()) else {
+    let Some(((snapshot, status), size)) = with_window(|w| (w.snapshot(), w.size)) else {
         return;
     };
-    let Some(menu) = Menu::build(&snapshot, &status) else {
+    let Some(menu) = Menu::build(&snapshot, &status, size) else {
         return;
     };
     // SAFETY: plain calls on our own window and menu, on the thread that owns
@@ -751,6 +812,46 @@ fn light_taskbar() -> bool {
         .is_ok_and(|light| light != 0)
 }
 
+/// How strongly a disabled item's icon shows, near Windows' gray labels.
+const DISABLED_ALPHA: u8 = 102;
+
+/// The menu's text color, for its icons.
+fn menu_ink() -> Ink {
+    // The menu is dark when apps are, if this Windows has dark menus. High
+    // contrast draws menus in the theme's own colors instead.
+    let dark = !high_contrast()
+        && uxtheme_ordinal(135).is_some()
+        && windows_registry::CURRENT_USER
+            .open(PERSONALIZE)
+            .and_then(|key| key.get_u32("AppsUseLightTheme"))
+            .is_ok_and(|light| light == 0);
+    let rgb = if dark {
+        [255; 3]
+    } else {
+        // SAFETY: a plain query. The color is 0x00BBGGRR.
+        let [r, g, b, _] = unsafe { GetSysColor(COLOR_MENUTEXT) }.to_le_bytes();
+        [r, g, b]
+    };
+    Ink { rgb, alpha: 255 }
+}
+
+fn high_contrast() -> bool {
+    let mut info = HIGHCONTRASTW {
+        cbSize: cb_size::<HIGHCONTRASTW>(),
+        ..Default::default()
+    };
+    // SAFETY: `info` is the struct this query fills, with its size set.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            info.cbSize,
+            Some((&raw mut info).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )
+    }
+    .is_ok_and(|()| info.dwFlags.contains(HCF_HIGHCONTRASTON))
+}
+
 /// Whether a `WM_SETTINGCHANGE` is the light/dark theme switch.
 fn is_color_change(lparam: LPARAM) -> bool {
     if lparam.0 == 0 {
@@ -773,37 +874,7 @@ fn create_icon(rgba: &[u8], size: u32) -> Option<OwnedIcon> {
     if rgba.len() != (size as usize).pow(2) * 4 {
         return None;
     }
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: cb_size::<BITMAPINFOHEADER>(),
-            biWidth: edge,
-            // Negative height: rows run top to bottom, like `rgba`.
-            biHeight: -edge,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `info` describes a valid 32-bit DIB and `bits` receives its
-    // pixel pointer.
-    let color = unsafe {
-        CreateDIBSection(
-            None,
-            &raw const info,
-            DIB_RGB_COLORS,
-            &raw mut bits,
-            None,
-            0,
-        )
-    }
-    .ok()
-    .map(OwnedBitmap)?;
-    if bits.is_null() {
-        return None;
-    }
+    let (color, bits) = glyph::dib(size)?;
     // SAFETY: the DIB section owns `size * size * 4` bytes at `bits` (32 bpp
     // rows need no padding) for as long as `color` lives, and nothing else
     // touches them.

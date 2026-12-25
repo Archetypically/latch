@@ -15,7 +15,7 @@ use gpui::{
 use super::controls;
 use super::mark::{MarkState, mark};
 use super::platform::{self, Anchor, Edge};
-use super::theme::{FLYOUT_WIDTH, Theme, enter_curve, motion, size as type_size, space};
+use super::theme::{FLYOUT_WIDTH, Theme, enter_curve, glyph, motion, size as type_size, space};
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::dimension::DimensionKind;
 use crate::core::state::{Command, DimensionStatus, IconState, Snapshot};
@@ -268,8 +268,10 @@ impl FlyoutView {
 
     fn action(
         id: &'static str,
+        glyph: &'static str,
         label: impl Into<SharedString>,
         theme: &Theme,
+        cx: &App,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let theme = *theme;
@@ -281,8 +283,10 @@ impl FlyoutView {
             .tab_index(0)
             .flex()
             .items_center()
+            // With the border, the label starts under the headline's text.
+            .gap(px(12.))
             .h(px(36.))
-            .px(px(10.))
+            .px(px(7.))
             .rounded(space::RADIUS_CONTROL)
             .border_1()
             .border_color(gpui::transparent_black())
@@ -292,6 +296,7 @@ impl FlyoutView {
             .hover(move |s| s.bg(theme.hover))
             .active(move |s| s.bg(theme.pressed))
             .focus_visible(move |s| s.border_color(theme.focus))
+            .child(controls::icon(glyph, cx).text_color(theme.text_secondary))
             .child(label)
             .on_click(move |_, window, cx| on_click(window, cx))
     }
@@ -331,10 +336,15 @@ impl Render for FlyoutView {
             .and_then(|d| d.state.as_ref())
             .is_some_and(|s| s.value.eq_ignore_ascii_case("on"));
         let paused = snapshot.paused;
-        let pause_label = if paused {
-            "Resume watching"
+        let (pause_icon, pause_label) = if paused {
+            (glyph::RESUME, "Resume watching")
         } else {
-            "Pause watching"
+            (glyph::PAUSE, "Pause watching")
+        };
+        let (hdr_icon, hdr_label) = if hdr_on {
+            (glyph::HDR_OFF, "Turn HDR off")
+        } else {
+            (glyph::HDR_ON, "Turn HDR on")
         };
         let hairline = || div().h(px(1.)).my(px(8.)).bg(theme.hairline);
 
@@ -374,38 +384,66 @@ impl Render for FlyoutView {
                 .child(hairline())
                 .child(Self::action(
                     "hdr",
-                    if hdr_on {
-                        "Turn HDR off"
-                    } else {
-                        "Turn HDR on"
-                    },
+                    hdr_icon,
+                    hdr_label,
                     &theme,
+                    cx,
                     move |_, cx| Self::send(Command::ForceHdr(!hdr_on), cx),
                 ))
                 .child(Self::action(
                     "reapply",
+                    glyph::REAPPLY,
                     "Re-apply profile",
                     &theme,
+                    cx,
                     |_, cx| {
                         Self::send(Command::Reapply, cx);
                     },
                 ))
-                .child(Self::action("release", "Release all", &theme, |_, cx| {
-                    Self::send(Command::ReleaseAll, cx);
-                }))
-                .child(Self::action("pause", pause_label, &theme, move |_, cx| {
-                    Self::send(Command::SetPaused(!paused), cx);
-                }))
+                .child(Self::action(
+                    "release",
+                    glyph::RELEASE,
+                    "Release all",
+                    &theme,
+                    cx,
+                    |_, cx| {
+                        Self::send(Command::ReleaseAll, cx);
+                    },
+                ))
+                .child(Self::action(
+                    "pause",
+                    pause_icon,
+                    pause_label,
+                    &theme,
+                    cx,
+                    move |_, cx| {
+                        Self::send(Command::SetPaused(!paused), cx);
+                    },
+                ))
                 .child(hairline())
-                .child(Self::action("settings", "Settings…", &theme, |_, cx| {
-                    cx.defer(|cx| {
-                        close(cx);
-                        super::open_settings(cx);
-                    });
-                }))
-                .child(Self::action("quit", "Quit Latch", &theme, |_, cx| {
-                    Live::get(cx).services.quit();
-                }))
+                .child(Self::action(
+                    "settings",
+                    glyph::SETTINGS,
+                    "Settings…",
+                    &theme,
+                    cx,
+                    |_, cx| {
+                        cx.defer(|cx| {
+                            close(cx);
+                            super::open_settings(cx);
+                        });
+                    },
+                ))
+                .child(Self::action(
+                    "quit",
+                    glyph::QUIT,
+                    "Quit Latch",
+                    &theme,
+                    cx,
+                    |_, cx| {
+                        Live::get(cx).services.quit();
+                    },
+                ))
                 // Fit the window to the content, keeping it by the tray.
                 .child(
                     canvas(

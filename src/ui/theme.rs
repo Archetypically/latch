@@ -139,8 +139,11 @@ pub mod size {
     pub const SECONDARY: Pixels = px(12.);
     /// Caption glyphs in Segoe Fluent Icons.
     pub const GLYPH: Pixels = px(10.);
-    /// Glyphs beside body text.
+    /// The check and plus in lists.
     pub const ICON: Pixels = px(12.);
+    /// The icon on a menu item, an action or a button: the icon font's own
+    /// grid, so strokes land on whole pixels, and a little over body text.
+    pub const ACTION_ICON: Pixels = px(16.);
 }
 
 /// Space and shape on the 4 px grid.
@@ -255,7 +258,7 @@ impl Fonts {
         Self {
             ui: pick(&["Segoe UI Variable", "Segoe UI Variable Text", "Segoe UI"]),
             mono: pick(&["Cascadia Mono", "Consolas"]),
-            icons: pick(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]),
+            icons: pick(&glyph::FAMILIES),
         }
     }
 
@@ -264,18 +267,8 @@ impl Fonts {
     }
 }
 
-/// Segoe Fluent Icons code points.
-pub mod glyph {
-    pub const CHEVRON_DOWN: &str = "\u{E70D}";
-    pub const CHECK: &str = "\u{E73E}";
-    pub const ADD: &str = "\u{E710}";
-    pub const MINIMIZE: &str = "\u{E921}";
-    pub const MAXIMIZE: &str = "\u{E922}";
-    pub const RESTORE: &str = "\u{E923}";
-    pub const CLOSE: &str = "\u{E8BB}";
-    pub const DOWNLOAD: &str = "\u{E896}";
-    pub const FOLDER: &str = "\u{E8B7}";
-}
+/// Icon code points, shared with the native tray menu.
+pub use crate::win::glyph;
 
 /// Width of the settings rail.
 pub const RAIL_WIDTH: Pixels = px(232.);
