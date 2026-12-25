@@ -163,41 +163,97 @@ pub mod space {
     pub const RADIUS_CHIP: Pixels = px(4.);
 }
 
-/// Motion (DESIGN.md "Motion", read with Emil Kowalski's rules): every
-/// duration and curve the windows use. Nothing animates on hover, nothing
-/// animates a size, and with "Animation effects" off every state change
-/// still shows, without the movement.
+/// Motion (DESIGN.md "Motion", read with Emil Kowalski's and Jakub Krehel's
+/// rules): every duration, distance and spring the windows use.
+///
+/// Build with `LATCH_SLOW=1` in the environment to run all of it at a tenth
+/// of its speed, which is how to look for flaws (Jakub: slow it down before
+/// calling it done).
 pub mod motion {
+    use std::f32::consts::TAU;
     use std::time::Duration;
 
     use gpui::SpringConfig;
 
+    const SLOW: u64 = if option_env!("LATCH_SLOW").is_some() {
+        10
+    } else {
+        1
+    };
+
+    pub const fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms * SLOW)
+    }
+
+    /// A critically damped spring (Apple's damping 1.0: no bounce, since no
+    /// click applies a force worth overshooting) with this response, in
+    /// seconds. It turns around from where it is, at the speed it has.
+    const fn spring(response: f32) -> SpringConfig {
+        #[allow(clippy::cast_precision_loss)] // 1 or 10
+        let frequency = TAU / (response * SLOW as f32);
+        SpringConfig::new(frequency * frequency, 2. * frequency, 1.)
+    }
+
     /// The block dropping into the L's crook.
-    pub const THROW: Duration = Duration::from_millis(180);
+    pub const THROW: Duration = ms(180);
     /// The block lifting back out: faster than the throw, since it is the exit.
-    pub const RELEASE: Duration = Duration::from_millis(150);
-    /// Everything else: a dropdown fading in under its trigger.
-    pub const MICRO: Duration = Duration::from_millis(120);
-    /// The flyout arriving from the taskbar: a small popover, so 125 to
-    /// 200 ms (Emil), and a touch longer than a dropdown because the whole
-    /// panel moves.
-    pub const ENTER: Duration = Duration::from_millis(160);
-    /// How far the flyout travels as it arrives, in logical px.
-    pub const ENTER_RISE: f32 = 6.;
+    pub const RELEASE: Duration = ms(150);
+
+    /// The pointer over a control: quick in, a little slower out, so a sweep
+    /// down a list leaves a short trail instead of a flicker.
+    pub const HOVER_IN: Duration = ms(80);
+    pub const HOVER_OUT: Duration = ms(140);
+    /// A press answers within a few frames and lets go more slowly.
+    pub const PRESS_IN: Duration = ms(50);
+    pub const PRESS_OUT: Duration = ms(150);
+    /// How far a pressed control's fill sinks on every side, in logical px.
+    pub const SINK: f32 = 1.;
+
+    /// A dropdown out of its trigger, the drop overlay, an error message.
+    pub const MICRO: Duration = ms(120);
     /// How far a dropdown travels down from its trigger as it arrives.
     pub const MENU_DROP: f32 = 4.;
+    /// The flyout rising out of the taskbar: a small popover, so 125 to
+    /// 200 ms (Emil), and a touch longer than a dropdown because the whole
+    /// window moves.
+    pub const ENTER: Duration = ms(160);
+    /// How far the flyout's window travels, in logical px: the gap it keeps
+    /// from the taskbar, so it starts touching it.
+    pub const ENTER_RISE: f32 = 12.;
+    /// A settings page chosen with the pointer.
+    pub const PAGE: Duration = ms(160);
+    /// How far a page travels, from the side of the rail it sits on.
+    pub const PAGE_TRAVEL: f32 = 8.;
+    /// A row new in the rail.
+    pub const ROW: Duration = ms(200);
+    pub const ROW_TRAVEL: f32 = 6.;
+    /// Words that change in place, and how far the new ones rise.
+    pub const SWAP: Duration = ms(150);
+    pub const SWAP_RISE: f32 = 4.;
+    /// One icon turning into another.
+    pub const ICON: Duration = ms(200);
+    /// How long the check stays on an action that has finished.
+    pub const DONE: Duration = ms(1200);
+    /// The engaged chip and dot appear as the block lands, not before it.
+    pub const WITH_THROW: Duration = ms(60);
+    /// One turn of the busy ring. Fast: a quick spinner makes the same wait
+    /// feel shorter (Emil).
+    pub const TURN: Duration = ms(800);
+    /// An error repeated: how long it shakes and how far it reaches.
+    pub const SHAKE: Duration = ms(280);
+    pub const SHAKE_REACH: f32 = 4.;
+
     /// A click on a switch counts as the cause of its next change for this
     /// long; a change with no click behind it (a config reload, another
     /// game's page) snaps instead of sliding.
-    pub const INTENT: Duration = Duration::from_secs(1);
-    /// The switch knob: a critically damped spring with a 0.15 s response
-    /// (Apple's damping 1.0, no bounce: a click applies no force worth
-    /// overshooting). It reads as about 150 ms and, unlike a fixed tween,
-    /// turns around from where it is when clicked again mid-slide.
-    /// Stiffness is (2π / 0.15)², damping 2 · 2π / 0.15, mass 1.
-    pub const SWITCH: SpringConfig = SpringConfig::new(1754.6, 83.78, 1.);
+    pub const INTENT: Duration = ms(1000);
+    /// The switch knob and the segmented fill: it reads as about 150 ms.
+    pub const SWITCH: SpringConfig = spring(0.15);
     /// Settled once within half a percent of the travel (under 0.1 px).
     pub const SWITCH_EPSILON: f32 = 0.005;
+    /// The rail: its selection travelling to a page, and its rows making
+    /// room. Longer distances than a switch, so a longer response.
+    pub const GLIDE: SpringConfig = spring(0.22);
 }
 
 /// `cubic-bezier(x1, y1, x2, y2)` as an easing function of normalized time.

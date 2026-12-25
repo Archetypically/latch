@@ -7,18 +7,19 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, App, Context, FocusHandle, FontWeight, KeyDownEvent, Pixels,
-    SharedString, Size, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, canvas, div, prelude::*, px, size,
+    AnyElement, App, Context, FocusHandle, FontWeight, KeyDownEvent, Pixels, SharedString, Size,
+    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    canvas, div, prelude::*, px, size,
 };
 
 use super::controls;
 use super::mark::{MarkState, mark};
-use super::platform::{self, Anchor, Edge};
+use super::motion::{Arrival, Look, MotionExt as _, Sign, feel, swap_icon};
+use super::platform::{self, Anchor};
 use super::theme::{FLYOUT_WIDTH, Theme, enter_curve, glyph, motion, size as type_size, space};
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::dimension::DimensionKind;
-use crate::core::state::{Command, DimensionStatus, IconState, Snapshot};
+use crate::core::state::{Command, DimensionStatus, Finished, IconState, Snapshot};
 
 /// A tray click this soon after the flyout closed itself is the click that
 /// closed it.
@@ -55,7 +56,16 @@ fn estimated_height(snapshot: &Snapshot) -> Pixels {
 
 pub fn open(cx: &mut App, anchor: Option<Anchor>) {
     let height = estimated_height(&Live::get(cx).snapshot);
-    let (bounds, display_id, edge) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, height, cx);
+    // Opened with the pointer, the flyout rises out of the taskbar. From the
+    // keyboard (the cursor is not on the icon) it is simply there: Emil
+    // animates nothing a key press starts.
+    let clicked = anchor.is_none_or(platform::cursor_in);
+    let rise = if clicked && !cx.reduce_motion() {
+        motion::ENTER_RISE
+    } else {
+        0.
+    };
+    let (bounds, display_id) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, height, rise, cx);
     let mica = Live::get(cx).mica;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -86,7 +96,7 @@ pub fn open(cx: &mut App, anchor: Option<Anchor>) {
         let windows = cx.global_mut::<Windows>();
         windows.flyout = window.window_handle().downcast();
         windows.flyout_opening = false;
-        cx.new(|cx| FlyoutView::new(anchor, edge, window, cx))
+        cx.new(|cx| FlyoutView::new(anchor, clicked, rise, window, cx))
     });
     cx.spawn(async move |cx| {
         if let Err(e) = task.await {
@@ -107,6 +117,34 @@ pub fn close(cx: &mut App) {
     let _ = handle.update(cx, |_, window, _| window.remove_window());
 }
 
+/// An action that may change nothing the flyout shows, so it says when it
+/// has finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Reapply,
+    Release,
+}
+
+/// Where the flyout's window is on its way up from the taskbar.
+#[derive(Debug, Clone, Copy)]
+struct Rise {
+    /// How far it started from its place, in logical px.
+    from: f32,
+    /// When its first frame was drawn.
+    began: Option<Instant>,
+    /// Where the last frame left it.
+    away: f32,
+}
+
+impl Rise {
+    /// Where the window belongs now, and whether it has further to go.
+    fn now(&mut self) -> (f32, bool) {
+        let began = *self.began.get_or_insert_with(Instant::now);
+        let t = began.elapsed().as_secs_f32() / motion::ENTER.as_secs_f32();
+        (self.from * (1. - enter_curve()(t)), t < 1.)
+    }
+}
+
 pub struct FlyoutView {
     focus: FocusHandle,
     anchor: Option<Anchor>,
@@ -116,22 +154,33 @@ pub struct FlyoutView {
     /// The throw generation when the flyout opened; the mark slides only
     /// for later changes.
     opened_throw: u64,
-    /// The taskbar edge the flyout arrives from.
-    edge: Edge,
+    /// The pointer opened the flyout, so its content fades in.
+    clicked: bool,
+    /// The window's rise, shared with the canvas that moves it.
+    rise: Rc<Cell<Rise>>,
+    /// The runtime's counts as last seen, to notice an action finishing.
+    finished: Finished,
+    /// The action that just finished, and a count so a second one restarts
+    /// its check.
+    done: Option<(Act, u64)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl FlyoutView {
     fn new(
         anchor: Option<Anchor>,
-        edge: Edge,
+        clicked: bool,
+        rise: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let subscriptions = vec![
-            cx.observe_global::<Live>(|_, cx| cx.notify()),
+            cx.observe_global::<Live>(|this, cx| {
+                this.note_finished(cx);
+                cx.notify();
+            }),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, move |_, window, cx| {
                 if !window.is_window_active() {
@@ -150,8 +199,54 @@ impl FlyoutView {
             anchor,
             fitted: Rc::default(),
             opened_throw: Live::get(cx).throw.generation,
-            edge,
+            clicked,
+            rise: Rc::new(Cell::new(Rise {
+                from: rise,
+                began: None,
+                away: rise,
+            })),
+            finished: Live::get(cx).snapshot.finished,
+            done: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// Re-apply and Release all often leave every value as it was. When one
+    /// has run without an error, its icon turns into a check for a moment;
+    /// an error shows under its row instead.
+    fn note_finished(&mut self, cx: &mut Context<Self>) {
+        let snapshot = &Live::get(cx).snapshot;
+        let last = std::mem::replace(&mut self.finished, snapshot.finished);
+        let act = if snapshot.finished.reapply != last.reapply {
+            Act::Reapply
+        } else if snapshot.finished.release != last.release {
+            Act::Release
+        } else {
+            return;
+        };
+        if snapshot.dimensions.iter().any(|d| d.error.is_some()) {
+            return;
+        }
+        let count = self.done.map_or(1, |(_, count)| count.wrapping_add(1));
+        self.done = Some((act, count));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion::DONE).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.done == Some((act, count)) {
+                    this.done = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The icon of an action [`Self::note_finished`] watches.
+    fn sign(&self, act: Act, glyph: &'static str) -> Sign {
+        if self.done.is_some_and(|(done, _)| done == act) {
+            Sign::Glyph(glyph::CHECK)
+        } else {
+            Sign::Glyph(glyph)
         }
     }
 
@@ -204,9 +299,10 @@ impl FlyoutView {
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child(title),
+                            .child(title.clone())
+                            .swap("title", title),
                     )
-                    .child(controls::secondary(detail, theme)),
+                    .child(controls::secondary(detail.clone(), theme).swap("detail", detail)),
             )
     }
 
@@ -220,6 +316,7 @@ impl FlyoutView {
         };
         let engaged = status.state.as_ref().is_some_and(|s| s.engaged);
         div()
+            .id(status.kind.label())
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -257,21 +354,24 @@ impl FlyoutView {
                                     .flex_shrink_0()
                                     .text_size(type_size::BODY)
                                     .text_color(if engaged { theme.brass } else { theme.text })
-                                    .child(value),
+                                    .child(value.clone())
+                                    .swap("value", value),
                             ),
                     ),
             )
             .when_some(status.error.clone(), |d, error| {
-                d.child(controls::attention(error, theme))
+                d.child(controls::attention(error, theme).arrive(
+                    "error",
+                    Arrival::new(motion::MICRO).from(0., -motion::SWAP_RISE),
+                ))
             })
     }
 
     fn action(
         id: &'static str,
-        glyph: &'static str,
+        sign: Sign,
         label: impl Into<SharedString>,
         theme: &Theme,
-        cx: &App,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let theme = *theme;
@@ -294,33 +394,34 @@ impl FlyoutView {
             .line_height(px(20.))
             .text_color(theme.text)
             .cursor_pointer()
-            .hover(move |s| s.bg(theme.hover))
-            .active(move |s| s.bg(theme.pressed))
             .focus_visible(move |s| s.border_color(theme.focus))
-            .child(controls::icon(glyph, cx))
-            .child(label)
+            .child(feel(Look::fill(
+                gpui::transparent_black(),
+                theme.hover,
+                theme.pressed,
+                space::RADIUS_CONTROL,
+            )))
+            .child(swap_icon("icon", sign))
+            .child(div().child(label.clone()).swap("label", label))
             .on_click(move |_, window, cx| on_click(window, cx))
     }
 
-    /// The flyout's one entrance: the content fades in while travelling a
-    /// few px out of the taskbar edge, 160 ms on a strong ease-out, like the
-    /// Windows 11 tray flyouts it sits beside. It plays once, when the
-    /// window opens (the id never changes, and gpui keeps the finished
-    /// state while the flyout stays open). The panel carries its rows and
-    /// actions, so nothing inside staggers. Closing is instant: a dismissed
-    /// popup should get out of the way. With "Animation effects" off the
-    /// content is simply there. gpui animates elements, not windows, so the
-    /// Mica backdrop itself appears at once and the content arrives on it.
-    fn arrive(edge: Edge, content: gpui::Div) -> gpui::AnimationElement<gpui::Div> {
-        let (dx, dy) = edge.toward();
-        content.with_animation(
-            "flyout-arrive",
-            Animation::new(motion::ENTER).with_easing(enter_curve()),
-            move |content, t| {
-                let away = motion::ENTER_RISE * (1. - t);
-                content.opacity(t).left(px(dx * away)).top(px(dy * away))
-            },
-        )
+    /// The flyout's one entrance: the window itself rises 12 px out of the
+    /// taskbar's edge, backdrop and all, while its content fades in, 160 ms
+    /// on a strong ease-out, like the Windows 11 tray flyouts it sits
+    /// beside. The panel carries its rows, so nothing inside staggers.
+    /// Closing is instant: a dismissed popup should get out of the way. With
+    /// "Animation effects" off the window stays put and the content still
+    /// fades. gpui cannot animate a window, so the canvas in `render` moves
+    /// it, one step a frame.
+    fn arrive(&self, content: gpui::Div) -> AnyElement {
+        if self.clicked {
+            content
+                .arrive("flyout-arrive", Arrival::new(motion::ENTER))
+                .into_any_element()
+        } else {
+            content.into_any_element()
+        }
     }
 }
 
@@ -351,6 +452,7 @@ impl Render for FlyoutView {
 
         let anchor = self.anchor;
         let fitted = self.fitted.clone();
+        let rise = self.rise.clone();
 
         div()
             .id("flyout")
@@ -364,107 +466,117 @@ impl Render for FlyoutView {
             .font_family(fonts)
             .text_color(theme.text)
             .child(
-                Self::arrive(
-                    self.edge,
-                    div().relative().flex().flex_col().w_full().p(PAD),
-                )
-                .child(Self::header(&snapshot, self.opened_throw, &theme, cx))
-                .child(hairline())
-                .children(
-                    snapshot
-                        .dimensions
-                        .iter()
-                        .map(|status| Self::dimension_row(status, &theme)),
-                )
-                .when_some(snapshot.config_error.clone(), |d, error| {
-                    d.child(div().py(px(8.)).child(controls::attention(
-                        super::settings::config_error_line(&error),
-                        &theme,
-                    )))
-                })
-                .child(hairline())
-                .child(Self::action(
-                    "hdr",
-                    hdr_icon,
-                    hdr_label,
-                    &theme,
-                    cx,
-                    move |_, cx| Self::send(Command::ForceHdr(!hdr_on), cx),
-                ))
-                .child(Self::action(
-                    "reapply",
-                    glyph::REAPPLY,
-                    "Re-apply profile",
-                    &theme,
-                    cx,
-                    |_, cx| {
-                        Self::send(Command::Reapply, cx);
-                    },
-                ))
-                .child(Self::action(
-                    "release",
-                    glyph::RELEASE,
-                    "Release all",
-                    &theme,
-                    cx,
-                    |_, cx| {
-                        Self::send(Command::ReleaseAll, cx);
-                    },
-                ))
-                .child(Self::action(
-                    "pause",
-                    pause_icon,
-                    pause_label,
-                    &theme,
-                    cx,
-                    move |_, cx| {
-                        Self::send(Command::SetPaused(!paused), cx);
-                    },
-                ))
-                .child(hairline())
-                .child(Self::action(
-                    "settings",
-                    glyph::SETTINGS,
-                    "Settings…",
-                    &theme,
-                    cx,
-                    |_, cx| {
-                        cx.defer(|cx| {
-                            close(cx);
-                            super::open_settings(cx);
-                        });
-                    },
-                ))
-                .child(Self::action(
-                    "quit",
-                    glyph::QUIT,
-                    "Quit Latch",
-                    &theme,
-                    cx,
-                    |_, cx| {
-                        Live::get(cx).services.quit();
-                    },
-                ))
-                // Fit the window to the content, keeping it by the tray.
-                .child(
-                    canvas(
-                        move |bounds, window, cx| {
-                            let content = size(FLYOUT_WIDTH, bounds.size.height.ceil());
-                            if fitted
-                                .get()
-                                .is_some_and(|f| (f.height - content.height).abs() < px(1.))
-                            {
-                                return;
-                            }
-                            // Set now, so the frames before the fit runs ask
-                            // for it only once.
-                            fitted.set(Some(content));
-                            platform::fit_flyout(window, anchor, content, cx);
-                        },
-                        |_, (), _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
+                self.arrive(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .p(PAD)
+                        .child(Self::header(&snapshot, self.opened_throw, &theme, cx))
+                        .child(hairline())
+                        .children(
+                            snapshot
+                                .dimensions
+                                .iter()
+                                .map(|status| Self::dimension_row(status, &theme)),
+                        )
+                        .when_some(snapshot.config_error.clone(), |d, error| {
+                            d.child(div().py(px(8.)).child(controls::attention(
+                                super::settings::config_error_line(&error),
+                                &theme,
+                            )))
+                        })
+                        .child(hairline())
+                        .child(Self::action(
+                            "hdr",
+                            Sign::Glyph(hdr_icon),
+                            hdr_label,
+                            &theme,
+                            move |_, cx| Self::send(Command::ForceHdr(!hdr_on), cx),
+                        ))
+                        .child(Self::action(
+                            "reapply",
+                            self.sign(Act::Reapply, glyph::REAPPLY),
+                            "Re-apply profile",
+                            &theme,
+                            |_, cx| {
+                                Self::send(Command::Reapply, cx);
+                            },
+                        ))
+                        .child(Self::action(
+                            "release",
+                            self.sign(Act::Release, glyph::RELEASE),
+                            "Release all",
+                            &theme,
+                            |_, cx| {
+                                Self::send(Command::ReleaseAll, cx);
+                            },
+                        ))
+                        .child(Self::action(
+                            "pause",
+                            Sign::Glyph(pause_icon),
+                            pause_label,
+                            &theme,
+                            move |_, cx| {
+                                Self::send(Command::SetPaused(!paused), cx);
+                            },
+                        ))
+                        .child(hairline())
+                        .child(Self::action(
+                            "settings",
+                            Sign::Glyph(glyph::SETTINGS),
+                            "Settings…",
+                            &theme,
+                            |_, cx| {
+                                cx.defer(|cx| {
+                                    close(cx);
+                                    super::open_settings(cx);
+                                });
+                            },
+                        ))
+                        .child(Self::action(
+                            "quit",
+                            Sign::Glyph(glyph::QUIT),
+                            "Quit Latch",
+                            &theme,
+                            |_, cx| {
+                                Live::get(cx).services.quit();
+                            },
+                        ))
+                        // Fit the window to the content, keeping it by the tray, and
+                        // carry it up while it arrives.
+                        .child(
+                            canvas(
+                                move |bounds, window, cx| {
+                                    let content = size(FLYOUT_WIDTH, bounds.size.height.ceil());
+                                    let mut at = rise.get();
+                                    let (away, rising) = at.now();
+                                    let fits = fitted.get().is_some_and(|f| {
+                                        (f.height - content.height).abs() < px(1.)
+                                    });
+                                    if rising {
+                                        window.request_animation_frame();
+                                    }
+                                    // Less than a tenth of a px is no move.
+                                    let moved =
+                                        (away - at.away).abs() > 0.1 || (!rising && at.away > 0.);
+                                    if fits && !moved {
+                                        rise.set(at);
+                                        return;
+                                    }
+                                    at.away = away;
+                                    rise.set(at);
+                                    // Set now, so the frames before the fit runs ask
+                                    // for it only once.
+                                    fitted.set(Some(content));
+                                    platform::fit_flyout(window, anchor, content, away, cx);
+                                },
+                                |_, (), _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
                 ),
             )
     }

@@ -227,16 +227,38 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
     }
 }
 
+impl Placement {
+    /// The same place, `away` logical px closer to the taskbar's edge: where
+    /// the flyout is partway through its rise.
+    fn toward_edge(self, away: f32) -> Self {
+        let (dx, dy) = self.edge.toward();
+        #[allow(clippy::cast_possible_truncation)] // a few px
+        let shift = |by: f32| (by * away * self.scale).round() as i32;
+        let (x, y) = (shift(dx), shift(dy));
+        Self {
+            rect: RECT {
+                left: self.rect.left + x,
+                top: self.rect.top + y,
+                right: self.rect.right + x,
+                bottom: self.rect.bottom + y,
+            },
+            ..self
+        }
+    }
+}
+
 /// Initial window bounds for the flyout, in gpui's per-display logical
-/// coordinates (physical divided by that display's scale), the display, and
-/// the edge it sits against, so it can arrive from there.
+/// coordinates (physical divided by that display's scale), and the display.
+/// `away` is how far toward the taskbar it starts.
 pub fn flyout_bounds(
     anchor: Option<Anchor>,
     width: Pixels,
     height: Pixels,
+    away: f32,
     cx: &App,
-) -> (Bounds<Pixels>, Option<DisplayId>, Edge) {
-    let Placement { rect, scale, edge } = placement(anchor, f32::from(width), f32::from(height));
+) -> (Bounds<Pixels>, Option<DisplayId>) {
+    let Placement { rect, scale, .. } =
+        placement(anchor, f32::from(width), f32::from(height)).toward_edge(away);
     #[allow(clippy::cast_precision_loss)] // screen coordinates are small
     let origin: Point<Pixels> = point(px(rect.left as f32 / scale), px(rect.top as f32 / scale));
     let display = cx
@@ -244,21 +266,28 @@ pub fn flyout_bounds(
         .into_iter()
         .find(|d| d.bounds().contains(&origin))
         .map(|d| d.id());
-    (Bounds::new(origin, size(width, height)), display, edge)
+    (Bounds::new(origin, size(width, height)), display)
 }
 
 /// Move and resize the flyout so its content area is `content` (logical
-/// px), still by the anchor.
+/// px), still by the anchor, and `away` logical px toward the taskbar while
+/// it rises.
 ///
 /// The move runs on a later turn of the message loop, not now. `SetWindowPos`
 /// sends `WM_SIZE` straight to gpui's window procedure, which needs the App
 /// that a frame or an update holds, so a resize made from one never reached
 /// gpui: it logged `RefCell already borrowed` and kept laying out at the old
 /// size while Windows showed the new one, clipping the flyout.
-pub fn fit_flyout(window: &Window, anchor: Option<Anchor>, content: Size<Pixels>, cx: &App) {
+pub fn fit_flyout(
+    window: &Window,
+    anchor: Option<Anchor>,
+    content: Size<Pixels>,
+    away: f32,
+    cx: &App,
+) {
     let Some(hwnd) = hwnd(window) else { return };
     let Placement { rect, .. } =
-        placement(anchor, f32::from(content.width), f32::from(content.height));
+        placement(anchor, f32::from(content.width), f32::from(content.height)).toward_edge(away);
     cx.spawn(async move |_| set_client_rect(hwnd, rect))
         .detach();
 }

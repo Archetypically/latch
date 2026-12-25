@@ -15,15 +15,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle,
-    FontWeight, KeyDownEvent, PathPromptOptions, QuitMode, SharedString, TitlebarOptions, Window,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight,
+    KeyDownEvent, PathPromptOptions, QuitMode, SharedString, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions, div,
     prelude::*, px, size,
 };
 
 use super::controls::{self, Tone};
 use super::mark::{MarkState, mark_with};
-use super::theme::{Fonts, TITLEBAR, Theme, enter_curve, glyph, size as type_size, space};
+use super::motion::{Arrival, Look, MotionExt as _, feel};
+use super::theme::{Fonts, TITLEBAR, Theme, glyph, motion, size as type_size, space};
 use super::{Throw, platform};
 use crate::core::setup::megabytes;
 use crate::win::event_access::{self, Outcome};
@@ -48,8 +49,8 @@ const THROW_DELAY: Duration = Duration::from_millis(260);
 /// Page content arrives in up to three parts: the heading, the text, the
 /// controls. Setup is seen once, so it may take a little longer than the
 /// settings window's motion (Jakub: expressive motion for rare moments).
-const ARRIVE: Duration = Duration::from_millis(240);
-const ARRIVE_STAGGER: Duration = Duration::from_millis(70);
+const ARRIVE: Duration = motion::ms(240);
+const ARRIVE_STAGGER: Duration = motion::ms(70);
 const ARRIVE_RISE: f32 = 8.;
 /// The working page's bar sweeps once per this long, linearly: it shows
 /// time passing, not progress, so no easing.
@@ -176,6 +177,8 @@ struct SetupView {
     page: Page,
     /// Bumped on every page change, so each page's arrival plays once.
     generation: u64,
+    /// The page came by going back.
+    back: bool,
     choices: InstallChoices,
     remove_data: bool,
     remove_access: bool,
@@ -233,6 +236,7 @@ impl SetupView {
                 Mode::Uninstall => Page::Confirm,
             },
             generation: 0,
+            back: false,
             choices: InstallChoices {
                 dir: win_setup::default_dir(),
                 start_menu: true,
@@ -259,6 +263,7 @@ impl SetupView {
     }
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.back = page == Page::Welcome;
         self.page = page;
         self.generation = self.generation.wrapping_add(1);
         cx.notify();
@@ -506,19 +511,15 @@ fn install_dir_in(picked: &Path) -> String {
 
 impl SetupView {
     /// One part of a page arriving: it fades in and rises a few px, each
-    /// part a little after the one above it. Plays once per page.
+    /// part a little after the one above it. Going back, it comes from above
+    /// instead. Plays once per page.
     fn arrive(&self, index: u32, part: Div) -> AnyElement {
-        let delay = ARRIVE_STAGGER * index;
-        let total = ARRIVE + delay;
-        let lead = delay.as_secs_f32() / total.as_secs_f32();
-        let ease = enter_curve();
-        part.with_animation(
-            ElementId::NamedInteger("arrive".into(), self.generation * 8 + u64::from(index)),
-            Animation::new(total),
-            move |part, t| {
-                let t = ease(((t - lead) / (1. - lead)).clamp(0., 1.));
-                part.opacity(t).relative().top(px(ARRIVE_RISE * (1. - t)))
-            },
+        let rise = if self.back { -ARRIVE_RISE } else { ARRIVE_RISE };
+        part.arrive(
+            ("arrive", self.generation * 8 + u64::from(index)),
+            Arrival::new(ARRIVE)
+                .after(ARRIVE_STAGGER * index)
+                .from(0., rise),
         )
         .into_any_element()
     }
@@ -587,11 +588,18 @@ impl SetupView {
             .px(px(14.))
             .rounded(space::RADIUS_CONTROL)
             .border_1()
-            .border_color(theme.hairline)
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .hover(move |s| s.bg(theme.hover).border_color(theme.control_border))
-            .active(move |s| s.bg(theme.pressed))
             .focus_visible(move |s| s.border_color(theme.focus))
+            .child(feel(
+                Look::fill(
+                    gpui::transparent_black(),
+                    theme.hover,
+                    theme.pressed,
+                    space::RADIUS_CONTROL,
+                )
+                .outline(theme.hairline, theme.control_border),
+            ))
             .child(controls::icon(icon, cx).text_color(theme.text))
             .child(
                 div()

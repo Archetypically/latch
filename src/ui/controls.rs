@@ -15,6 +15,7 @@ use gpui::{
     SharedString, SpringAnimation, SpringPlayback, Stateful, Window, div, prelude::*, px,
 };
 
+use super::motion::{Look, MotionExt as _, Sign, feel, swap_icon};
 use super::theme::{Fonts, Theme, glyph, motion, size, space};
 
 /// A click handler that several elements share.
@@ -33,11 +34,18 @@ pub enum Tone {
 /// Give the label a 20 px line: Segoe's capitals center 1 px below the
 /// middle of their line, and the icon sits down to match.
 pub fn icon(glyph: &'static str, cx: &App) -> Div {
+    icon_at(glyph, 1., cx)
+}
+
+/// [`icon`] on its way in, at `scale` of its size in the same cell. Whole
+/// pixels, so a growing icon rasterizes at a handful of sizes and no more.
+pub(super) fn icon_at(glyph: &'static str, scale: f32, cx: &App) -> Div {
     let size = if glyph == glyph::ADD {
         size::ICON_PLUS
     } else {
         size::ICON
     };
+    let size = px((f32::from(size) * scale).round());
     div()
         .flex()
         .flex_shrink_0()
@@ -78,14 +86,39 @@ pub fn icon_button(
     theme: &Theme,
     cx: &App,
 ) -> Stateful<Div> {
+    with_icon(id, icon(glyph, cx), label, tone, disabled, theme)
+}
+
+/// [`icon_button`] whose work takes a moment: while `busy`, a turning ring
+/// takes the icon's place and the button takes no clicks.
+pub fn busy_button(
+    id: impl Into<ElementId>,
+    glyph: &'static str,
+    label: impl Into<SharedString>,
+    tone: Tone,
+    busy: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let sign = if busy { Sign::Busy } else { Sign::Glyph(glyph) };
+    with_icon(id, swap_icon("icon", sign), label, tone, busy, theme)
+}
+
+fn with_icon(
+    id: impl Into<ElementId>,
+    icon: impl IntoElement,
+    label: impl Into<SharedString>,
+    tone: Tone,
+    disabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
     let label = label.into();
     button_frame(id.into(), label.clone(), tone, disabled, theme)
         .gap(px(6.))
         // 2 px less beside the icon, whose cell has room of its own.
         .pl(px(10.))
         .pr(px(12.))
-        .child(icon(glyph, cx))
-        .child(label)
+        .child(icon)
+        .child(div().child(label.clone()).swap_on_click("label", label))
 }
 
 /// A button without its content or side padding.
@@ -124,19 +157,28 @@ fn button_frame(
             .border_color(theme.hairline)
             .text_color(theme.text_disabled);
     }
-    let (hover, pressed) = match tone {
-        Tone::Primary => (fill.opacity(0.88), fill.opacity(0.78)),
-        Tone::Quiet | Tone::Danger => (theme.hover, theme.pressed),
+    let look = match tone {
+        // The primary fill reaches the edge, so it needs no outline.
+        Tone::Primary => Look::fill(
+            fill,
+            fill.opacity(0.88),
+            fill.opacity(0.78),
+            space::RADIUS_CONTROL,
+        ),
+        Tone::Quiet | Tone::Danger => {
+            Look::fill(fill, theme.hover, theme.pressed, space::RADIUS_CONTROL)
+                .outline(border, border)
+        }
     };
     let focus = theme.focus;
     base.tab_index(0)
         .cursor_pointer()
-        .bg(fill)
         .text_color(ink)
-        .border_color(border)
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+        // Only the focus ring; `feel` draws the outline, which sinks with
+        // the fill.
+        .border_color(gpui::transparent_black())
         .focus_visible(move |s| s.border_color(focus))
+        .child(feel(look))
 }
 
 /// The switch the user last changed, the value it changed to, and when. A
@@ -173,8 +215,16 @@ const KNOB: f32 = 12.;
 /// How much wider the knob grows while pressed: the switch gives under the
 /// finger, the way a physical toggle does before it flips.
 const KNOB_STRETCH: f32 = 4.;
+/// How much the knob grows under the pointer, as Windows' own switch does.
+const KNOB_SWELL: f32 = 2.;
 /// Pointer travel, in px, below which a press and release is a tap.
 const TAP_SLOP: f32 = 3.;
+
+/// The switch under the pointer.
+#[derive(Default)]
+struct HoveredSwitch(Option<ElementId>);
+
+impl Global for HoveredSwitch {}
 
 /// Called with the switch's new value.
 pub type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
@@ -185,7 +235,8 @@ pub type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 /// Tap it, press Enter or Space on it, or drag the knob: while the pointer
 /// is down the knob follows it 1:1 (Emil's track phase), and on release it
 /// settles on the nearer side with the spring. A press widens the knob a
-/// little, so the switch answers the press before it flips. The knob slides
+/// little, so the switch answers the press before it flips, and the pointer
+/// over it swells the knob by 2 px. The knob slides
 /// only for the switch's own change; a window opening, a config reload or
 /// another game's page draws the new state at once. Track and knob colors
 /// follow the knob, so the switch is one object in motion.
@@ -241,6 +292,13 @@ pub fn switch(
     let press = SpringAnimation::new(motion::SWITCH)
         .to(held.is_some())
         .with_epsilon(motion::SWITCH_EPSILON);
+    let hovered = !disabled
+        && cx
+            .try_global::<HoveredSwitch>()
+            .is_some_and(|hovered| hovered.0.as_ref() == Some(&id));
+    let swell = SpringAnimation::new(motion::SWITCH)
+        .to(hovered)
+        .with_epsilon(motion::SWITCH_EPSILON);
     let toggle = div()
         .flex()
         .items_center()
@@ -251,18 +309,26 @@ pub fn switch(
         .border_1()
         .with_spring("switch-knob", spring, move |track, phase| {
             let at = phase.clamp(0.0..=1.0);
+            // The knob fills a slot that slides and stretches, and spills out
+            // of it on every side as it swells.
             let knob = div()
-                .relative()
-                .h(px(KNOB))
+                .absolute()
                 .rounded_full()
                 .bg(at.interpolate(knob_off, knob_on))
-                .with_spring("switch-press", press, move |knob, pressed| {
+                .with_spring("switch-swell", swell, move |knob, swelled| {
+                    knob.inset(px(-KNOB_SWELL / 2. * swelled.clamp(0.0..=1.0).0))
+                });
+            let knob = div().relative().h(px(KNOB)).child(knob).with_spring(
+                "switch-press",
+                press,
+                move |slot, pressed| {
                     // Grows toward the middle of the track, so it never
                     // leaves the track at either end.
                     let stretch = KNOB_STRETCH * pressed.clamp(0.0..=1.0).0;
-                    knob.w(px(KNOB + stretch))
+                    slot.w(px(KNOB + stretch))
                         .left(px((KNOB_TRAVEL - stretch) * at.0))
-                });
+                },
+            );
             track
                 .border_color(at.interpolate(edge_off, edge_on))
                 .bg(at.interpolate(track_off, track_on))
@@ -283,20 +349,37 @@ pub fn switch(
         .rounded_full()
         .border_1()
         .border_color(gpui::transparent_black())
+        // The halo behind the track, under the pointer and pressed.
+        .when(!disabled, |d| {
+            d.child(feel(Look::fill(
+                gpui::transparent_black(),
+                theme.hover,
+                theme.pressed,
+                px(99.),
+            )))
+        })
         .child(toggle);
     if disabled {
         return wrapper;
     }
-    let (hover, pressed, focus) = (theme.hover, theme.pressed, theme.focus);
+    let focus = theme.focus;
     let press_id = id.clone();
     let click_id = id.clone();
+    let hover_id = id.clone();
     let click_toggle = on_toggle.clone();
     wrapper
         .tab_index(0)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
         .focus_visible(move |s| s.border_color(focus))
+        .on_hover(move |hovered, window, cx| {
+            let last = &mut cx.default_global::<HoveredSwitch>().0;
+            if *hovered {
+                *last = Some(hover_id.clone());
+            } else if last.as_ref() == Some(&hover_id) {
+                *last = None;
+            }
+            window.refresh();
+        })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             let start = if on { 1. } else { 0. };
             cx.set_global(HeldSwitch(Some(SwitchDrag {
@@ -473,11 +556,25 @@ pub fn segmented(
     let slides = measured.is_some() && !disabled;
     let segments = options.iter().enumerate().map(|(index, option)| {
         let is_selected = index == selected;
-        let ink = match (disabled, is_selected) {
-            (true, _) => theme.text_disabled,
-            (false, true) => theme.text,
-            (false, false) => theme.text_secondary,
-        };
+        // The ink follows the fill: same spring, same start, so an option
+        // brightens as the fill reaches it.
+        let ink = SpringAnimation::new(motion::SWITCH)
+            .to(is_selected)
+            .with_epsilon(motion::SWITCH_EPSILON)
+            .playback(if caused_by_click {
+                SpringPlayback::Running
+            } else {
+                SpringPlayback::Completed
+            });
+        let label = div()
+            .child(*option)
+            .with_spring(("ink", index), ink, move |label, on| {
+                label.text_color(if disabled {
+                    theme.text_disabled
+                } else {
+                    on.interpolate_clamped(theme.text_secondary, theme.text)
+                })
+            });
         let segment = div()
             .id((id, index))
             .aria_label(*option)
@@ -492,23 +589,28 @@ pub fn segmented(
             .border_color(gpui::transparent_black())
             .text_size(size::BODY)
             .whitespace_nowrap()
-            .text_color(ink)
             // Selection is fill and ink, not weight: a bolder label is
             // wider, and the segments would shift as the choice moves.
-            .when(is_selected && !slides, |d| d.bg(theme.selected))
-            .child(*option);
+            .when(is_selected && !slides, |d| d.bg(theme.selected));
         if disabled {
-            return segment;
+            return segment.child(label);
         }
         let on_select = on_select.clone();
         segment
             .tab_index(0)
             .cursor_pointer()
-            .when(!is_selected, |d| {
-                d.hover(move |s| s.bg(theme.hover).text_color(theme.text))
-            })
-            .active(move |s| s.bg(theme.pressed))
             .focus_visible(move |s| s.border_color(theme.focus))
+            .child(feel(Look::fill(
+                gpui::transparent_black(),
+                if is_selected {
+                    gpui::transparent_black()
+                } else {
+                    theme.hover
+                },
+                theme.pressed,
+                space::RADIUS_CHIP,
+            )))
+            .child(label)
             .on_click(move |event, window, cx| {
                 if !event.is_keyboard() {
                     cx.set_global(SegmentIntent {
@@ -591,7 +693,19 @@ pub fn picker_trigger(
         } else {
             theme.text
         })
-        .child(div().min_w_0().flex_1().truncate().child(text.into()))
+        .when(!disabled, |d| {
+            d.child(feel(Look::fill(
+                gpui::transparent_black(),
+                theme.hover,
+                theme.pressed,
+                space::RADIUS_CONTROL,
+            )))
+        })
+        .child({
+            let text = text.into();
+            let value = div().min_w_0().flex_1().truncate().child(text.clone());
+            value.swap_on_click("value", text)
+        })
         .child(
             div()
                 .flex_shrink_0()
@@ -602,16 +716,22 @@ pub fn picker_trigger(
                 } else {
                     theme.text_secondary
                 })
-                .child(glyph::CHEVRON_DOWN),
+                .child(glyph::CHEVRON_DOWN)
+                // Open, the chevron leans the way the list went.
+                .with_spring(
+                    "chevron",
+                    SpringAnimation::new(motion::SWITCH)
+                        .to(open)
+                        .with_epsilon(motion::SWITCH_EPSILON),
+                    |chevron, open| chevron.relative().top(px(2. * open.0)),
+                ),
         );
     if disabled {
         return base;
     }
-    let (hover, pressed, ring) = (theme.hover, theme.pressed, theme.focus);
+    let ring = theme.focus;
     base.track_focus(focus)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
         .focus_visible(move |s| s.border_color(ring))
 }
 
@@ -680,9 +800,10 @@ pub fn picker_menu(
                 .role(gpui::Role::ListBoxOption)
                 .aria_label(item.label.clone())
                 .aria_selected(is_selected)
-                .when(index == highlight, |d| {
-                    d.aria_active_descendant().bg(theme.hover)
-                })
+                .when(
+                    index == highlight,
+                    gpui::StatefulInteractiveElement::aria_active_descendant,
+                )
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -691,8 +812,21 @@ pub fn picker_menu(
                 .px(px(8.))
                 .rounded(space::RADIUS_CHIP)
                 .cursor_pointer()
-                .hover(move |s| s.bg(theme.hover))
-                .active(move |s| s.bg(theme.pressed))
+                .child(
+                    // Arrow keys move the highlight at once: only the
+                    // pointer's part of the fill eases.
+                    feel(Look::fill(
+                        if index == highlight {
+                            theme.hover
+                        } else {
+                            gpui::transparent_black()
+                        },
+                        theme.hover,
+                        theme.pressed,
+                        space::RADIUS_CHIP,
+                    ))
+                    .borderless(),
+                )
                 .child(
                     div()
                         .w(px(16.))
@@ -731,6 +865,18 @@ pub fn row(
     control: impl IntoElement,
     theme: &Theme,
 ) -> Div {
+    let description = description.map(|text| secondary(text, theme));
+    row_with(label, description, disabled, control, theme)
+}
+
+/// [`row`] with a description that is an element, for one that changes.
+pub fn row_with(
+    label: impl Into<SharedString>,
+    description: Option<impl IntoElement>,
+    disabled: bool,
+    control: impl IntoElement,
+    theme: &Theme,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -758,7 +904,7 @@ pub fn row(
                         })
                         .child(label.into()),
                 )
-                .when_some(description, |d, text| d.child(secondary(text, theme))),
+                .children(description),
         )
         .child(control)
 }

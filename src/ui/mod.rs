@@ -8,6 +8,7 @@
 mod controls;
 mod flyout;
 mod mark;
+mod motion;
 mod platform;
 mod settings;
 mod setup;
