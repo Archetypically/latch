@@ -154,12 +154,18 @@ and never acts as a button or a state.
 
 Write in E-Prime: no form of "to be" (is, are, was, were, be, been, being, am,
 or a contraction of one). Use the active voice too, and say who or what acts:
-"Latch found no SteelSeries GG on this PC", not "SteelSeries GG is not
-installed"; "Latch creates the file on first run", not "a file created on
-first run". Plain adjectives can stay, as in "the installed copy", and so can
-the state words Engaged, Released, Paused, Saved and Copied. This covers the
-app, setup, the log, `--help`, the website, the README and these docs. Quotes
-keep their speaker's words.
+"Windows refused the switch", not "the switch was refused". Plain adjectives
+can stay, as in "the installed copy", and so can the state words Engaged,
+Released, Paused, Saved and Copied. This covers the app, setup, the log,
+`--help`, the website, the README and these docs. Quotes keep their speaker's
+words.
+
+In the app, setup and the website, use the shortest phrase that gets the point
+across. Skip "Latch" when the line already sits in Latch: "While the game
+runs.", not "Latch sets HDR this way while the game runs."; "Could not reach
+GitHub.", not "Latch could not reach GitHub to check for updates." Keep the
+name where the reader could mistake who speaks, as in the tray tooltip, toasts
+and Windows' own lists.
 
 Follow Evan's unslop rules (`Archetypically/skills`) too: plain words,
 sentence case, no em dashes, no hype. Name the mechanism: "Turns HDR on when

@@ -577,13 +577,18 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
 ## Text in E-Prime and the active voice (Friday, December 25th, 2026)
 
 Evan asked: "All text should be unslopped and use E-Prime english", then
-"Reword to active voice everywhere, no passive voice". The app, setup, the
-log, `--help`, the website, the README and these docs now follow that.
-DESIGN.md "Words" holds the rule.
+"Reword to active voice everywhere, no passive voice", then "Too much
+references to 'Latch does X', let's instead make it just the simplest possible
+phrase". The app, setup, the log, `--help`, the website, the README and these
+docs now follow that. DESIGN.md "Words" holds the rule.
 
 - **Code comments keep their wording for now.** Nobody sees them outside the
   source, and rewording them in some 40 files would tangle the paused
   animation branch. If you disagree: do it once that branch lands.
+- **The last ask covers what people read while they use Latch:** the app,
+  setup, the tray, errors and the website. SPEC.md, DESIGN.md and this file
+  still name Latch, because they describe it from outside. If you disagree:
+  say so and I cut these too.
 - **State words stay:** Engaged, Released, Paused, Saved and Copied name a
   state in one word, and the toasts, the tray and the site share them. If you
   disagree: "Latch holds Overwatch" could replace "Overwatch engaged".

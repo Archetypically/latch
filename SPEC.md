@@ -139,9 +139,8 @@ a provider. Latch runs unelevated, so it needs one admin step.
 - **The ask.** The first time Latch runs in event mode without access, it
   opens Settings at General, once ever (`HKCU\Software\Latch`,
   `EventAccessAsked`). The note says what the step does and what happens
-  without it ("Without it, Latch checks for games every 1.5 seconds, so HDR
-  and Sonar can lag slightly behind a game starting or quitting."). Two
-  buttons: **Allow…** and **Keep polling** (sets `detection = "polling"`).
+  without it ("Without it, changes can lag up to 1.5 seconds."). Two buttons:
+  **Allow…** and **Keep polling** (sets `detection = "polling"`).
 - **How it runs.** Latch starts itself elevated (`ShellExecuteExW`, verb
   `runas`) with `--grant-event-access`, `--grant-event-access-group` or
   `--remove-event-access`, and the unelevated user's own SID, because the

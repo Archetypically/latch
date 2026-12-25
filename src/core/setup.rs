@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 pub const PORTABLE_MARKER: &str = "latch.portable";
 /// The marker's text, for anyone who opens it.
 pub const PORTABLE_NOTE: &str =
-    "This file keeps Latch portable. Latch runs from this folder and never offers to install.\r\n";
+    "This file keeps Latch portable: no install offer, no shortcuts.\r\n";
 /// Left in `%LOCALAPPDATA%\Latch` by an uninstall that kept settings, so the
 /// next download offers setup again although Latch has run before.
 pub const UNINSTALLED_MARKER: &str = "uninstalled";

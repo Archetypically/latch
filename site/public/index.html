@@ -93,7 +93,7 @@
       <section class="hero container" aria-labelledby="hero-title">
         <div class="hero-copy">
           <h1 id="hero-title">Turns HDR on when your game starts.</h1>
-          <p class="lead">Latch also switches your Sonar game preset, then puts both back.</p>
+          <p class="lead">It switches your Sonar game preset too, then puts both back.</p>
           <div class="actions">
             <a class="btn" href="https://github.com/Archetypically/latch/releases/latest">Download for Windows</a>
             <a class="link" href="https://github.com/Archetypically/latch">Read the source</a>
@@ -136,7 +136,7 @@
             </label>
             <p class="visually-hidden" role="status" id="demo-status"></p>
           </div>
-          <figcaption>This demo only simulates Latch. Flip the switch, and nothing on your PC changes.</figcaption>
+          <figcaption>Just a demo. Nothing on your PC changes.</figcaption>
         </figure>
       </section>
 
@@ -163,7 +163,7 @@
             </tr>
           </tbody>
         </table>
-        <p class="note">You pick the values. Latch reads each one back to confirm the change.</p>
+        <p class="note">You pick the values.</p>
       </section>
 
       <section class="section container split" aria-labelledby="rules-title">
@@ -172,8 +172,8 @@
           <div>
             <dt>It watches for the games in your config</dt>
             <dd>
-              Windows tells Latch as each program starts. Without Latch's one-time admin step, it checks the process
-              list every second or two instead.
+              Windows reports each program as it starts. Skip the one-time admin step, and a check every second or two
+              does the job.
             </dd>
           </div>
           <div>
@@ -220,7 +220,7 @@
               </svg>
             </div>
             <h3>Engaged</h3>
-            <p>Latch holds a game’s profile.</p>
+            <p>A game’s settings apply.</p>
           </li>
           <li class="is-attention">
             <div class="state-marks" aria-hidden="true">
@@ -244,8 +244,8 @@
         <div class="config-copy">
           <h2 id="config-title">One TOML file that applies on save</h2>
           <p>
-            Latch writes a commented example on first run. Saved edits apply without a restart. After a broken edit,
-            Latch keeps the last good config and the tray menu says so.
+            The first run writes a commented example. Saved edits apply without a restart. A broken edit keeps the last
+            good config, and the tray menu says so.
           </p>
           <p>The settings window edits the same file, if you prefer a form.</p>
         </div>
@@ -283,23 +283,16 @@ sonar_preset = "Overwatch"
               Download <code>latch.exe</code> from the
               <a href="https://github.com/Archetypically/latch/releases/latest">latest release</a>.
             </li>
-            <li>
-              Run it. Latch offers to install itself in your user folder, with a Start menu entry and an uninstaller, or
-              to run from its current folder.
-            </li>
+            <li>Open it. Install it, or run it without installing.</li>
             <li>SmartScreen may warn, because the build has no signature. Choose More info, then Run anyway.</li>
             <li>
-              For a portable copy, download <code>latch-portable.zip</code> from the same release and unzip it anywhere.
-              That copy never offers to install, and adds no shortcuts.
+              For a portable copy, unzip <code>latch-portable.zip</code> from the same release. It adds no shortcuts.
             </li>
           </ol>
           <dl class="faq">
             <div>
               <dt>Does it need admin rights?</dt>
-              <dd>
-                Not to install or run it. It runs as you, with no service. Event-driven detection asks once for an admin
-                step, and without it Latch checks the process list on a timer.
-              </dd>
+              <dd>Not to install or run it. Faster game detection asks once.</dd>
             </div>
             <div>
               <dt>How do I remove it?</dt>
@@ -319,8 +312,8 @@ sonar_preset = "Overwatch"
             <div>
               <dt>What if a GG update breaks Sonar?</dt>
               <dd>
-                It can, because SteelSeries does not document Sonar’s local API. Latch shows the failure in the tray and
-                keeps HDR working.
+                It can, because SteelSeries does not document Sonar’s local API. The tray shows the failure, and HDR
+                keeps working.
               </dd>
             </div>
             <div>

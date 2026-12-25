@@ -195,7 +195,7 @@ impl Detector for WinDetector {
         match (&self.events, &self.fallback) {
             (Some(source), _) if source.is_up() => Detection::Events,
             (Some(_), _) => Detection::Fallback(Fallback::Unavailable(
-                "Latch lost the Windows event session and keeps trying to reconnect.".to_owned(),
+                "Lost the Windows event session.".to_owned(),
             )),
             (None, Some(fallback)) => Detection::Fallback(fallback.clone()),
             (None, None) => Detection::Polling,
@@ -248,7 +248,7 @@ impl StartError {
                     "Windows refused {call} although your account belongs to Performance Log Users."
                 )),
             },
-            Self::Stopping => Fallback::Unavailable("Latch has begun to quit.".to_owned()),
+            Self::Stopping => Fallback::Unavailable("Quitting.".to_owned()),
             Self::Other(message) => Fallback::Unavailable(message.clone()),
         }
     }

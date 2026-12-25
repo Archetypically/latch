@@ -229,7 +229,7 @@ pub fn check_and_install(report: &dyn Fn(UpdateStatus), may_install: &dyn Fn() -
     if failed_version().as_deref() == Some(version_text.as_str()) {
         log::warn!("update: skipping {version_text}, which failed to start before");
         report(UpdateStatus::Failed(format!(
-            "Latch {version_text} did not start last time, so Latch stays on {current}."
+            "{version_text} did not start last time. Staying on {current}."
         )));
         return Outcome::Done;
     }
@@ -295,7 +295,7 @@ fn latest_release(agent: &ureq::Agent) -> Result<Release, String> {
         .call()
         .map_err(|e| {
             log::warn!("update: release check failed: {e}");
-            "Latch could not reach GitHub to check for updates.".to_owned()
+            "Could not reach GitHub.".to_owned()
         })?;
     response
         .body_mut()
@@ -304,7 +304,7 @@ fn latest_release(agent: &ureq::Agent) -> Result<Release, String> {
         .read_json::<Release>()
         .map_err(|e| {
             log::warn!("update: unreadable release info: {e}");
-            "GitHub sent release info Latch could not read.".to_owned()
+            "Could not read GitHub's release info.".to_owned()
         })
 }
 
@@ -334,14 +334,11 @@ fn download_and_verify(
         .find(|a| a.name.eq_ignore_ascii_case(ASSET_NAME))
         .ok_or_else(|| format!("Release {version} has no {ASSET_NAME} to download."))?;
     if asset.size > MAX_DOWNLOAD {
-        return Err(format!(
-            "The download for {version} exceeds Latch's size limit."
-        ));
+        return Err(format!("The {version} download exceeds the size limit."));
     }
 
     let dir = update_dir();
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("Latch could not create {}: {e}", dir.display()))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     remove_stale_downloads(&dir);
     let staged = dir.join(format!("latch-{version}.exe"));
 
@@ -353,9 +350,9 @@ fn download_and_verify(
         .and_then(|mut r| r.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec())
         .map_err(|e| {
             log::warn!("update: download failed: {e}");
-            format!("Latch could not download version {version}.")
+            format!("Could not download {version}.")
         })?;
-    fs::write(&staged, &bytes).map_err(|e| format!("Latch could not save the download: {e}"))?;
+    fs::write(&staged, &bytes).map_err(|e| format!("Could not save the download: {e}"))?;
     log::info!("update: downloaded {} bytes", bytes.len());
 
     if let Err(e) = verify(&staged, version) {
@@ -368,7 +365,7 @@ fn download_and_verify(
 
 /// Run the download with `--version` and check it names the expected release.
 fn verify(path: &Path, version: &str) -> Result<(), String> {
-    let broken = || format!("The download for {version} did not run, so Latch kept this version.");
+    let broken = || format!("The {version} download did not run. Staying on this version.");
     let mut child = Command::new(path)
         .arg("--version")
         .stdin(Stdio::null())
@@ -417,12 +414,11 @@ fn wait_for_exit(child: &mut Child, timeout: Duration) -> Option<std::process::E
 }
 
 fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
-    let exe_path =
-        std::env::current_exe().map_err(|e| format!("Latch could not find its own file: {e}"))?;
+    let exe_path = std::env::current_exe().map_err(|e| format!("Could not find latch.exe: {e}"))?;
     let old_path = exe_path.with_file_name(OLD_EXE);
     if old_path.exists() {
         fs::remove_file(&old_path)
-            .map_err(|e| format!("Latch could not remove {}: {e}", old_path.display()))?;
+            .map_err(|e| format!("Could not remove {}: {e}", old_path.display()))?;
     }
 
     let pending = Pending {
@@ -438,7 +434,7 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
     // Up to here the running binary is untouched.
     if let Err(e) = fs::rename(&exe_path, &old_path) {
         clear_pending(&pending);
-        return Err(format!("Latch could not set its current file aside: {e}"));
+        return Err(format!("Could not set the current latch.exe aside: {e}"));
     }
     log::info!(
         "update: moved {} to {}",
@@ -455,7 +451,7 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
                 exe_path.display()
             );
             return Err(format!(
-                "Latch could not install the update or put itself back. \
+                "Could not install the update or restore latch.exe. \
                  Rename {} to {} to restore it.",
                 old_path.display(),
                 exe_path
@@ -463,7 +459,7 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
                     .map_or_else(|| "latch.exe".into(), |n| n.to_string_lossy().into_owned())
             ));
         }
-        return Err(format!("Latch could not put the new version in place: {e}"));
+        return Err(format!("Could not put the new version in place: {e}"));
     }
     log::info!("update: put {to} in place; starting it");
 
@@ -501,15 +497,13 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
     match restore_old(&pending) {
         Ok(()) => {
             clear_pending(&pending);
-            Err(format!(
-                "The new version did not start, so Latch rolled back to {from}."
-            ))
+            Err(format!("The new version did not start. Back on {from}."))
         }
         Err(e) => {
             log::warn!("update: rollback failed: {e}");
             clear_pending(&pending);
             Err(format!(
-                "The new version did not start and Latch could not restore {from}. \
+                "The new version did not start, and {from} did not come back. \
                  Download Latch again from GitHub."
             ))
         }
@@ -643,8 +637,8 @@ fn read_pending() -> Option<Pending> {
 
 fn write_pending(pending: &Pending) -> Result<(), String> {
     let json = serde_json::to_string_pretty(pending)
-        .map_err(|e| format!("Latch could not record the update: {e}"))?;
-    fs::write(pending_path(), json).map_err(|e| format!("Latch could not record the update: {e}"))
+        .map_err(|e| format!("Could not record the update: {e}"))?;
+    fs::write(pending_path(), json).map_err(|e| format!("Could not record the update: {e}"))
 }
 
 fn clear_pending(pending: &Pending) {

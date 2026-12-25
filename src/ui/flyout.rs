@@ -189,11 +189,11 @@ impl FlyoutView {
                 (_, true) => ("Paused".into(), "Nothing engages until you resume.".into()),
                 (Some(game), false) => (
                     format!("{} engaged", game.name).into(),
-                    "Its settings hold until the game closes.".into(),
+                    "Until the game closes.".into(),
                 ),
                 (None, false) => (
                     "No game running".into(),
-                    "Latch engages when a game in your list starts.".into(),
+                    "Waiting for a game in your list.".into(),
                 ),
             };
         div()

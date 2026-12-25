@@ -103,8 +103,7 @@ impl Step {
 /// Install as `choices` say and return the installed exe. A failure names
 /// the step; what was done before it stays, and setup can run again over it.
 pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<PathBuf, String> {
-    let source =
-        std::env::current_exe().map_err(|e| format!("Latch could not find itself: {e}"))?;
+    let source = std::env::current_exe().map_err(|e| format!("Could not find latch.exe: {e}"))?;
     let dir = PathBuf::from(&choices.dir);
     let target = dir.join(EXE_NAME);
 
@@ -117,12 +116,12 @@ pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<Path
     if !setup::same_path(&source.to_string_lossy(), &target.to_string_lossy()) {
         progress(Step::Copying);
         std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("Latch could not create {}: {e}", dir.display()))?;
+            .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
         copy_exe(&source, &target)?;
     }
 
     progress(Step::Shortcuts);
-    let com = Com::enter().map_err(|e| format!("Latch could not add shortcuts: {e}"))?;
+    let com = Com::enter().map_err(|e| format!("Could not add shortcuts: {e}"))?;
     for (wanted, folder) in [
         (choices.start_menu, FOLDERID_Programs),
         (choices.desktop, FOLDERID_Desktop),
@@ -132,7 +131,7 @@ pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<Path
         };
         if wanted {
             create_shortcut(&com, &link, &target)
-                .map_err(|e| format!("Latch could not add {}: {e}", link.display()))?;
+                .map_err(|e| format!("Could not add {}: {e}", link.display()))?;
         } else {
             // Unticked on a second setup: drop the shortcut the first made.
             remove_shortcut_to(&com, &link, &target);
@@ -146,7 +145,7 @@ pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<Path
         exe_size(),
         created_folder,
     ))
-    .map_err(|e| format!("Latch could not add itself to Installed apps: {e}"))?;
+    .map_err(|e| format!("Could not add Latch to Installed apps: {e}"))?;
     autostart::set_for(&target, choices.autostart)?;
     let _ = std::fs::remove_file(paths::data_dir().join(UNINSTALLED_MARKER));
     Ok(target)
@@ -157,7 +156,7 @@ pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<Path
 fn copy_exe(source: &Path, target: &Path) -> Result<(), String> {
     let new = target.with_file_name(NEW_EXE);
     let old = target.with_file_name(OLD_EXE);
-    let failed = |e: std::io::Error| format!("Latch could not copy latch.exe: {e}");
+    let failed = |e: std::io::Error| format!("Could not copy latch.exe: {e}");
     std::fs::copy(source, &new).map_err(failed)?;
     let _ = std::fs::remove_file(&old);
     if target.exists()
@@ -204,7 +203,7 @@ pub fn start(exe: &Path, open_settings: bool) -> Result<(), String> {
     command
         .spawn()
         .map(drop)
-        .map_err(|e| format!("Latch could not start {}: {e}", exe.display()))
+        .map_err(|e| format!("Could not start {}: {e}", exe.display()))
 }
 
 /// The folder the Uninstall entry names, if there is an entry.
@@ -253,7 +252,7 @@ pub fn unusable_dir(dir: &str) -> Option<&'static str> {
         .into_iter()
         .flatten()
         .any(|folder| setup::within(dir, &folder.to_string_lossy()))
-        .then_some("Latch keeps its settings and log in that folder. Pick another one.")
+        .then_some("That folder holds Latch's settings and log. Pick another one.")
 }
 
 /// Whether this exe is the installed copy: `latch.exe` in the folder the
@@ -278,9 +277,9 @@ pub fn is_installed_copy() -> bool {
 /// [`remove_self_after_exit`].
 pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<Option<PathBuf>, String> {
     if !is_installed_copy() {
-        return Err("This copy of Latch runs without an install.".to_owned());
+        return Err("Nothing to remove here.".to_owned());
     }
-    let exe = std::env::current_exe().map_err(|e| format!("Latch could not find itself: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("Could not find latch.exe: {e}"))?;
     let dir = exe.parent().map_or_else(PathBuf::new, Path::to_owned);
     let created = created_folder().then(|| dir.clone());
 
@@ -307,7 +306,7 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<Option<Pa
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
-                    return Err(format!("Latch could not delete {}: {e}", folder.display()));
+                    return Err(format!("Could not delete {}: {e}", folder.display()));
                 }
             }
         }
@@ -326,7 +325,7 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<Option<Pa
                 Err(e)
             }
         })
-        .map_err(|e| format!("Latch could not remove itself from Installed apps: {e}"))?;
+        .map_err(|e| format!("Could not remove Latch from Installed apps: {e}"))?;
     Ok(created)
 }
 
@@ -342,7 +341,7 @@ pub fn remove_self_after_exit(created_dir: Option<&Path>) -> Result<(), String> 
     );
     let powershell = known_folder(&FOLDERID_System)
         .map(|system| system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
-        .ok_or("Latch could not find PowerShell.")?;
+        .ok_or("Could not find PowerShell.")?;
     Command::new(powershell)
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden"])
         .args(["-EncodedCommand", &setup::encode_powershell(&script)])
@@ -351,7 +350,7 @@ pub fn remove_self_after_exit(created_dir: Option<&Path>) -> Result<(), String> 
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map(drop)
-        .map_err(|e| format!("Latch could not remove latch.exe: {e}"))
+        .map_err(|e| format!("Could not remove latch.exe: {e}"))
 }
 
 /// The exe a dropped shortcut opens, for adding a game by its shortcut.
