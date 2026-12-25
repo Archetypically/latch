@@ -256,6 +256,7 @@ impl Render for GameDragView {
             }])
             .font_family(Fonts::global(cx).ui.clone())
             .text_size(type_size::BODY)
+            .line_height(px(20.))
             .text_color(theme.text)
             .child(controls::icon(glyph::GAME, cx))
             .child(div().truncate().child(self.name.clone()))
@@ -1763,6 +1764,7 @@ impl SettingsView {
                                         .truncate()
                                         .font_family(mono.clone())
                                         .text_size(type_size::BODY)
+                                        .line_height(px(20.))
                                         .text_color(theme.text)
                                         .child(exe.clone()),
                                 )

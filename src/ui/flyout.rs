@@ -291,6 +291,7 @@ impl FlyoutView {
             .border_1()
             .border_color(gpui::transparent_black())
             .text_size(type_size::BODY)
+            .line_height(px(20.))
             .text_color(theme.text)
             .cursor_pointer()
             .hover(move |s| s.bg(theme.hover))

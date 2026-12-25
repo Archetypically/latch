@@ -597,6 +597,7 @@ impl SetupView {
                 div()
                     .flex_1()
                     .text_size(type_size::BODY)
+                    .line_height(px(20.))
                     .text_color(theme.text)
                     .child(label),
             )

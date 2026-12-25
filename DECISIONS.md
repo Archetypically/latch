@@ -519,6 +519,8 @@ the rules; `src/win/glyph.rs` has the list.
 - **The right-click tray menu has them too.** Windows menus take bitmaps, not
   fonts, so Latch draws each glyph at the menu's size when it opens. If you
   disagree: drop `set_icon` in `src/win/tray.rs`.
+- **"Start with Windows" says "On" at the right edge** of that menu. The icon
+  takes the check mark's place, which hid whether it was on.
 - **Not in high contrast, in that menu only.** Windows swaps the colors of a
   highlighted item there but not of its bitmap, so an icon could vanish.
 - **Setting values have none:** segmented options, dropdown entries and

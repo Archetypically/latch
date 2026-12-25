@@ -540,7 +540,13 @@ impl Menu {
     }
 
     fn append(&self, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
-        let text = HSTRING::from(menu_text(text));
+        let mut text = menu_text(text);
+        // An item's icon takes the place of its check mark, so a checked
+        // item also says "On", in the column at the right edge.
+        if flags.contains(MF_CHECKED) {
+            text.push_str("\tOn");
+        }
+        let text = HSTRING::from(text);
         // SAFETY: `handle` is our live menu and `text` outlives the call; the
         // menu copies the string.
         let _ = unsafe { AppendMenuW(self.handle, flags, id, &text) };
@@ -571,8 +577,7 @@ impl Menu {
         id
     }
 
-    /// Put `glyph` beside item `id`. Windows keeps the check mark in a
-    /// column of its own, so a checked item shows both.
+    /// Put `glyph` beside item `id`.
     fn set_icon(&mut self, id: u32, glyph: &str, disabled: bool) {
         let Some((painter, mut ink)) = self.painter.as_ref().map(|(p, ink)| (p, *ink)) else {
             return;

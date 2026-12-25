@@ -59,10 +59,11 @@ foreach ($mode in 'light', 'dark') {
     Start-Process $installed
     $h = Win; WinShot "$mode-settings-game" $h
     [Desk]::Raise($h); $f = [Desk]::Frame($h); [Mouse]::Wheel($f.Left + 500, $f.Top + 300, -240); WinShot "$mode-settings-game-end" $h
-    ClickIn $h 320 440; WinShot "$mode-settings-remove-try" $h; Keys '{ESC}'
+    ClickIn $h 320 484; WinShot "$mode-settings-remove-confirm" $h; Keys '{ESC}'
     ClickIn $h 60 137; Start-Sleep 1; WinShot "$mode-settings-add" $h
     ClickIn $h 60 194; WinShot "$mode-settings-desktop" $h
-    ClickIn $h 60 232; WinShot "$mode-settings-general" $h
+    ClickIn $h 60 232; [Mouse]::Wheel($f.Left + 500, $f.Top + 300, 240); WinShot "$mode-settings-general" $h
+    [Desk]::Click($f.Left + 680, $f.Top + 296); Start-Sleep -Milliseconds 120; Shot "$mode-settings-checking" $f.Left $f.Top ($f.Right - $f.Left) ($f.Bottom - $f.Top)
     [Mouse]::Wheel($f.Left + 500, $f.Top + 300, -240); WinShot "$mode-settings-general-end" $h
     [Desk]::Close($h); Start-Sleep 1
     $icon = [Desk]::Icon($tray, 1); $ix = [int](($icon.Left + $icon.Right) / 2); $iy = [int](($icon.Top + $icon.Bottom) / 2)
@@ -81,6 +82,19 @@ foreach ($mode in 'light', 'dark') {
     $h = Win; WinShot "$mode-uninstall-1" $h; ClickIn $h 200 16
     Keys '{ENTER}'; Start-Sleep 4; WinShot "$mode-uninstall-2-done" $h; Keys '{ESC}'; Start-Sleep 2
   } catch { Write-Host "$mode failed: $_ $($_.ScriptStackTrace)"; Shot "$mode-error" 0 0 $screen.Width $screen.Height }
+  Get-Process latch -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep 1
+  try {
+    # Without admin rights, to see the event access note.
+    $plain = "$start/plain-$mode"; New-Item -ItemType Directory -Force $plain | Out-Null
+    Copy-Item $Exe "$plain/latch.exe" -Force; Set-Content "$plain/latch.portable" 'tour'
+    & icacls $start /grant '*S-1-5-32-545:(OI)(CI)F' /T | Out-Null
+    runas /trustlevel:0x20000 "$plain\latch.exe"; Start-Sleep 4
+    runas /trustlevel:0x20000 "$plain\latch.exe"
+    $h = Win; $f = [Desk]::Frame($h); [Desk]::Raise($h)
+    ClickIn $h 60 232; [Mouse]::Wheel($f.Left + 500, $f.Top + 300, 240); [Mouse]::Wheel($f.Left + 500, $f.Top + 300, -40)
+    WinShot "$mode-access-note" $h
+  } catch { Write-Host "$mode note failed: $_" }
   Get-Process latch -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 1
 }
