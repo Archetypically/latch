@@ -1,0 +1,45 @@
+name: glyphs (temporary, wip branch only)
+on:
+  push:
+    branches: [wip/icons]
+    paths: ['.github/workflows/glyphs.yml']
+permissions:
+  contents: read
+jobs:
+  sheet:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          function F($n, $px) { [Drawing.Font]::new($n, [single]$px, [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel) }
+          function Emit($b, $n) { $p = "$PWD/$n.png"; $b.Save($p, [Drawing.Imaging.ImageFormat]::Png); Write-Host "BEGIN $n.png"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)); Write-Host "END $n.png" }
+          $fmt = [Drawing.StringFormat]::GenericTypographic
+          # Every glyph at 64 px, 80 px cells, to measure drawn size and stroke.
+          $codes = 'E706 EC8A E72C E785 E769 E768 E713 E7E8 E7C3 E81C E977 E895 E896 E7FC E7F4 E710 E74D EA18 E916 E72B E8B7 E838 E8A7 E70D E73E'.Split(' ')
+          foreach ($size in 64, 16, 14) {
+            $b = [Drawing.Bitmap]::new($codes.Count * 80, 80); $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::White); $g.TextRenderingHint = 'AntiAliasGridFit'
+            for ($i = 0; $i -lt $codes.Count; $i++) { $g.DrawString([string][char][Convert]::ToInt32($codes[$i], 16), (F 'Segoe Fluent Icons' $size), [Drawing.Brushes]::Black, $i * 80 + 8, 8, $fmt) }
+            Emit $b "glyphs-$size"
+          }
+          # Rows as in the flyout (14 px label) and the tray menu (12 px label).
+          $rows = @(@('E706','Turn HDR on'), @('E72C','Re-apply profile'), @('E785','Release all'), @('E769','Pause watching'), @('E713','Settings…'), @('E7E8','Quit Latch'), @('E710','Add a game'), @('E7F4','Desktop'), @('E7C3','Open config file'))
+          foreach ($scale in 1, 1.5) {
+            foreach ($case in @(@('row', 14, 'Segoe UI Variable Text', @(16, 15, 14), 36), @('menu', 12, 'Segoe UI', @(16, 14, 13, 12), 22))) {
+              $name, $text, $family, $sizes, $h = $case
+              $b = [Drawing.Bitmap]::new([int](170 * $sizes.Count * $scale), [int](($rows.Count * $h + 20) * $scale)); $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(243, 243, 243)); $g.TextRenderingHint = 'AntiAliasGridFit'
+              $ink = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(26, 26, 25))
+              for ($s = 0; $s -lt $sizes.Count; $s++) {
+                $x = 170 * $s * $scale + 10 * $scale
+                $g.DrawString("$($sizes[$s]) px", (F 'Segoe UI' (10 * $scale)), [Drawing.Brushes]::DarkRed, [single]$x, 2)
+                for ($r = 0; $r -lt $rows.Count; $r++) {
+                  $mid = (20 + $h * $r + $h / 2) * $scale
+                  $em = [Math]::Round($sizes[$s] * $scale)
+                  $g.DrawString([string][char][Convert]::ToInt32($rows[$r][0], 16), (F 'Segoe Fluent Icons' $em), $ink, [single][Math]::Round($x + (16 * $scale - $em) / 2), [single][Math]::Round($mid - $em / 2 + $scale), $fmt)
+                  $f = F $family ($text * $scale)
+                  $g.DrawString($rows[$r][1], $f, $ink, [single][Math]::Round($x + 28 * $scale), [single][Math]::Round($mid - $f.Height / 2), $fmt)
+                }
+              }
+              Emit $b "$name-$($scale -replace '\.','_')"
+            }
+          }
