@@ -71,8 +71,8 @@ the settings rail, and the buttons in settings and setup. Three do not:
 - **Cancel and Close:** the window's own X already says it.
 - **Start with Windows in the tray menu:** Windows draws an icon in the check
   mark's place, and the check already shows on or off.
-- **"Running now" rows at rest:** one plus per row adds noise, so it shows on
-  hover and on keyboard focus.
+- **Rows of the search on Add a game:** each row already has its game's own
+  icon. Only a file name that nothing installed matches gets the plus.
 
 Rules:
 
@@ -98,7 +98,7 @@ Rules:
 ### Apps' own icons
 
 A game shows its own icon, in full color, wherever Latch names it as a thing
-to pick or as the game that runs: the settings rail, "Running now", and the
+to pick or as the game that runs: the settings rail, the search, and the
 headline of the flyout and of the settings status bar. It identifies the game
 and never acts as a button or a state.
 
@@ -110,7 +110,7 @@ and never acts as a button or a state.
   in secondary text gray, 2 px past the icon on each side, corner radius 4. An
   icon counts as vanishing when under a tenth of it reaches 1.5:1 contrast
   with the background, so red, green, orange and blue ones have none.
-- Without one, the rail shows the controller and "Running now" the plain app
+- Without one, a game shows the controller and a running app the plain app
   glyph. The headlines show nothing: the mark beside them says enough.
 - While Latch reads it, its place stays empty, so nothing flashes or moves.
 
@@ -120,9 +120,14 @@ and never acts as a button or a state.
   height 32.
 - Radii: window 8, controls 6, chips and key caps 4.
 - Hairline dividers instead of boxes. No card inside a card.
-- In the settings rail only the games scroll. Add a game, Desktop and General
+- In the settings rail only the games scroll. Add a game and the pages below it
   stay in view, and no row shrinks. While some games sit out of view, a 2 px
   line in the rail's margin shows the list's position.
+- A search field opens its list on focus, 4 px below it and as wide. Rows
+  stand 48 px tall like the rail's: a name over the file name, and at the right
+  edge one short note in secondary text. Six and a half rows show at most, and
+  the half one hints at the rest. Neither the pointer nor a click takes the
+  focus from the field.
 - Windows 11: Mica behind the settings window and flyout, real dark mode,
   follow the system theme.
 

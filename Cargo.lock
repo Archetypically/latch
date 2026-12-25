@@ -2476,6 +2476,7 @@ dependencies = [
  "log",
  "raw-window-handle",
  "resvg",
+ "roxmltree",
  "serde",
  "serde_json",
  "sysinfo",

@@ -4,9 +4,10 @@
 //! committed text. Owners subscribe to [`TextInputEvent`].
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
+    AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, Subscription,
@@ -14,6 +15,7 @@ use gpui::{
     prelude::*, px, relative, size,
 };
 
+use super::controls;
 use super::theme::{Fonts, Theme, size as type_size, space};
 
 actions!(
@@ -76,6 +78,10 @@ pub enum TextInputEvent {
     Submit(String),
 }
 
+/// Draws the list under a search field, or nothing while it is closed. Gets
+/// where the field was in the last frame.
+pub type Dropdown = Rc<dyn Fn(Option<Bounds<Pixels>>, &mut Window, &mut App) -> Option<AnyElement>>;
+
 pub struct TextInput {
     focus: FocusHandle,
     content: SharedString,
@@ -93,6 +99,12 @@ pub struct TextInput {
     /// Horizontal scroll, so the caret stays in view in long text.
     scroll_x: Pixels,
     is_selecting: bool,
+    /// Shown before the text.
+    icon: Option<&'static str>,
+    /// Makes this a combo box. The list is drawn inside the field's element,
+    /// so a screen reader can follow its highlight while the field has the
+    /// focus.
+    dropdown: Option<Dropdown>,
     _blur: Subscription,
 }
 
@@ -125,8 +137,18 @@ impl TextInput {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
+            icon: None,
+            dropdown: None,
             _blur: blur,
         }
+    }
+
+    /// Make this a search field with `icon` before the text and `dropdown`
+    /// under it. The owner handles the list's keys.
+    pub fn with_dropdown(mut self, icon: &'static str, dropdown: Dropdown) -> Self {
+        self.icon = Some(icon);
+        self.dropdown = Some(dropdown);
+        self
     }
 
     /// Replace the text and forget any pending edit.
@@ -160,7 +182,8 @@ impl TextInput {
     }
 
     fn commit(&mut self, submit: bool, cx: &mut Context<Self>) {
-        if self.content != self.committed {
+        // A search has no saved value to go back to.
+        if self.content != self.committed && self.dropdown.is_none() {
             self.committed = self.content.clone();
             cx.emit(TextInputEvent::Commit(self.content.to_string()));
         }
@@ -754,10 +777,22 @@ impl Render for TextInput {
             theme.control_border
         };
         let label = self.label.clone();
+        let list = self
+            .dropdown
+            .clone()
+            .map(|dropdown| dropdown(self.last_bounds, window, cx));
         div()
             .id(ElementId::Name(label.clone()))
             .aria_label(label)
-            .role(gpui::Role::TextInput)
+            .aria_value(self.content.clone())
+            .aria_placeholder(self.placeholder.clone())
+            .role(if list.is_some() {
+                gpui::Role::EditableComboBox
+            } else {
+                gpui::Role::TextInput
+            })
+            .when_some(list.as_ref(), |d, list| d.aria_expanded(list.is_some()))
+            .relative()
             .flex()
             .items_center()
             .key_context(CONTEXT)
@@ -801,10 +836,15 @@ impl Render for TextInput {
             .text_size(type_size::BODY)
             .line_height(px(20.))
             .text_color(theme.text)
+            .when_some(self.icon, |d, icon| {
+                d.gap(px(8.))
+                    .child(controls::icon(icon, cx).text_color(theme.text_secondary))
+            })
             .child(TextElement {
                 input: cx.entity(),
                 ink,
             })
+            .children(list.flatten())
     }
 }
 
