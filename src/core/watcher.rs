@@ -21,11 +21,21 @@ pub struct RunningGame {
     pub pid: u32,
     /// Seconds since the Unix epoch.
     pub started: u64,
-    /// Full path, for a compatibility restart. `None` if Windows would not say.
+    /// Full path, for the game's icon and a compatibility restart. `None` if
+    /// Windows would not say.
     pub path: Option<PathBuf>,
     /// The game's arguments (without argv\[0\]), so a compatibility restart
     /// relaunches it the same way. Empty if Windows would not say.
     pub args: Vec<OsString>,
+}
+
+/// A running program, for the settings window's "Running now" list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningApp {
+    /// Its file name, `Overwatch.exe`.
+    pub exe: String,
+    /// Full path. `None` if Windows would not say.
+    pub path: Option<PathBuf>,
 }
 
 /// How the runtime finds running games, whichever way it is done.
@@ -166,20 +176,25 @@ impl Watcher {
         })
     }
 
-    /// Every running process with a file name, deduplicated by name, for the
-    /// settings window's "pick a running app" list. Sorted by name.
-    pub fn running_exes(&mut self) -> Vec<String> {
+    /// Every running process with a file name, deduplicated by name and
+    /// sorted by it. `path_of` finds a pid's exe.
+    pub fn running_apps(&mut self, path_of: impl Fn(u32) -> Option<PathBuf>) -> Vec<RunningApp> {
         self.refresh_names();
-        let mut names: Vec<String> = self
+        let mut apps: Vec<RunningApp> = self
             .system
             .processes()
             .values()
-            .map(|p| p.name().to_string_lossy().into_owned())
-            .filter(|n| n.to_lowercase().ends_with(".exe"))
+            .map(|p| (p.pid().as_u32(), p.name().to_string_lossy()))
+            .filter(|(_, name)| name.to_lowercase().ends_with(".exe"))
+            .map(|(pid, name)| RunningApp {
+                exe: name.into_owned(),
+                path: path_of(pid),
+            })
             .collect();
-        names.sort_by_key(|n| n.to_lowercase());
-        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        names
+        // Of two with one name, keep one whose path is known.
+        apps.sort_by_cached_key(|app| (app.exe.to_lowercase(), app.path.is_none()));
+        apps.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
+        apps
     }
 }
 

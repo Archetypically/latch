@@ -43,7 +43,10 @@ pub const LOG: &str = "\u{E81C}";
 pub const SYNC: &str = "\u{E895}";
 /// Install, or an update coming in.
 pub const DOWNLOAD: &str = "\u{E896}";
+/// A game whose own icon Latch does not have.
 pub const GAME: &str = "\u{E7FC}";
+/// A running app whose own icon Latch does not have.
+pub const APP: &str = "\u{ECAA}";
 /// The desktop page: what holds when no game runs.
 pub const DESKTOP: &str = "\u{E7F4}";
 pub const ADD: &str = "\u{E710}";

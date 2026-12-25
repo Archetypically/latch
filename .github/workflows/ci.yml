@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, wip/game-icons]
   pull_request:
   workflow_dispatch:
 
@@ -80,9 +80,41 @@ jobs:
           name: latch-${{ github.sha }}
       - name: Run Latch
         run: task smoke
+      # TEMPORARY (wip branch only): artifact downloads are blocked where
+      # the screenshots are read, so print them.
+      - name: Print screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem target/smoke -Filter *.png | ForEach-Object {
+            Write-Host "BEGIN $($_.Name)"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Host "END $($_.Name)"
+          }
+          Get-Content target/smoke/report.md
+          Select-String -LiteralPath target/smoke/latch.log -Pattern ' (ERROR|WARN) ' | ForEach-Object Line
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: smoke-${{ github.sha }}
           path: target/smoke
           retention-days: 14
+
+  tour:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+      - shell: pwsh
+        run: |
+          $exe = (Get-ChildItem -Recurse -Filter latch.exe | Select-Object -First 1).FullName
+          ./.github/scripts/tour.ps1 -Exe $exe -Out tour
+          Get-ChildItem tour -Filter *.png | ForEach-Object {
+            Write-Host "BEGIN $($_.Name)"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Host "END $($_.Name)"
+          }

@@ -20,14 +20,16 @@ use std::time::{Duration, Instant};
 use gpui::{App, AsyncApp, QuitMode, SystemNotification};
 
 use crate::core::config;
+use crate::core::game_paths::GamePaths;
 use crate::core::runtime::{Runtime, Sink};
 use crate::core::setup;
 use crate::core::state::{
     AccessStep, AppStatus, Command, Detection, Fallback, GrantStatus, Notice, Snapshot,
     UpdateStatus,
 };
+use crate::core::watcher::{RunningApp, Watcher};
 use crate::ui::{self, Services};
-use crate::win::events::{Waker, WinDetector};
+use crate::win::events::{self, Waker, WinDetector};
 use crate::win::hdr::{self, DisplayInfo, Hdr};
 use crate::win::setup as win_setup;
 use crate::win::sonar::{self, Sonar};
@@ -54,6 +56,8 @@ const AFTER_SETUP_WAIT: Duration = Duration::from_secs(30);
 enum AppEvent {
     Snapshot(Snapshot),
     Notice(Notice),
+    /// A game (by its key) runs from this exe.
+    GameSeen(String, PathBuf),
     Tray(TrayAction),
     Update(UpdateStatus),
     /// An event access step ended.
@@ -76,6 +80,12 @@ impl Sink for ChannelSink {
     fn notice(&self, notice: Notice) {
         let _ = self.0.send_blocking(AppEvent::Notice(notice));
     }
+
+    fn game_seen(&self, key: &str, path: &Path) {
+        let _ = self
+            .0
+            .send_blocking(AppEvent::GameSeen(key.to_owned(), path.to_owned()));
+    }
 }
 
 /// The [`Services`] the windows use.
@@ -83,7 +93,7 @@ struct AppServices {
     commands: mpsc::Sender<Command>,
     events: EventTx,
     config_path: PathBuf,
-    watcher: Mutex<crate::core::watcher::Watcher>,
+    watcher: Mutex<Watcher>,
 }
 
 impl Services for AppServices {
@@ -103,10 +113,10 @@ impl Services for AppServices {
         sonar::list_game_presets().map_err(|e| e.message)
     }
 
-    fn running_exes(&self) -> Vec<String> {
+    fn running_apps(&self) -> Vec<RunningApp> {
         self.watcher
             .lock()
-            .map_or_else(|_| Vec::new(), |mut w| w.running_exes())
+            .map_or_else(|_| Vec::new(), |mut w| w.running_apps(events::image_path))
     }
 
     fn set_autostart(&self, enabled: bool) {
@@ -297,7 +307,7 @@ pub fn run(args: &[String]) -> ExitCode {
         commands: commands.clone(),
         events: events.clone(),
         config_path,
-        watcher: Mutex::new(crate::core::watcher::Watcher::new()),
+        watcher: Mutex::new(Watcher::new()),
     });
 
     let hub = Hub {
@@ -327,7 +337,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 async {}
             })
             .detach();
-            ui::init(cx, services);
+            ui::init(cx, services, GamePaths::load(paths::game_paths_path()));
             ui::update_state(cx, Some(hub.snapshot.clone()), Some(hub.status.clone()));
             if let Some(tray) = &hub.tray {
                 tray.update(&hub.snapshot, &hub.status);
@@ -392,6 +402,7 @@ impl Hub {
                     actions: Vec::new(),
                 });
             }
+            AppEvent::GameSeen(key, path) => ui::game_seen(cx, &key, &path),
             AppEvent::Update(status) => {
                 // A deferred update keeps its worker, which retries later.
                 if !matches!(

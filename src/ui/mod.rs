@@ -5,6 +5,7 @@
 //! and re-renders. The public functions below are the contract `app.rs`
 //! calls; keep their signatures.
 
+mod app_icon;
 mod controls;
 mod flyout;
 mod mark;
@@ -20,9 +21,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Global, KeyBinding, Window, actions};
 
+use crate::core::game_paths::GamePaths;
 use crate::core::state::{AppStatus, Command, Snapshot};
+use crate::core::watcher::RunningApp;
 use crate::win::hdr::DisplayInfo;
 
+use self::app_icon::AppIcons;
 use self::theme::{Fonts, Theme};
 
 pub use self::setup::{Mode as SetupMode, run as run_setup};
@@ -39,8 +43,8 @@ pub trait Services: Send + Sync + 'static {
     fn displays(&self) -> Result<Vec<DisplayInfo>, String>;
     /// Sonar Game presets by name, for the preset picker. Slow: HTTP.
     fn sonar_presets(&self) -> Result<Vec<String>, String>;
-    /// Running exe names, for "pick a running app". Slow-ish.
-    fn running_exes(&self) -> Vec<String>;
+    /// Running apps, for "Running now". Slow-ish.
+    fn running_apps(&self) -> Vec<RunningApp>;
     fn set_autostart(&self, enabled: bool);
     fn check_for_updates(&self);
     /// Open a file or folder with its default app.
@@ -151,8 +155,9 @@ pub(crate) fn theme(window: &Window, cx: &App) -> Theme {
 }
 
 /// Install the UI's globals. Call once, inside `Application::run`.
-pub fn init(cx: &mut App, services: Arc<dyn Services>) {
+pub fn init(cx: &mut App, services: Arc<dyn Services>, paths: GamePaths) {
     cx.set_global(Fonts::resolve(cx));
+    cx.set_global(AppIcons::new(paths));
     cx.set_reduce_motion(platform::reduced_motion());
     cx.set_global(Live {
         services,
@@ -193,6 +198,11 @@ pub fn update_state(cx: &mut App, snapshot: Option<Snapshot>, status: Option<App
     if let Some(status) = status {
         live.status = status;
     }
+}
+
+/// A configured game runs from `path`: remember it, for the game's icon.
+pub fn game_seen(cx: &mut App, key: &str, path: &Path) {
+    AppIcons::learn(cx, key, path);
 }
 
 /// Open the settings window, or bring it forward if open.

@@ -16,6 +16,11 @@ pub fn data_dir() -> PathBuf {
     env_dir("LOCALAPPDATA").join("Latch")
 }
 
+/// `%LOCALAPPDATA%\Latch\game-paths.toml`
+pub fn game_paths_path() -> PathBuf {
+    data_dir().join("game-paths.toml")
+}
+
 /// `%LOCALAPPDATA%\Latch\latch.log`
 pub fn log_path() -> PathBuf {
     data_dir().join("latch.log")
