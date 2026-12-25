@@ -575,14 +575,16 @@ impl Runtime {
     }
 }
 
-/// "HDR on", "Sonar: Overwatch", "Sonar failed".
+/// "HDR on", "No HDR display", "Sonar: Overwatch", "Sonar failed".
 fn describe(
     kind: DimensionKind,
     result: &Result<DimensionState, crate::core::dimension::DimensionError>,
 ) -> String {
     match (kind, result) {
-        (DimensionKind::Hdr, Ok(state)) => format!("HDR {}", state.value.to_lowercase()),
-        (_, Ok(state)) => format!("{}: {}", kind.label(), state.value),
+        (DimensionKind::Hdr, Ok(state)) if !state.value.contains(kind.label()) => {
+            format!("HDR {}", state.value.to_lowercase())
+        }
+        (_, Ok(state)) => kind.labeled_value(": ", &state.value),
         (_, Err(_)) => format!("{} failed", kind.label()),
     }
 }

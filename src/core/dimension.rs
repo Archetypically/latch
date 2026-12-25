@@ -21,6 +21,26 @@ impl DimensionKind {
             Self::Sonar => "Sonar",
         }
     }
+
+    /// A value behind its label ("HDR: On"), or alone if it names HDR itself
+    /// ("No HDR display"). A Sonar value holds a preset's name, which can say
+    /// anything, so it always keeps its label.
+    pub fn labeled_value(self, separator: &str, value: &str) -> String {
+        if self == Self::Hdr && value.contains(self.label()) {
+            value.to_owned()
+        } else {
+            format!("{}{separator}{value}", self.label())
+        }
+    }
+
+    /// An error behind its label, or alone if it names the dimension itself.
+    pub fn labeled_error(self, error: &str) -> String {
+        if error.contains(self.label()) {
+            error.to_owned()
+        } else {
+            format!("{}: {error}", self.label())
+        }
+    }
 }
 
 /// The settings one dimension should hold right now: either a game's

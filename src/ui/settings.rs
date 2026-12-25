@@ -30,7 +30,6 @@ use super::theme::{
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::config::DetectionMode;
 use crate::core::config::{self, Config, Game};
-use crate::core::dimension::DimensionKind;
 use crate::core::state::{
     AccessStep, Command, Detection, Fallback, GrantStatus, IconState, Snapshot, UpdateStatus,
 };
@@ -2688,23 +2687,10 @@ impl SettingsView {
         };
         let mut facts: Vec<Div> = Vec::new();
         for status in &snapshot.dimensions {
-            let label = status.kind.label();
             if let Some(error) = &status.error {
-                // An error that names its dimension needs no label.
-                let text = if error.contains(label) {
-                    error.clone()
-                } else {
-                    format!("{label}: {error}")
-                };
-                facts.push(controls::attention(text, theme));
+                facts.push(controls::attention(status.kind.labeled_error(error), theme));
             } else if let Some(state) = &status.state {
-                // "No HDR display" names HDR too. A Sonar value holds a preset's
-                // name, which can say anything, so it always keeps its label.
-                let text = if status.kind == DimensionKind::Hdr && state.value.contains(label) {
-                    state.value.clone()
-                } else {
-                    format!("{label} {}", state.value)
-                };
+                let text = status.kind.labeled_value(" ", &state.value);
                 facts.push(if state.engaged {
                     div()
                         .text_size(type_size::SECONDARY)

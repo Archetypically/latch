@@ -745,20 +745,22 @@ fn headline(snapshot: &Snapshot) -> String {
     }
 }
 
-/// "HDR: On, AW3225QF", "Sonar: Overwatch", or "Sonar: <what went wrong>".
+/// "HDR: On, AW3225QF", "No HDR display", "Sonar: Overwatch", or what went wrong.
 fn dimension_line(
     kind: DimensionKind,
     state: Option<&DimensionState>,
     error: Option<&str>,
 ) -> String {
-    let label = kind.label();
     match (error, state) {
-        (Some(error), _) => format!("{label}: {error}"),
-        (None, Some(state)) => match &state.detail {
-            Some(detail) => format!("{label}: {}, {detail}", state.value),
-            None => format!("{label}: {}", state.value),
-        },
-        (None, None) => format!("{label}: Unknown"),
+        (Some(error), _) => kind.labeled_error(error),
+        (None, Some(state)) => {
+            let line = kind.labeled_value(": ", &state.value);
+            match &state.detail {
+                Some(detail) => format!("{line}, {detail}"),
+                None => line,
+            }
+        }
+        (None, None) => format!("{}: Unknown", kind.label()),
     }
 }
 
