@@ -79,7 +79,8 @@ the settings rail, and the buttons in settings and setup. Three do not:
 Rules:
 
 - The font is Windows' own, Segoe Fluent Icons (Segoe MDL2 Assets on Windows
-  10). Latch ships no icon files, and never mixes in another set.
+  10). Latch ships no icon files, and never mixes in another set. The one
+  exception is an app's own icon, below.
 - One glyph, one meaning, on every surface. The list is `src/win/glyph.rs`;
   add to it there, and check that both fonts have the glyph.
 - Size follows the text. A full-height icon draws 1.4 times as tall as the
@@ -95,6 +96,21 @@ Rules:
   Resume; the sun to turn HDR on, the small sun to turn it off.
 - Setting values have none: the options of a segmented control, dropdown
   entries, switches.
+
+### Apps' own icons
+
+A game shows its own icon, in full color, wherever Latch names it as a thing
+to pick or as the one running: the settings rail, "Running now", and the
+headline of the flyout and of the settings status bar. It identifies the game
+and is never a button or a state.
+
+- 16 px, filling the cell the line icons center in: Windows' own small icon
+  size, and as tall as a line icon looks. It is read from the exe at the
+  display's exact pixel size, never scaled by the window.
+- No tile, outline, tint or rounding. The icon is the game's artwork.
+- Without one, the rail shows the controller and "Running now" the plain app
+  glyph. The headlines show nothing: the mark beside them is enough.
+- While it is being read its place stays empty, so nothing flashes or moves.
 
 ## Space and shape
 

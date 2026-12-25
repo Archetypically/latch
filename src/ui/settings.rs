@@ -19,6 +19,7 @@ use gpui::{
     relative, size,
 };
 
+use super::app_icon::{AppIcon, AppIcons};
 use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
 use super::text_input::{TextInput, TextInputEvent};
@@ -31,6 +32,7 @@ use crate::core::config::{self, Config, Game};
 use crate::core::state::{
     AccessStep, Command, Detection, Fallback, GrantStatus, IconState, Snapshot, UpdateStatus,
 };
+use crate::core::watcher::RunningApp;
 use crate::win::hdr::DisplayInfo;
 use crate::win::{paths, setup as win_setup};
 
@@ -181,7 +183,7 @@ pub struct SettingsView {
 
     displays: Load<Vec<DisplayInfo>>,
     presets: Load<Vec<String>>,
-    running: Load<Vec<String>>,
+    running: Load<Vec<RunningApp>>,
     add_filter: String,
 
     picker: Option<Picker>,
@@ -229,11 +231,13 @@ struct FileDrag {
 struct GameDrag {
     key: String,
     name: SharedString,
+    icon: AppIcon,
 }
 
 /// What follows the pointer while a game is dragged: the row, lifted.
 struct GameDragView {
     name: SharedString,
+    icon: AppIcon,
 }
 
 impl Render for GameDragView {
@@ -261,7 +265,7 @@ impl Render for GameDragView {
             .text_size(type_size::BODY)
             .line_height(px(20.))
             .text_color(theme.text)
-            .child(controls::icon(glyph::GAME, cx))
+            .child(self.icon.or_glyph(glyph::GAME, cx))
             .child(div().truncate().child(self.name.clone()))
     }
 }
@@ -306,6 +310,12 @@ fn normalize_exe(raw: &str) -> Result<String, String> {
     } else {
         Ok(format!("{name}.exe"))
     }
+}
+
+/// Where `exe` is, if `raw`, what someone typed for it, is a full path.
+fn typed_path(raw: &str, exe: &str) -> Option<PathBuf> {
+    let path = Path::new(raw.trim().trim_matches('"').trim());
+    path.is_absolute().then(|| path.with_file_name(exe))
 }
 
 /// Find `current` among `items` (after the first, "none" entry), adding it
@@ -382,6 +392,7 @@ impl SettingsView {
                 this.reload_if_changed(window, cx);
                 cx.notify();
             }),
+            cx.observe_global::<AppIcons>(|_, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.reload_if_changed(window, cx);
@@ -411,7 +422,7 @@ impl SettingsView {
                         }
                         cx.notify();
                     }
-                    TextInputEvent::Submit(text) => this.add_game(text, window, cx),
+                    TextInputEvent::Submit(text) => this.add_game(text, None, window, cx),
                     TextInputEvent::Commit(_) => {}
                 },
             ),
@@ -536,12 +547,10 @@ impl SettingsView {
         self.running = Load::Loading;
         let services = Live::get(cx).services.clone();
         cx.spawn(async move |this, cx| {
-            let mut list = cx
+            let list = cx
                 .background_executor()
-                .spawn(async move { services.running_exes() })
+                .spawn(async move { services.running_apps() })
                 .await;
-            list.sort_by_key(|exe| exe.to_lowercase());
-            list.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
             let _ = this.update(cx, |this, cx| {
                 this.running = Load::Ready(list);
                 cx.notify();
@@ -618,6 +627,12 @@ impl SettingsView {
         }
         match config::save(&self.path, &next) {
             Ok(()) => {
+                for game in &current.games {
+                    let key = game.key();
+                    if next.game(&key).is_none() {
+                        AppIcons::forget(cx, &key);
+                    }
+                }
                 self.config = Ok(next);
                 self.disk_text = fs::read_to_string(&self.path).ok();
                 self.problem = None;
@@ -736,6 +751,9 @@ impl SettingsView {
         }
         let stored = exe.clone();
         if self.save_game(Field::Exe, window, cx, |game| game.exe = stored) {
+            if let Some(path) = typed_path(text, &exe) {
+                AppIcons::learn(cx, &new_key, &path);
+            }
             self.page = Page::Game(new_key);
             self.exe_input
                 .update(cx, |input, cx| input.set_text(exe, cx));
@@ -766,16 +784,28 @@ impl SettingsView {
         }
     }
 
-    fn add_game(&mut self, raw: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Add the game in `raw`, a file name or a full path. `path` is where
+    /// its exe is, when the caller knows better.
+    fn add_game(
+        &mut self,
+        raw: &str,
+        path: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let exe = match normalize_exe(raw) {
             Ok(exe) => exe,
             Err(message) => return self.set_problem(Field::Add, message, cx),
         };
+        let typed = typed_path(raw, &exe);
         let key = exe.to_lowercase();
         if self.game(&key).is_some() {
             return self.set_problem(Field::Add, format!("{exe} is already in the list."), cx);
         }
         if self.save(Field::Add, cx, |c| c.games.push(Game::new(exe))) {
+            if let Some(path) = path.map(Path::to_owned).or(typed) {
+                AppIcons::learn(cx, &key, &path);
+            }
             self.add_input
                 .update(cx, |input, cx| input.set_text("", cx));
             self.add_filter.clear();
@@ -789,10 +819,10 @@ impl SettingsView {
         self.arrived = Some((key.to_owned(), generation));
     }
 
-    /// The exe names in dragged files: an `.exe`, or the exe a shortcut
+    /// The exes in dragged files, by name: an `.exe`, or the exe a shortcut
     /// opens. The second number counts files that were neither.
-    fn games_in(paths: &[PathBuf]) -> (Vec<String>, usize) {
-        let mut exes: Vec<String> = Vec::new();
+    fn games_in(paths: &[PathBuf]) -> (Vec<(String, PathBuf)>, usize) {
+        let mut exes: Vec<(String, PathBuf)> = Vec::new();
         let mut other = 0;
         for path in paths {
             let ext = |p: &Path| {
@@ -805,9 +835,9 @@ impl SettingsView {
                     .filter(|target| ext(target).as_deref() == Some("exe")),
                 _ => None,
             };
-            match exe.and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned())) {
-                Some(name) if !exes.iter().any(|e| e.eq_ignore_ascii_case(&name)) => {
-                    exes.push(name);
+            match exe.and_then(|exe| Some((exe.file_name()?.to_string_lossy().into_owned(), exe))) {
+                Some((name, exe)) if !exes.iter().any(|(e, _)| e.eq_ignore_ascii_case(&name)) => {
+                    exes.push((name, exe));
                 }
                 Some(_) => {}
                 None => other += 1,
@@ -827,10 +857,11 @@ impl SettingsView {
         let (exes, _) = Self::games_in(paths.paths());
         let fresh: Vec<String> = exes
             .iter()
+            .map(|(exe, _)| exe)
             .filter(|exe| self.game(&exe.to_lowercase()).is_none())
             .cloned()
             .collect();
-        let Some(last) = exes.last().map(|exe| exe.to_lowercase()) else {
+        let Some(last) = exes.last().map(|(exe, _)| exe.to_lowercase()) else {
             self.select(Page::Add, window, cx);
             self.set_problem(
                 Field::Add,
@@ -839,18 +870,23 @@ impl SettingsView {
             );
             return;
         };
-        if fresh.is_empty() {
-            self.select(Page::Game(last), window, cx);
+        let added = fresh.clone();
+        if !fresh.is_empty()
+            && !self.save(Field::Page, cx, move |c| {
+                c.games.extend(added.into_iter().map(Game::new));
+            })
+        {
             return;
         }
-        let added = fresh.clone();
-        if self.save(Field::Page, cx, move |c| {
-            c.games.extend(added.into_iter().map(Game::new));
-        }) {
-            let shown = fresh.last().map_or(last, |exe| exe.to_lowercase());
-            self.arrive(&shown);
-            self.select(Page::Game(shown), window, cx);
+        // Listed games too: dropping a game that moved finds its icon again.
+        for (exe, path) in &exes {
+            AppIcons::learn(cx, &exe.to_lowercase(), path);
         }
+        let shown = fresh.last().map_or(last, |exe| exe.to_lowercase());
+        if !fresh.is_empty() {
+            self.arrive(&shown);
+        }
+        self.select(Page::Game(shown), window, cx);
     }
 
     /// Move a game to `to` in the list (the rail's order, and the file's).
@@ -1010,7 +1046,7 @@ impl SettingsView {
         &self,
         index: usize,
         page: Page,
-        glyph: &'static str,
+        icon: AnyElement,
         label: SharedString,
         note: Option<SharedString>,
         dot: bool,
@@ -1054,7 +1090,7 @@ impl SettingsView {
             .when(!selected, |d| d.hover(move |s| s.bg(theme.hover)))
             .active(move |s| s.bg(theme.pressed))
             .cursor_pointer()
-            .child(controls::icon(glyph, cx))
+            .child(icon)
             .child(
                 div()
                     .flex()
@@ -1158,16 +1194,18 @@ impl SettingsView {
                             .as_ref()
                             .filter(|(k, _)| *k == key)
                             .map(|(_, generation)| *generation);
+                        let icon = AppIcons::game(&key, window, cx);
                         let drag = GameDrag {
                             key: key.clone(),
                             name: name.clone().into(),
+                            icon: icon.clone(),
                         };
                         let over = theme.selected;
                         let row = self
                             .rail_item(
                                 i,
                                 Page::Game(key),
-                                glyph::GAME,
+                                icon.or_glyph(glyph::GAME, cx),
                                 name.into(),
                                 note,
                                 dot,
@@ -1179,6 +1217,7 @@ impl SettingsView {
                             .on_drag(drag, |drag, _, _, cx| {
                                 cx.new(|_| GameDragView {
                                     name: drag.name.clone(),
+                                    icon: drag.icon.clone(),
                                 })
                             })
                             .drag_over::<GameDrag>(move |style, _, _, _| style.bg(over))
@@ -1193,7 +1232,7 @@ impl SettingsView {
                     .child(self.rail_item(
                         count,
                         Page::Add,
-                        glyph::ADD,
+                        controls::icon(glyph::ADD, cx).into_any_element(),
                         "Add a game".into(),
                         None,
                         false,
@@ -1205,7 +1244,7 @@ impl SettingsView {
                     .child(self.rail_item(
                         count + 1,
                         Page::Desktop,
-                        glyph::DESKTOP,
+                        controls::icon(glyph::DESKTOP, cx).into_any_element(),
                         "Desktop".into(),
                         None,
                         false,
@@ -1218,7 +1257,7 @@ impl SettingsView {
             .child(self.rail_item(
                 count + 2,
                 Page::General,
-                glyph::SETTINGS,
+                controls::icon(glyph::SETTINGS, cx).into_any_element(),
                 "General".into(),
                 None,
                 false,
@@ -1724,10 +1763,10 @@ impl SettingsView {
             }
             Load::Failed(error) => controls::attention(error.clone(), &theme).into_any_element(),
             Load::Ready(running) => {
-                let matches: Vec<String> = running
+                let matches: Vec<RunningApp> = running
                     .iter()
-                    .filter(|exe| !configured.contains(&exe.to_lowercase()))
-                    .filter(|exe| filter.is_empty() || exe.to_lowercase().contains(&filter))
+                    .filter(|app| !configured.contains(&app.exe.to_lowercase()))
+                    .filter(|app| filter.is_empty() || app.exe.to_lowercase().contains(&filter))
                     .take(RUNNING_LIMIT)
                     .cloned()
                     .collect();
@@ -1745,7 +1784,11 @@ impl SettingsView {
                     div()
                         .flex()
                         .flex_col()
-                        .children(matches.into_iter().enumerate().map(|(index, exe)| {
+                        .children(matches.into_iter().enumerate().map(|(index, app)| {
+                            let RunningApp { exe, path } = app;
+                            let icon = path
+                                .as_deref()
+                                .map_or(AppIcon::Missing, |path| AppIcons::exe(path, window, cx));
                             let label: SharedString = format!("Add {exe}").into();
                             let group: SharedString = format!("running-{index}").into();
                             let focus = window
@@ -1764,7 +1807,6 @@ impl SettingsView {
                                 .track_focus(&focus)
                                 .flex()
                                 .items_center()
-                                .justify_between()
                                 .gap(px(12.))
                                 .h(px(36.))
                                 .px(px(10.))
@@ -1775,8 +1817,10 @@ impl SettingsView {
                                 .hover(move |s| s.bg(theme.hover))
                                 .active(move |s| s.bg(theme.pressed))
                                 .focus_visible(move |s| s.border_color(theme.focus))
+                                .child(icon.or_glyph(glyph::APP, cx))
                                 .child(
                                     div()
+                                        .flex_1()
                                         .min_w_0()
                                         .truncate()
                                         .font_family(mono.clone())
@@ -1794,7 +1838,7 @@ impl SettingsView {
                                         .group_hover(group, |s| s.opacity(1.)),
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.add_game(&exe, window, cx);
+                                    this.add_game(&exe, path.as_deref(), window, cx);
                                 }))
                         }))
                         .into_any_element()
@@ -1845,7 +1889,7 @@ impl SettingsView {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                this.add_game(&typed, window, cx);
+                                this.add_game(&typed, None, window, cx);
                             },
                         )),
                     ),
@@ -2420,8 +2464,10 @@ impl SettingsView {
         opened: u64,
         saved: Option<(Instant, u64)>,
         theme: &Theme,
+        window: &Window,
         cx: &App,
     ) -> impl IntoElement {
+        let icon = AppIcons::engaged(snapshot, window, cx);
         let state = MarkState {
             engaged: snapshot.active.is_some() && !snapshot.paused,
             attention: snapshot.icon_state() == IconState::Attention,
@@ -2467,11 +2513,15 @@ impl SettingsView {
             .child(mark("status-mark", state, opened, 16., theme, cx))
             .child(
                 div()
+                    .flex()
                     .flex_shrink_0()
+                    .items_center()
+                    .gap(px(6.))
                     .text_size(type_size::SECONDARY)
                     .line_height(px(16.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text)
+                    .children(icon)
                     .child(headline),
             )
             .child(
@@ -2613,6 +2663,7 @@ impl Render for SettingsView {
                         let (exes, skipped) = Self::games_in(event.drag(cx).paths());
                         let (listed, new) = exes
                             .into_iter()
+                            .map(|(exe, _)| exe)
                             .partition(|exe| this.game(&exe.to_lowercase()).is_some());
                         this.file_drag = Some(FileDrag {
                             new,
@@ -2668,6 +2719,7 @@ impl Render for SettingsView {
                 self.opened_throw,
                 self.saved,
                 &theme,
+                window,
                 cx,
             ))
             .when_some(

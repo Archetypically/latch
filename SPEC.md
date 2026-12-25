@@ -248,6 +248,14 @@ sonar_preset = "Overwatch"
 # compatibility_restart = false
 ```
 
+Latch keeps where each game's exe was last seen in
+`%LOCALAPPDATA%\Latch\game-paths.toml`, apart from the config: it is about this
+PC, Latch learns it by itself, and deleting it loses nothing but the games'
+icons until they run again. It learns a path when a configured game runs, when
+its `.exe` or a shortcut is dropped on settings, when it is picked from
+"Running now", and when it is typed with its folder. It forgets a game removed
+in settings.
+
 ## Interface
 
 The tray is the interface. Design it like it matters, because it is the

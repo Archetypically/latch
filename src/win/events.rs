@@ -954,7 +954,8 @@ fn query_image(handle: &Handle) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
 }
 
-fn image_path(pid: u32) -> Option<PathBuf> {
+/// The full path of a running process's exe, if Windows will say.
+pub fn image_path(pid: u32) -> Option<PathBuf> {
     // SAFETY: plain call with a pid.
     let handle =
         Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?);

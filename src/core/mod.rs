@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod dimension;
+pub mod game_paths;
 pub mod logger;
 pub mod runtime;
 pub mod setup;

@@ -12,6 +12,7 @@ use gpui::{
     WindowOptions, canvas, div, prelude::*, px, size,
 };
 
+use super::app_icon::AppIcons;
 use super::controls;
 use super::mark::{MarkState, mark};
 use super::platform::{self, Anchor, Edge};
@@ -132,6 +133,7 @@ impl FlyoutView {
         window.focus(&focus, cx);
         let subscriptions = vec![
             cx.observe_global::<Live>(|_, cx| cx.notify()),
+            cx.observe_global::<AppIcons>(|_, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, move |_, window, cx| {
                 if !window.is_window_active() {
@@ -171,7 +173,13 @@ impl FlyoutView {
         Live::get(cx).services.send(command);
     }
 
-    fn header(snapshot: &Snapshot, opened: u64, theme: &Theme, cx: &App) -> impl IntoElement {
+    fn header(
+        snapshot: &Snapshot,
+        opened: u64,
+        theme: &Theme,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement {
         let state = MarkState {
             engaged: snapshot.active.is_some(),
             attention: snapshot.icon_state() == IconState::Attention,
@@ -200,11 +208,22 @@ impl FlyoutView {
                     .min_w_0()
                     .child(
                         div()
+                            .flex()
+                            .gap(px(6.))
                             .text_size(type_size::BODY)
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child(title),
+                            // A long name wraps; the icon stays by its first line.
+                            .children(AppIcons::engaged(snapshot, window, cx).map(|icon| {
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .h(px(20.))
+                                    .child(icon)
+                            }))
+                            .child(div().min_w_0().child(title)),
                     )
                     .child(controls::secondary(detail, theme)),
             )
@@ -368,7 +387,13 @@ impl Render for FlyoutView {
                     self.edge,
                     div().relative().flex().flex_col().w_full().p(PAD),
                 )
-                .child(Self::header(&snapshot, self.opened_throw, &theme, cx))
+                .child(Self::header(
+                    &snapshot,
+                    self.opened_throw,
+                    &theme,
+                    window,
+                    cx,
+                ))
                 .child(hairline())
                 .children(
                     snapshot

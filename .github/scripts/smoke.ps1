@@ -234,6 +234,23 @@ function Wait-For([scriptblock] $Test, [int] $Seconds = 20) {
     return $null
 }
 
+# The dummy game's icon: one flat color nothing in Latch uses.
+$IconColor = [Drawing.Color]::FromArgb(255, 0, 200, 255)
+
+# How many pixels of a saved picture are the dummy game's icon.
+function Measure-Icon([string] $Name) {
+    $bitmap = [Drawing.Bitmap]::new((Join-Path $Out "$Name.png"))
+    try {
+        $count = 0
+        for ($i = 0; $i -lt $bitmap.Width; $i++) {
+            for ($j = 0; $j -lt $bitmap.Height; $j++) {
+                if ($bitmap.GetPixel($i, $j).ToArgb() -eq $IconColor.ToArgb()) { $count++ }
+            }
+        }
+        return $count
+    } finally { $bitmap.Dispose() }
+}
+
 # Copy part of the screen to a PNG; returns how many colors it samples, since
 # a window that never drew is one flat color.
 function Save-Screen([string] $Name, [int] $X, [int] $Y, [int] $Width, [int] $Height) {
@@ -314,7 +331,22 @@ if ($icons -gt 0) {
 $game = Join-Path $stage 'Overwatch.exe'
 $source = Join-Path $stage 'dummy.cs'
 Set-Content -LiteralPath $source 'class Dummy { static void Main() { System.Console.In.ReadLine(); } }'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$game" $source
+$gameIcon = Join-Path $stage 'dummy.ico'
+$bitmap = [Drawing.Bitmap]::new(32, 32)
+$graphics = [Drawing.Graphics]::FromImage($bitmap)
+$graphics.Clear($IconColor)
+$graphics.Dispose()
+$png = [IO.MemoryStream]::new()
+$bitmap.Save($png, [Drawing.Imaging.ImageFormat]::Png)
+$bitmap.Dispose()
+# An .ico with one 32 px PNG: a 6-byte header, one 16-byte entry, the picture.
+$ico = [IO.BinaryWriter]::new([IO.File]::Create($gameIcon))
+$ico.Write([byte[]](0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0))
+$ico.Write([uint32] $png.Length)
+$ico.Write([uint32] 22)
+$ico.Write($png.ToArray())
+$ico.Dispose()
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/win32icon:$gameIcon" "/out:$game" $source
 if ($LASTEXITCODE -ne 0) { throw 'could not build the dummy game' }
 
 # Latch keeps two things outside its folders, in HKCU\Software\Latch and the
@@ -330,6 +362,7 @@ $realAppData, $realLocal = $env:APPDATA, $env:LOCALAPPDATA
 $env:APPDATA = (New-Item -ItemType Directory -Force -Path (Join-Path $stage 'roaming')).FullName
 $env:LOCALAPPDATA = (New-Item -ItemType Directory -Force -Path (Join-Path $stage 'local')).FullName
 $log = Join-Path $env:LOCALAPPDATA 'Latch\latch.log'
+$gamePaths = Join-Path $env:LOCALAPPDATA 'Latch\game-paths.toml'
 $config = Join-Path $env:APPDATA 'Latch\config.toml'
 $results = @()
 $latch = $null
@@ -395,6 +428,9 @@ try {
         }
     }
 
+    $known = (Test-Path $gamePaths) ? (Get-Content -Raw $gamePaths).Trim() : ''
+    Check 'Latch remembers where the game is' ($known -match 'overwatch\.exe' -and $known.Contains((Split-Path -Leaf $stage))) $known
+
     # --- Windows -----------------------------------------------------------
     # The tray after a game has come and gone.
     Save-Tray 'tray-after-game'
@@ -409,6 +445,9 @@ try {
     Check 'a second start opens settings in the first' ($null -ne $window -and $second.WaitForExit(5000))
     if ($window) {
         Save-Window 'settings' $window
+        # The game ran above, so Latch knows its exe and shows its icon.
+        $pixels = Measure-Icon 'settings'
+        Check "the games list shows the game's own icon" ($pixels -ge 200) "$pixels of its pixels"
         Save-Taskbar 'taskbar-with-settings'
         [Desk]::Close($window)
         [void] (Wait-For { [Desk]::Find($latch.Id, '') -eq [IntPtr]::Zero } 5)

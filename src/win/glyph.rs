@@ -43,7 +43,10 @@ pub const LOG: &str = "\u{E81C}";
 pub const SYNC: &str = "\u{E895}";
 /// Install, or an update coming in.
 pub const DOWNLOAD: &str = "\u{E896}";
+/// A game whose own icon Latch does not have.
 pub const GAME: &str = "\u{E7FC}";
+/// A running app whose own icon Latch does not have.
+pub const APP: &str = "\u{ECAA}";
 /// The desktop page: what holds when no game runs.
 pub const DESKTOP: &str = "\u{E7F4}";
 pub const ADD: &str = "\u{E710}";
@@ -74,13 +77,11 @@ impl Drop for OwnedBitmap {
     }
 }
 
-/// A zeroed 32-bit top-down bitmap, `size` square, and its pixels: `size *
-/// size * 4` bytes in BGRA order, valid while the bitmap lives.
-pub fn dib(size: u32) -> Option<(OwnedBitmap, *mut c_void)> {
-    let edge = i32::try_from(size).ok()?;
-    let info = BITMAPINFO {
+/// Describes a 32-bit bitmap `edge` square: BGRA, top row first.
+pub fn bgra_info(edge: i32) -> BITMAPINFO {
+    BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
-            biSize: u32::try_from(size_of::<BITMAPINFOHEADER>()).ok()?,
+            biSize: u32::try_from(size_of::<BITMAPINFOHEADER>()).expect("a 40-byte struct"),
             biWidth: edge,
             // Negative height: rows run top to bottom.
             biHeight: -edge,
@@ -90,7 +91,13 @@ pub fn dib(size: u32) -> Option<(OwnedBitmap, *mut c_void)> {
             ..Default::default()
         },
         ..Default::default()
-    };
+    }
+}
+
+/// A zeroed 32-bit top-down bitmap, `size` square, and its pixels: `size *
+/// size * 4` bytes in BGRA order, valid while the bitmap lives.
+pub fn dib(size: u32) -> Option<(OwnedBitmap, *mut c_void)> {
+    let info = bgra_info(i32::try_from(size).ok()?);
     let mut bits: *mut c_void = std::ptr::null_mut();
     // SAFETY: `info` describes a valid 32-bit DIB and `bits` receives its
     // pixel pointer.

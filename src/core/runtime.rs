@@ -30,6 +30,8 @@ pub trait Sink: Send {
     fn snapshot(&self, snapshot: &Snapshot);
     /// Called once per engage or release, when toasts are on.
     fn notice(&self, notice: Notice);
+    /// Called when a configured game starts, with its exe's full path.
+    fn game_seen(&self, key: &str, path: &Path);
 }
 
 /// Process control for the compatibility restart.
@@ -115,6 +117,8 @@ pub struct Runtime {
     config_dirty: bool,
     /// Pids seen before, so a compatibility restart only fires on first sight.
     seen: HashSet<u32>,
+    /// The running games' exes already reported to the sink.
+    seen_at: HashMap<String, PathBuf>,
     first_poll: bool,
     restarted_at: HashMap<String, Instant>,
     relaunching: Option<(String, Instant)>,
@@ -170,6 +174,7 @@ impl Runtime {
             hold: Hold::None,
             config_dirty: false,
             seen: HashSet::new(),
+            seen_at: HashMap::new(),
             first_poll: true,
             restarted_at: HashMap::new(),
             relaunching: None,
@@ -273,6 +278,7 @@ impl Runtime {
             .map(crate::core::config::Game::key)
             .collect();
         let running = self.detector.running(&keys);
+        self.report_paths(&running);
         self.compatibility_restart(&running);
 
         let mut desired = if self.paused {
@@ -447,6 +453,25 @@ impl Runtime {
             Err(e) => {
                 log::warn!("{} {verb} failed: {e}", kind.label());
                 status.error = Some(e.message);
+            }
+        }
+    }
+
+    /// Tell the sink where the running games' exes are.
+    fn report_paths(&mut self, running: &[RunningGame]) {
+        // A game that ended is reported again at its next start: settings may
+        // have forgotten its path since.
+        self.seen_at
+            .retain(|key, _| running.iter().any(|game| game.key == *key));
+        // Oldest first, so of two copies running at once the newest counts.
+        let newest: HashMap<&String, &PathBuf> = running
+            .iter()
+            .filter_map(|game| Some((&game.key, game.path.as_ref()?)))
+            .collect();
+        for (key, path) in newest {
+            if self.seen_at.get(key) != Some(path) {
+                self.seen_at.insert(key.clone(), path.clone());
+                self.sink.game_seen(key, path);
             }
         }
     }
