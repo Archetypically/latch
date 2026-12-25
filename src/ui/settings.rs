@@ -13,15 +13,16 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId,
-    Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, SharedString,
-    Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px,
-    relative, size,
+    Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, Pixels, ScrollHandle,
+    SharedString, Subscription, Task, TitlebarOptions, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowKind, WindowOptions, anchored, canvas, deferred, div,
+    fill, point, prelude::*, px, relative, size,
 };
 
 use super::app_icon::{AppIcon, AppIcons};
 use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
+use super::platform;
 use super::text_input::{TextInput, TextInputEvent};
 use super::theme::{
     Fonts, RAIL_WIDTH, TITLEBAR, Theme, enter_curve, glyph, motion, size as type_size, space,
@@ -34,7 +35,7 @@ use crate::core::state::{
 };
 use crate::core::watcher::RunningApp;
 use crate::win::hdr::DisplayInfo;
-use crate::win::{paths, setup as win_setup};
+use crate::win::{file_dialog, paths, setup as win_setup};
 
 /// How long "Click again" waits for the second click on Remove.
 const CONFIRM_FOR: Duration = Duration::from_secs(4);
@@ -51,6 +52,11 @@ const CAPTION_WIDTH: f32 = 46.;
 /// fast, holds, and fades out slowly, so it confirms without asking to be
 /// read (Emil: exits may be slower when nothing waits on them).
 const SAVED_FOR: Duration = Duration::from_millis(2200);
+/// A dragged game this close to the end of the games list scrolls it, at up
+/// to [`PULL_MAX`] every [`PULL_EVERY`]: about ten rows a second.
+const PULL_EDGE: Pixels = px(32.);
+const PULL_MAX: Pixels = px(8.);
+const PULL_EVERY: Duration = Duration::from_millis(16);
 /// A game just added, or moved, arrives in the rail over this long.
 const ROW_ARRIVE: Duration = Duration::from_millis(200);
 
@@ -175,6 +181,12 @@ pub struct SettingsView {
 
     root_focus: FocusHandle,
     rail_focus: FocusHandle,
+    /// The games list's scroll position.
+    games_scroll: ScrollHandle,
+    /// Scrolls the games list while a dragged game is held near its top or
+    /// bottom, by this much a frame.
+    drag_pull: Pixels,
+    drag_pull_task: Option<Task<()>>,
     name_input: Entity<TextInput>,
     exe_input: Entity<TextInput>,
     add_input: Entity<TextInput>,
@@ -204,6 +216,8 @@ pub struct SettingsView {
     confirm_remove: Option<(String, Instant)>,
     /// Counts Remove confirmations, so each one's countdown plays once.
     confirm_generation: u64,
+    /// The file window that Browse opened is up.
+    browsing: bool,
     /// Files dragged over the window: what a drop would do.
     file_drag: Option<FileDrag>,
     /// When the last change was saved, for "Saved" in the status bar, and
@@ -265,7 +279,7 @@ impl Render for GameDragView {
             .text_size(type_size::BODY)
             .line_height(px(20.))
             .text_color(theme.text)
-            .child(self.icon.or_glyph(glyph::GAME, cx))
+            .child(self.icon.or_glyph(glyph::GAME, &theme, cx))
             .child(div().truncate().child(self.name.clone()))
     }
 }
@@ -387,7 +401,7 @@ impl SettingsView {
             )
         });
 
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_global_in::<Live>(window, |this, window, cx| {
                 this.reload_if_changed(window, cx);
                 cx.notify();
@@ -451,6 +465,12 @@ impl SettingsView {
 
         let root_focus = cx.focus_handle();
         window.focus(&root_focus, cx);
+        let rail_focus = cx.focus_handle().tab_stop(true);
+        // Its ring is on the selected row, which may be scrolled away.
+        subscriptions.push(cx.on_focus(&rail_focus, window, |this, _, cx| {
+            this.reveal_game();
+            cx.notify();
+        }));
         let mut this = Self {
             path,
             config,
@@ -459,7 +479,10 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             problem: None,
             root_focus,
-            rail_focus: cx.focus_handle().tab_stop(true),
+            rail_focus,
+            games_scroll: ScrollHandle::new(),
+            drag_pull: px(0.),
+            drag_pull_task: None,
             name_input,
             exe_input,
             add_input,
@@ -483,6 +506,7 @@ impl SettingsView {
             opened_throw: Live::get(cx).throw.generation,
             confirm_remove: None,
             confirm_generation: 0,
+            browsing: false,
             file_drag: None,
             saved: None,
             arrived: None,
@@ -806,12 +830,17 @@ impl SettingsView {
             if let Some(path) = path.map(Path::to_owned).or(typed) {
                 AppIcons::learn(cx, &key, &path);
             }
-            self.add_input
-                .update(cx, |input, cx| input.set_text("", cx));
-            self.add_filter.clear();
+            self.clear_add(cx);
             self.arrive(&key);
             self.select(Page::Game(key), window, cx);
         }
+    }
+
+    /// Empty the field on Add a game, which also filters its list.
+    fn clear_add(&mut self, cx: &mut Context<Self>) {
+        self.add_input
+            .update(cx, |input, cx| input.set_text("", cx));
+        self.add_filter.clear();
     }
 
     fn arrive(&mut self, key: &str) {
@@ -846,15 +875,54 @@ impl SettingsView {
         (exes, other)
     }
 
-    /// Files dropped on the window: add each game not listed yet, in one
-    /// save, and show the last one.
-    fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open Windows' file window to find games' exes, and add what it picks.
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.browsing, true) {
+            return;
+        }
+        let owner = platform::hwnd(window).map(|hwnd| hwnd.0 as isize);
+        let (tx, rx) = async_channel::bounded(1);
+        // A thread of its own: the file window blocks it until it closes.
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(file_dialog::pick_exes(owner));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = rx.recv().await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.browsing = false;
+                match picked {
+                    Ok(Ok(paths)) if paths.is_empty() => {}
+                    Ok(Ok(paths)) => {
+                        this.add_files(&paths, window, cx);
+                        // The button that had the focus went with the page.
+                        if this.page != Page::Add {
+                            window.focus(&this.rail_focus, cx);
+                        }
+                    }
+                    failed => {
+                        log::warn!("settings: the file window failed: {failed:?}");
+                        this.set_problem(
+                            Field::Add,
+                            "Windows could not open its file window. Type the file name instead."
+                                .to_owned(),
+                            cx,
+                        );
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Files dropped on the window or picked with Browse: add each game not
+    /// listed yet, in one save, and show the last one.
+    fn add_files(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         self.file_drag = None;
         cx.notify();
         if self.config.is_err() {
             return;
         }
-        let (exes, _) = Self::games_in(paths.paths());
+        let (exes, _) = Self::games_in(paths);
         let fresh: Vec<String> = exes
             .iter()
             .map(|(exe, _)| exe)
@@ -865,19 +933,26 @@ impl SettingsView {
             self.select(Page::Add, window, cx);
             self.set_problem(
                 Field::Add,
-                "Drop a game's .exe file, or a shortcut to one.".to_owned(),
+                "Latch needs a game's .exe file, or a shortcut to one.".to_owned(),
                 cx,
             );
             return;
         };
+        // Where this page shows a problem.
+        let field = if self.page == Page::Add {
+            Field::Add
+        } else {
+            Field::Page
+        };
         let added = fresh.clone();
         if !fresh.is_empty()
-            && !self.save(Field::Page, cx, move |c| {
+            && !self.save(field, cx, move |c| {
                 c.games.extend(added.into_iter().map(Game::new));
             })
         {
             return;
         }
+        self.clear_add(cx);
         // Listed games too: dropping a game that moved finds its icon again.
         for (exe, path) in &exes {
             AppIcons::learn(cx, &exe.to_lowercase(), path);
@@ -904,7 +979,74 @@ impl SettingsView {
         }) {
             self.arrive(key);
             self.select(Page::Game(key.to_owned()), window, cx);
+            // The page may not have changed, but the row has moved.
+            self.reveal_game();
         }
+    }
+
+    /// A game is being dragged: near the games list's top or bottom the list
+    /// scrolls under it, faster the closer it gets.
+    fn drag_game(&mut self, event: &DragMoveEvent<GameDrag>, cx: &mut Context<Self>) {
+        let (y, list) = (event.event.position.y, event.bounds);
+        let past = (y - (list.bottom() - PULL_EDGE)).max(px(0.))
+            - (list.top() + PULL_EDGE - y).max(px(0.));
+        let resting = self.drag_pull == px(0.);
+        self.drag_pull = PULL_MAX * (past / PULL_EDGE).clamp(-1., 1.);
+        if self.drag_pull == px(0.) || !resting {
+            return;
+        }
+        self.drag_pull_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PULL_EVERY).await;
+                let pulling = this.update(cx, |this, cx| {
+                    if !cx.has_active_drag() {
+                        this.drag_pull = px(0.);
+                    }
+                    let end = this.games_scroll.max_offset().y;
+                    let was = this.games_scroll.offset();
+                    let y = (was.y - this.drag_pull).clamp(-end, px(0.));
+                    if y != was.y {
+                        this.games_scroll.set_offset(point(was.x, y));
+                        cx.notify();
+                    }
+                    this.drag_pull != px(0.)
+                });
+                if !matches!(pulling, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// How much of the games list shows and where, as a thin line in the
+    /// rail's margin. Nothing when it all fits.
+    fn games_scrollbar(&self, theme: &Theme) -> impl IntoElement {
+        let scroll = self.games_scroll.clone();
+        let ink = theme.text_disabled;
+        canvas(
+            |_, _, _| (),
+            move |list, (), window, _| {
+                let hidden = scroll.max_offset().y;
+                if hidden < px(1.) {
+                    return;
+                }
+                let shown = list.size.height;
+                let length = (shown * (shown / (shown + hidden))).max(px(24.));
+                let top = (shown - length) * (-scroll.offset().y / hidden).clamp(0., 1.);
+                window.paint_quad(
+                    fill(
+                        Bounds::new(
+                            point(list.right() + px(3.), list.top() + top),
+                            size(px(2.), length),
+                        ),
+                        ink,
+                    )
+                    .corner_radii(px(1.)),
+                );
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn remove_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -979,6 +1121,16 @@ impl SettingsView {
         if self.page != page {
             self.page = page;
             self.scroll.set_offset(point(px(0.), px(0.)));
+            self.reveal_game();
+        }
+    }
+
+    /// Scroll the games list until the selected game's row shows.
+    fn reveal_game(&self) {
+        if let Page::Game(key) = &self.page
+            && let Some(at) = self.games().iter().position(|g| g.key() == *key)
+        {
+            self.games_scroll.scroll_to_item(at);
         }
     }
 
@@ -1070,6 +1222,7 @@ impl SettingsView {
             .aria_label(aria)
             .aria_selected(selected)
             .flex()
+            .flex_shrink_0()
             .items_center()
             .gap(px(12.))
             .min_h(if note.is_some() {
@@ -1151,6 +1304,7 @@ impl SettingsView {
             .map(|a| a.key.clone());
         let heading = |text: &'static str| {
             div()
+                .flex_shrink_0()
                 .px(px(12.))
                 .pt(px(12.))
                 .pb(px(4.))
@@ -1181,12 +1335,13 @@ impl SettingsView {
             .px(px(8.))
             .pb(px(12.))
             .gap(px(2.))
-            .overflow_y_scroll()
             .border_r_1()
             .border_color(theme.hairline)
             .when(config_ok, |d| {
-                d.child(heading("Games"))
-                    .children(games.into_iter().enumerate().map(|(i, (key, name, exe))| {
+                let rows: Vec<AnyElement> = games
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (key, name, exe))| {
                         let dot = active_key.as_deref() == Some(key.as_str());
                         let note = (!name.eq_ignore_ascii_case(&exe)).then(|| exe.into());
                         let arrived = self
@@ -1205,7 +1360,7 @@ impl SettingsView {
                             .rail_item(
                                 i,
                                 Page::Game(key),
-                                icon.or_glyph(glyph::GAME, cx),
+                                icon.or_glyph(glyph::GAME, theme, cx),
                                 name.into(),
                                 note,
                                 dot,
@@ -1228,7 +1383,30 @@ impl SettingsView {
                             Some(generation) => Self::slide_in(row, generation),
                             None => row.into_any_element(),
                         }
-                    }))
+                    })
+                    .collect();
+                // Only the games scroll, so the other pages stay in reach
+                // however long the list gets.
+                let list = div()
+                    .id("games")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.games_scroll)
+                    .on_drag_move(cx.listener(|this, event, _, cx| this.drag_game(event, cx)))
+                    .children(rows);
+                d.child(heading("Games"))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .min_h_0()
+                            .child(list)
+                            .child(self.games_scrollbar(theme)),
+                    )
                     .child(self.rail_item(
                         count,
                         Page::Add,
@@ -1240,7 +1418,14 @@ impl SettingsView {
                         window,
                         cx,
                     ))
-                    .child(div().h(px(1.)).mx(px(12.)).my(px(8.)).bg(theme.hairline))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .h(px(1.))
+                            .mx(px(12.))
+                            .my(px(8.))
+                            .bg(theme.hairline),
+                    )
                     .child(self.rail_item(
                         count + 1,
                         Page::Desktop,
@@ -1817,7 +2002,7 @@ impl SettingsView {
                                 .hover(move |s| s.bg(theme.hover))
                                 .active(move |s| s.bg(theme.pressed))
                                 .focus_visible(move |s| s.border_color(theme.focus))
-                                .child(icon.or_glyph(glyph::APP, cx))
+                                .child(icon.or_glyph(glyph::APP, &theme, cx))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1853,15 +2038,18 @@ impl SettingsView {
             .child(Self::page_title("Add a game", &theme))
             .child(controls::secondary(
                 if empty {
-                    "No games yet. Type a game's file name, or pick it from the apps running now."
+                    "No games yet. Type a game's file name, browse for its .exe, or pick it from the apps \
+                     running now."
                 } else {
-                    "Type the game's file name, or pick it from the apps running now."
+                    "Type the game's file name, browse for its .exe, or pick it from the apps running now."
                 },
                 &theme,
             ))
             .child(
                 div()
                     .flex()
+                    // The buttons go under the field in a narrow window.
+                    .flex_wrap()
                     .items_start()
                     .gap(px(12.))
                     .pt(px(16.))
@@ -1871,27 +2059,48 @@ impl SettingsView {
                             .flex_col()
                             .gap(px(6.))
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(200.))
                             .child(self.add_input.clone())
                             .children(self.problem_at(Field::Add, &theme)),
                     )
                     .child(
-                        // Enabled even when empty: a click then says what to
-                        // type, where a dimmed button would say nothing.
-                        controls::icon_button(
-                            "add",
-                            glyph::ADD,
-                            "Add game",
-                            Tone::Primary,
-                            false,
-                            &theme,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.add_game(&typed, None, window, cx);
-                            },
-                        )),
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .gap(px(12.))
+                            .child(
+                                controls::icon_button(
+                                    "browse",
+                                    glyph::BROWSE,
+                                    "Browse…",
+                                    Tone::Quiet,
+                                    false,
+                                    &theme,
+                                    cx,
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.browse(window, cx)),
+                                ),
+                            )
+                            .child(
+                                // Enabled even when empty: a click then says
+                                // what to type, where a dimmed button would
+                                // say nothing.
+                                controls::icon_button(
+                                    "add",
+                                    glyph::ADD,
+                                    "Add game",
+                                    Tone::Primary,
+                                    false,
+                                    &theme,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.add_game(&typed, None, window, cx);
+                                    },
+                                )),
+                            ),
                     ),
             )
             .child(controls::section("Running now", &theme))
@@ -2467,7 +2676,7 @@ impl SettingsView {
         window: &Window,
         cx: &App,
     ) -> impl IntoElement {
-        let icon = AppIcons::engaged(snapshot, window, cx);
+        let icon = AppIcons::engaged(snapshot, theme, window, cx);
         let state = MarkState {
             engaged: snapshot.active.is_some() && !snapshot.paused,
             attention: snapshot.icon_state() == IconState::Attention,
@@ -2675,7 +2884,7 @@ impl Render for SettingsView {
                 }),
             )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.drop_files(paths, window, cx);
+                this.add_files(paths.paths(), window, cx);
             }))
             .on_file_drop_exit(cx.listener(|this, _, _, cx| {
                 this.file_drag = None;

@@ -54,7 +54,7 @@ pub fn mica_supported() -> bool {
     status.is_ok() && info.dwBuildNumber >= MICA_BUILD
 }
 
-fn hwnd(window: &Window) -> Option<HWND> {
+pub fn hwnd(window: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
         _ => None,

@@ -60,7 +60,9 @@ pub fn load(path: &Path, size: u32) -> Option<Vec<u8>> {
             pixel[3] = if mask[0] == 0 { 255 } else { 0 };
         }
     }
-    Some(pixels)
+    // One with nothing to see counts as no icon.
+    let visible = pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0);
+    visible.then_some(pixels)
 }
 
 /// The pixels of a bitmap `edge` square, top row first, as 32-bit BGRA.

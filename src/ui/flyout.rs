@@ -215,7 +215,7 @@ impl FlyoutView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             // A long name wraps; the icon stays by its first line.
-                            .children(AppIcons::engaged(snapshot, window, cx).map(|icon| {
+                            .children(AppIcons::engaged(snapshot, theme, window, cx).map(|icon| {
                                 div()
                                     .flex()
                                     .flex_shrink_0()
