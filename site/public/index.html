@@ -10,7 +10,7 @@
     <title>Latch: per-game HDR and Sonar presets for Windows</title>
     <meta
       name="description"
-      content="Latch is a small Windows tray app that turns HDR on and switches your SteelSeries Sonar preset when a game starts, then puts both back when it quits."
+      content="Latch, a small Windows tray app, turns HDR on and switches your SteelSeries Sonar preset when a game starts, then puts both back when it quits."
     />
     <meta name="author" content="Evan Lee" />
     <link rel="canonical" href="https://latch.evanlee.engineer/" />
@@ -132,11 +132,11 @@
             <label class="switch">
               <input id="game" type="checkbox" role="switch" />
               <span class="switch-track" aria-hidden="true"></span>
-              <span><code>Overwatch.exe</code> is running</span>
+              <span>Run <code>Overwatch.exe</code></span>
             </label>
             <p class="visually-hidden" role="status" id="demo-status"></p>
           </div>
-          <figcaption>This is a simulation. Flip the switch, and nothing on your PC changes.</figcaption>
+          <figcaption>This demo only simulates Latch. Flip the switch, and nothing on your PC changes.</figcaption>
         </figure>
       </section>
 
@@ -186,7 +186,7 @@
           </div>
           <div>
             <dt>One failure does not stop the rest</dt>
-            <dd>If SteelSeries GG is closed, the tray says so and HDR keeps working.</dd>
+            <dd>If SteelSeries GG has not started, the tray says so and HDR keeps working.</dd>
           </div>
         </dl>
       </section>
@@ -206,7 +206,7 @@
               </svg>
             </div>
             <h3>Idle</h3>
-            <p>No configured game is running.</p>
+            <p>No configured game runs.</p>
           </li>
           <li class="is-engaged">
             <div class="state-marks" aria-hidden="true">
@@ -220,7 +220,7 @@
               </svg>
             </div>
             <h3>Engaged</h3>
-            <p>A game’s profile is on.</p>
+            <p>Latch holds a game’s profile.</p>
           </li>
           <li class="is-attention">
             <div class="state-marks" aria-hidden="true">
@@ -237,7 +237,7 @@
             <p>A setting failed, or the config has an error.</p>
           </li>
         </ul>
-        <p class="note">Each mark is drawn on a 16&nbsp;px grid. The small one is its real size.</p>
+        <p class="note">Each mark follows a 16&nbsp;px grid. The small one shows its real size.</p>
       </section>
 
       <section class="section container split config" id="config" aria-labelledby="config-title">
@@ -285,9 +285,9 @@ sonar_preset = "Overwatch"
             </li>
             <li>
               Run it. Latch offers to install itself in your user folder, with a Start menu entry and an uninstaller, or
-              to run where it is.
+              to run from its current folder.
             </li>
-            <li>SmartScreen may warn, because the build is unsigned. Choose More info, then Run anyway.</li>
+            <li>SmartScreen may warn, because the build has no signature. Choose More info, then Run anyway.</li>
             <li>
               For a portable copy, download <code>latch-portable.zip</code> from the same release and unzip it anywhere.
               That copy never offers to install, and adds no shortcuts.
@@ -319,12 +319,13 @@ sonar_preset = "Overwatch"
             <div>
               <dt>What if a GG update breaks Sonar?</dt>
               <dd>
-                Sonar’s local API is unofficial, so it can. Latch shows the failure in the tray and keeps HDR working.
+                It can, because SteelSeries does not document Sonar’s local API. Latch shows the failure in the tray and
+                keeps HDR working.
               </dd>
             </div>
             <div>
-              <dt>Who is it for?</dt>
-              <dd>It is personal software for one gaming PC, open source in case it fits yours.</dd>
+              <dt>Who should use it?</dt>
+              <dd>Evan Lee built it for one gaming PC and opened the source in case it fits yours.</dd>
             </div>
           </dl>
         </div>

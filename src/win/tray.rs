@@ -111,7 +111,7 @@ impl Tray {
             .map_err(|e| format!("could not start the tray thread: {e}"))?;
         let hwnd = ready_rx
             .recv()
-            .map_err(|_| "the tray thread stopped before it was ready".to_owned())??;
+            .map_err(|_| "the tray thread stopped during startup".to_owned())??;
         Ok(Self {
             inner: Arc::new(Inner {
                 hwnd,
@@ -770,7 +770,7 @@ fn update_line(status: &AppStatus) -> (&'static str, String, bool) {
         UpdateStatus::Checking => (glyph::SYNC, "Checking for updates…".to_owned(), true),
         UpdateStatus::UpToDate => (
             glyph::SYNC,
-            format!("Latch {} is up to date", status.version),
+            format!("Latch {}, the latest version", status.version),
             false,
         ),
         UpdateStatus::Installing { version } => {
@@ -1004,5 +1004,5 @@ fn fill(buffer: &mut [u16], text: &str) {
 
 /// `cbSize` for a Win32 struct.
 fn cb_size<T>() -> u32 {
-    u32::try_from(size_of::<T>()).expect("Win32 structs are far smaller than 4 GiB")
+    u32::try_from(size_of::<T>()).expect("Win32 structs stay far below 4 GiB")
 }

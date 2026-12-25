@@ -142,7 +142,7 @@ impl Sonar {
         if now.id == target.id {
             Ok(())
         } else {
-            log::warn!("Sonar: asked for {} but {} is selected", target.id, now.id);
+            log::warn!("Sonar: asked for {} but GG selected {}", target.id, now.id);
             Err(DimensionError::new(format!(
                 "Sonar did not switch to \"{}\".",
                 target.name

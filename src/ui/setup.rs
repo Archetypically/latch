@@ -73,7 +73,7 @@ pub fn run(mode: Mode, asked: bool) -> ExitCode {
     // double-click opens nothing, and the copy setup starts waits for it.
     let guard = instance::acquire(Duration::ZERO);
     if guard.is_none() && mode == Mode::Install && !asked {
-        log::info!("setup: another Latch is running; exiting");
+        log::info!("setup: another Latch already runs; exiting");
         return ExitCode::SUCCESS;
     }
     let then = Arc::new(Mutex::new(Then::Nothing));
@@ -244,7 +244,7 @@ impl SetupView {
             access_granted,
             step: None,
             error: refused.then(|| {
-                "This copy of Latch is not the installed one, so it has nothing to remove. \
+                "This copy of Latch runs without an install, so it has nothing to remove. \
                  Uninstall Latch from Installed apps in Windows Settings."
                     .to_owned()
             }),
@@ -463,7 +463,7 @@ impl SetupView {
 }
 
 const STILL_RUNNING: &str =
-    "Latch is still running. Quit it from its icon in the notification area, then try again.";
+    "Latch still runs. Quit it from its icon in the notification area, then try again.";
 
 /// Uninstall: event access first, since removing it needs this exe.
 fn uninstall(
@@ -477,7 +477,7 @@ fn uninstall(
             Outcome::Done => {}
             Outcome::Cancelled => {
                 return Err(
-                    "Windows did not approve, so nothing was removed. Try again, or \
+                    "Windows did not approve, so Latch removed nothing. Try again, or \
                             turn off Remove event access."
                         .to_owned(),
                 );
@@ -659,7 +659,7 @@ impl SetupView {
                             )),
                         )
                         .child(controls::secondary(
-                            "Portable runs latch.exe where it is, with no shortcuts and no \
+                            "Portable runs latch.exe from its current folder, with no shortcuts and no \
                              entry in Installed apps.",
                             theme,
                         )),
@@ -763,7 +763,7 @@ impl SetupView {
                         .child(toggle(
                             "desktop",
                             "Desktop shortcut",
-                            "An icon on the desktop that starts Latch, or opens its settings while it runs.",
+                            "A desktop icon that starts Latch, or opens its settings while it runs.",
                             self.choices.desktop,
                             |this, on| this.choices.desktop = on,
                             cx,
@@ -786,7 +786,7 @@ impl SetupView {
     fn render_confirm(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mut choices = div().flex().flex_col().child(controls::row(
             "Delete settings and log",
-            Some("Your game list and Latch's log. Keep them, and a later install starts with the same games.".into()),
+            Some("Deletes your game list and Latch's log. Keep them, and a later install starts with the same games.".into()),
             false,
             controls::switch(
                 "remove-data",
@@ -830,7 +830,7 @@ impl SetupView {
             .child(self.arrive(
                 1,
                 Self::body(
-                    "Latch quits first and puts HDR and Sonar back if a game is running. Then it \
+                    "Latch quits first and puts HDR and Sonar back if a game runs. Then it \
                      removes latch.exe, its shortcuts and its Start with Windows entry.",
                     theme,
                 ),
@@ -898,11 +898,11 @@ impl SetupView {
     fn render_done(&self, theme: &Theme, cx: &App) -> Div {
         let (title, text) = match self.mode {
             Mode::Install => (
-                "Latch is installed",
+                "Latch installed",
                 "Latch runs from the notification area. Open it to choose your games.",
             ),
             Mode::Uninstall => (
-                "Latch is uninstalled",
+                "Latch uninstalled",
                 "Latch deletes latch.exe when you close this window.",
             ),
         };

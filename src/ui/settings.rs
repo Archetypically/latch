@@ -824,7 +824,7 @@ impl SettingsView {
         let typed = typed_path(raw, &exe);
         let key = exe.to_lowercase();
         if self.game(&key).is_some() {
-            return self.set_problem(Field::Add, format!("{exe} is already in the list."), cx);
+            return self.set_problem(Field::Add, format!("Your list already has {exe}."), cx);
         }
         if self.save(Field::Add, cx, |c| c.games.push(Game::new(exe))) {
             if let Some(path) = path.map(Path::to_owned).or(typed) {
@@ -1820,7 +1820,7 @@ impl SettingsView {
             .child(controls::row(
                 "Monitor",
                 Some(if hdr_unset {
-                    "Latch uses it when HDR is set to On or Off.".into()
+                    "Latch uses it once you set HDR to On or Off.".into()
                 } else {
                     "The display where Latch changes HDR.".into()
                 }),
@@ -1844,10 +1844,10 @@ impl SettingsView {
                 "Compatibility restart",
                 Some(
                     if compat_disabled {
-                        "Set HDR to On to use this. It is for games that read HDR only at launch."
+                        "Set HDR to On to use this. It helps games that read HDR only at launch."
                     } else {
-                        "Some games read HDR only at launch. If HDR was off when such a game \
-                         started, Latch turns it on, then closes and reopens the game once."
+                        "Some games read HDR only at launch. If such a game started with HDR off, \
+                         Latch turns it on, then closes and reopens the game once."
                     }
                     .into(),
                 ),
@@ -2123,7 +2123,7 @@ impl SettingsView {
             .flex_col()
             .child(Self::page_title("Desktop", theme))
             .child(controls::secondary(
-                "Latch sets these when no configured game is running.",
+                "Latch sets these when no configured game runs.",
                 theme,
             ))
             .child(div().h(px(8.)))
@@ -2144,7 +2144,7 @@ impl SettingsView {
             ))
             .child(controls::row(
                 "Sonar Game preset",
-                Some("Restore previous selects the preset that was active before the game.".into()),
+                Some("Restore previous goes back to the preset you had before the game.".into()),
                 false,
                 self.preset_control(Picker::DesktopSonar, Field::DesktopSonar, theme, cx),
                 theme,
@@ -2163,11 +2163,11 @@ impl SettingsView {
         let check_updates = config.is_some_and(|c| c.general.check_updates);
 
         let (update_text, update_failed): (SharedString, bool) = match &status.update {
-            UpdateStatus::Idle => ("Not checked since Latch started.".into(), false),
+            UpdateStatus::Idle => ("Latch has not checked since it started.".into(), false),
             UpdateStatus::Checking => ("Checking…".into(), false),
-            UpdateStatus::UpToDate => ("Latch is up to date.".into(), false),
+            UpdateStatus::UpToDate => ("You have the latest version.".into(), false),
             UpdateStatus::Installing { version } => (
-                format!("Installing {version}. Latch restarts when it is done.").into(),
+                format!("Installing {version}. Latch restarts when it finishes.").into(),
                 false,
             ),
             UpdateStatus::Deferred { version } => (
@@ -2472,7 +2472,7 @@ impl SettingsView {
         match grant {
             GrantStatus::Removed => {
                 rows.push(div().pt(px(8.)).child(controls::secondary(
-                    "Event access removed. Latch is polling.",
+                    "Latch removed event access and now polls.",
                     theme,
                 )));
             }
@@ -2523,7 +2523,7 @@ impl SettingsView {
         };
         let outcome = match grant {
             GrantStatus::Cancelled => Some(controls::secondary(
-                "Windows did not get approval, so Latch keeps polling. You can ask again.",
+                "Windows got no approval, so Latch keeps polling. You can ask again.",
                 theme,
             )),
             GrantStatus::Failed(message) => Some(controls::attention(sentence(message), theme)),
@@ -2795,14 +2795,14 @@ impl SettingsView {
                     "Latch adds games by their .exe file".into(),
                     Some("Drop the game's .exe, or a shortcut to it.".into()),
                 ),
-                ([], [one]) => (format!("{one} is already in the list").into(), None),
-                ([], _) => ("These games are already in the list".into(), None),
+                ([], [one]) => (format!("Your list already has {one}").into(), None),
+                ([], _) => ("Your list already has these games".into(), None),
                 ([one], _) => (format!("Drop to add {one}").into(), None),
                 (many, _) => (format!("Drop to add {} games", many.len()).into(), None),
             };
         let detail = detail.or_else(|| {
             (drag.skipped > 0)
-                .then(|| "Latch skips files that are not an .exe or a shortcut to one.".into())
+                .then(|| "Latch skips every file except an .exe or a shortcut to one.".into())
         });
         div()
             .absolute()

@@ -309,7 +309,7 @@ function Wait-Window([string] $Name) {
     return $found
 }
 
-if (Get-Process latch -ErrorAction SilentlyContinue) { throw 'Latch is already running. Quit it first.' }
+if (Get-Process latch -ErrorAction SilentlyContinue) { throw 'Latch already runs here. Quit it first.' }
 
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out = (Resolve-Path -LiteralPath $Out).Path
@@ -424,12 +424,12 @@ try {
             $seen = @($times | Where-Object { $_ -ge 0 })
             $median = if ($seen) { $seen[[int][Math]::Floor($seen.Count / 2)] }
             $detail = "$($seen.Count) of $Rounds seen" + ($seen ? ", median $median ms, slowest $($seen[-1]) ms" : '')
-            Check "every game $($kind[0]) is seen by event typically within $LimitMs ms" ($seen.Count -eq $Rounds -and $median -le $LimitMs) $detail
+            Check "Latch typically sees every game $($kind[0]) by event within $LimitMs ms" ($seen.Count -eq $Rounds -and $median -le $LimitMs) $detail
         }
     }
 
     $known = (Test-Path $gamePaths) ? (Get-Content -Raw $gamePaths).Trim() : ''
-    Check 'Latch remembers where the game is' ($known -match 'overwatch\.exe' -and $known.Contains((Split-Path -Leaf $stage))) $known
+    Check "Latch remembers the game's folder" ($known -match 'overwatch\.exe' -and $known.Contains((Split-Path -Leaf $stage))) $known
 
     # --- Windows -----------------------------------------------------------
     # The tray after a game has come and gone.
@@ -464,7 +464,7 @@ try {
             # where gpui draws, must hold all of it.
             $want = [int][Math]::Round(320 * [Desk]::Scale($window))
             $width = [Desk]::ClientWidth($window)
-            Check 'the flyout window is as wide as its layout' ([Math]::Abs($width - $want) -le 1) "client $width px, layout $want px"
+            Check 'the flyout window matches the width of its layout' ([Math]::Abs($width - $want) -le 1) "client $width px, layout $want px"
         }
     }
 

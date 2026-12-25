@@ -247,10 +247,10 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let Some(_instance) = instance::acquire(wait) else {
         if restarted || after_setup {
-            log::info!("another Latch is still running; exiting");
+            log::info!("another Latch still runs; exiting");
         } else {
             // Started again from Start or a shortcut: bring up the running one.
-            log::info!("another Latch is running; asking it to open settings");
+            log::info!("another Latch already runs; asking it to open settings");
             instance::show_running();
         }
         return ExitCode::SUCCESS;
@@ -509,7 +509,7 @@ impl Hub {
 /// Switch the config to polling, keeping the file's comments.
 fn set_polling(path: &Path, commands: &mpsc::Sender<Command>) {
     let Ok(mut config) = config::load_or_create(path) else {
-        log::warn!("event access removed, but the config does not parse; left as it is");
+        log::warn!("event access removed, but the config does not parse; leaving it alone");
         return;
     };
     config.general.detection = config::DetectionMode::Polling;

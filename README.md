@@ -1,33 +1,30 @@
 # Latch
 
 Latch engages per-game settings when a game starts and releases them when it
-ends. Today that means Windows HDR and SteelSeries Sonar audio profiles.
-More dimensions later.
-
-A small Windows tray app written in Rust. Bespoke, quiet, precise. A latch
-engages; a latch releases.
+ends. Today it handles Windows HDR and SteelSeries Sonar audio profiles. It
+runs from the Windows tray and uses Rust throughout.
 
 See [SPEC.md](SPEC.md) for the design and acceptance criteria,
 [docs/DESIGN.md](docs/DESIGN.md) for the visual language, and
-[DECISIONS.md](DECISIONS.md) for the choices made while building it.
+[DECISIONS.md](DECISIONS.md) for the choices behind it.
 
 ## Install
 
-Download `latch.exe` from the
-[latest release](https://github.com/Archetypically/latch/releases/latest)
-and run it. Its first start offers to install it in your user folder, with
-a Start menu shortcut and an entry in Installed apps, or to run where it is.
-`latch-portable.zip` holds the same exe with a `latch.portable` marker
-beside it, so it never offers to install. No admin rights either way.
+Download `latch.exe` from the [latest
+release](https://github.com/Archetypically/latch/releases/latest) and run it.
+Its first start offers to install it in your user folder, with a Start menu
+shortcut and an entry in Installed apps, or to run from its current folder.
+`latch-portable.zip` holds the same exe with a `latch.portable` marker beside
+it, so it never offers to install. Neither needs admin rights.
 
 ## Development
 
-[Task](https://taskfile.dev) is the entry point. `task` lists everything.
+[Task](https://taskfile.dev) runs everything. `task` alone lists the tasks.
 
 ```sh
 task up          # install the pinned toolchain, crates and site tools; build
-task style       # rustfmt, clippy (warnings are errors), site lint
-task style:fix   # fix what can be fixed, then check again
+task style       # rustfmt, clippy (warnings fail), site lint
+task style:fix   # apply automatic fixes, then check again
 task test
 task run         # start Latch in the tray (Windows)
 task build       # release latch.exe (Windows)
@@ -35,9 +32,9 @@ task smoke       # run that latch.exe on this desktop and check it (Windows, as 
 task site:serve  # the site on http://localhost:8788
 ```
 
-The toolchain is pinned in `rust-toolchain.toml`. Latch builds on Windows
-only; on other systems the Rust tasks type-check and lint the Windows code
-against the Windows target without linking.
+`rust-toolchain.toml` pins the toolchain. Latch builds on Windows only; on
+other systems the Rust tasks type-check and lint the Windows code against the
+Windows target without linking.
 
 ### Game detection
 

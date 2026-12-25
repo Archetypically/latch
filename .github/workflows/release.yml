@@ -52,7 +52,7 @@ jobs:
         run: |
           $released = git tag --points-at HEAD --list 'v*'
           if ($released) {
-            Write-Host "HEAD is already released as $released"
+            Write-Host "HEAD already has a release: $released"
             "exists=true" >> $env:GITHUB_OUTPUT
             exit 0
           }

@@ -231,19 +231,19 @@ impl Config {
             }
             if exe.contains(['/', '\\']) {
                 problems.push(format!(
-                    "{exe}: exe is a file name, not a path (use \"{}\")",
+                    "{exe}: exe takes a file name, not a path (use \"{}\")",
                     exe.rsplit(['/', '\\']).next().unwrap_or(exe)
                 ));
             }
             if !seen.insert(game.key()) {
-                problems.push(format!("{exe} is listed twice"));
+                problems.push(format!("{exe} appears twice in the list"));
             }
             if game
                 .sonar_preset
                 .as_deref()
                 .is_some_and(|p| p.trim().is_empty())
             {
-                problems.push(format!("{exe}: sonar_preset is empty"));
+                problems.push(format!("{exe}: sonar_preset has no value"));
             }
         }
         if problems.is_empty() {
@@ -271,8 +271,8 @@ check_updates = true   # look for a new release once a day
 #                      # "polling": look every poll_ms, so changes can lag.
 # poll_ms = 1500       # how often polling looks at the process list (1000 to 2000)
 
-# What to put back when no game is running. Leave a line out to restore
-# whatever each setting was before the game started.
+# What to put back when no game runs. Leave a line out to restore whatever
+# each setting had before the game started.
 [desktop]
 # hdr = false
 # sonar_preset = "Flat"
@@ -334,7 +334,7 @@ pub fn save(path: &Path, config: &Config) -> Result<(), SaveError> {
 pub enum SaveError {
     #[error("could not write the config: {0}")]
     Io(#[source] io::Error),
-    #[error("the existing config does not parse, so it was left alone: {0}")]
+    #[error("the existing config does not parse, so Latch left it alone: {0}")]
     Unparsable(String),
     #[error("{0}")]
     Invalid(#[source] ConfigError),

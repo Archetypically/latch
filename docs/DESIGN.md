@@ -5,36 +5,34 @@ website. Change it here first, then in code.
 
 ## Character
 
-Quiet, precise, mechanical. A latch engages; a latch releases. Latch is a
-piece of good hardware: you notice it when it clicks into place, and never
-otherwise. No gaming-RGB energy, no glow, no neon, no gradients for their own
-sake, no mascots.
+Quiet and mechanical, like a good door latch: you notice it when it clicks
+into place, and not otherwise. No RGB glow, no neon, no gradients for their
+own sake, no mascots.
 
-The one moment of delight is the throw: the instant a game starts and the
-latch engages. Spend motion and accent color there and almost nowhere else.
+The throw marks the instant a game starts and the latch engages. Spend motion
+and accent color there and almost nowhere else.
 
 ## The mark
 
-An L (the frame) and a square (the block) that seats in the L's crook. The
-L stands for Latch and for the corner a thing fits into; the block is the
+An L (the frame) and a square (the block) that seats in the L's crook. The L
+stands for Latch and for the corner a thing fits into; the block shows the
 state.
 
-- **Idle:** the L alone; the crook is empty.
-- **Engaged:** the block is seated in the crook, one unit clear of the
-  frame, in the accent.
-- **Attention:** a dimension failed or the config is broken. The block sits
-  in the crook in the mark's attention red with its top-right corner
-  notched out (3 units), whether or not a game is running. The notch
-  carries the state without color. The tray has one attention state, and in the flyout and the
-  settings window the headline already says whether a game is engaged.
+- **Idle:** the L alone, with an empty crook.
+- **Engaged:** the block sits in the crook, one unit clear of the frame, in
+  the accent.
+- **Attention:** a dimension failed or the config has an error. The block sits
+  in the crook in the mark's attention red with its top-right corner notched
+  out (3 units), whether or not a game runs. The notch carries the state
+  without color. The tray has one attention state, and in the flyout and the
+  settings window the headline already names the engaged game.
 
-On the 16-unit grid: stem x 2 to 6, foot y 10 to 14, both reaching 14;
-block x 7 to 14, y 2 to 9; the attention notch takes x 11 to 14, y 2 to 5,
-with square edges. Outer corners round at 0.75 units, the inner
-corner does not. It must read at 16 px on light and dark taskbars. Draw it
-on a pixel grid, not as an illustration. The SVG source is
-`assets/latch.svg`; the tray renders state variants from `src/win/icon.rs`
-at the exact pixel size.
+On the 16-unit grid: stem x 2 to 6, foot y 10 to 14, both reaching 14; block x
+7 to 14, y 2 to 9; the attention notch takes x 11 to 14, y 2 to 5, with square
+edges. Outer corners round at 0.75 units, the inner corner does not. It must
+read at 16 px on light and dark taskbars. Draw it on a pixel grid, not as an
+illustration. `assets/latch.svg` holds the SVG source; the tray renders state
+variants from `src/win/icon.rs` at the exact pixel size.
 
 ## Color
 
@@ -55,7 +53,7 @@ Neutrals carry everything. Hue appears only as state.
 | Attention, the mark's block | `#D93A2B` | `#7A1A10` |
 
 Brass means "engaged". Do not use it for links, buttons or decoration. Focus
-rings are 1 px secondary text, like smolcast. Secondary text keeps at least
+rings use 1 px of secondary text, like smolcast. Secondary text keeps at least
 4.5:1 on its background.
 
 ## Type
@@ -63,7 +61,7 @@ rings are 1 px secondary text, like smolcast. Secondary text keeps at least
 - App: Segoe UI Variable (system), falling back to Segoe UI. Executable names
   and file paths in Cascadia Mono, falling back to Consolas.
 - Sizes (app): title 20, section 14 semibold, body 14, secondary 12.
-- Sentence case everywhere. Labels are the body face, never tracked caps.
+- Sentence case everywhere. Labels use the body face, never tracked caps.
 
 ## Icons
 
@@ -72,26 +70,26 @@ the settings rail, and the buttons in settings and setup. Three do not:
 
 - **Cancel and Close:** the window's own X already says it.
 - **Start with Windows in the tray menu:** Windows draws an icon in the check
-  mark's place, and the check says whether it is on.
-- **"Running now" rows at rest:** one plus per row is noise, so it shows on
+  mark's place, and the check already shows on or off.
+- **"Running now" rows at rest:** one plus per row adds noise, so it shows on
   hover and on keyboard focus.
 
 Rules:
 
-- The font is Windows' own, Segoe Fluent Icons (Segoe MDL2 Assets on Windows
-  10). Latch ships no icon files, and never mixes in another set. The one
-  exception is an app's own icon, below.
-- One glyph, one meaning, on every surface. The list is `src/win/glyph.rs`;
-  add to it there, and check that both fonts have the glyph.
+- Use Windows' own font, Segoe Fluent Icons (Segoe MDL2 Assets on Windows 10).
+  Latch ships no icon files, and never mixes in another set. Apps' own icons,
+  below, make the one exception.
+- One glyph, one meaning, on every surface. `src/win/glyph.rs` lists them; add
+  to it there, and check that both fonts have the glyph.
 - Size follows the text. A full-height icon draws 1.4 times as tall as the
   capitals beside it: a 14 px em with 14 px labels, 13 px with the tray
   menu's 12 px. With secondary text (the "Saved" check) the ems match. The
   window buttons keep Windows' 10 px.
 - The plus fills less of its em than the rest, so it gets 16 px where they
   get 14.
-- Icons center in a 16 px cell, so labels line up. The gap is 6 px in buttons
-  and 12 px in rows.
-- An icon takes its label's ink, disabled included. Icons are never brass.
+- Icons center in a 16 px cell, so labels line up. Leave a gap of 6 px in
+  buttons and 12 px in rows.
+- An icon takes its label's ink, disabled included. No icon takes brass.
 - An action that flips shows what a click does, like its label: Pause, then
   Resume; the sun to turn HDR on, the small sun to turn it off.
 - Setting values have none: the options of a segmented control, dropdown
@@ -100,21 +98,21 @@ Rules:
 ### Apps' own icons
 
 A game shows its own icon, in full color, wherever Latch names it as a thing
-to pick or as the one running: the settings rail, "Running now", and the
+to pick or as the game that runs: the settings rail, "Running now", and the
 headline of the flyout and of the settings status bar. It identifies the game
-and is never a button or a state.
+and never acts as a button or a state.
 
 - 16 px, filling the cell the line icons center in: Windows' own small icon
-  size, and as tall as a line icon looks. It is read from the exe at the
-  display's exact pixel size, never scaled by the window.
-- The artwork is never recolored, outlined or rounded, and has no tile, except
-  when it would vanish: black on dark, or white on light. Then it sits on a
-  20 px tile in secondary text gray, 2 px past the icon on each side, corner
-  radius 4. An icon counts as vanishing when under a tenth of it reaches
-  1.5:1 contrast with the background, so red, green, orange and blue ones have none.
+  size, and as tall as a line icon looks. Latch reads it from the exe at the
+  display's exact pixel size, so the window never scales it.
+- Never recolor, outline or round the artwork, and give it no tile unless it
+  would vanish: black on dark, or white on light. Then it sits on a 20 px tile
+  in secondary text gray, 2 px past the icon on each side, corner radius 4. An
+  icon counts as vanishing when under a tenth of it reaches 1.5:1 contrast
+  with the background, so red, green, orange and blue ones have none.
 - Without one, the rail shows the controller and "Running now" the plain app
-  glyph. The headlines show nothing: the mark beside them is enough.
-- While it is being read its place stays empty, so nothing flashes or moves.
+  glyph. The headlines show nothing: the mark beside them says enough.
+- While Latch reads it, its place stays empty, so nothing flashes or moves.
 
 ## Space and shape
 
@@ -123,28 +121,28 @@ and is never a button or a state.
 - Radii: window 8, controls 6, chips and key caps 4.
 - Hairline dividers instead of boxes. No card inside a card.
 - In the settings rail only the games scroll. Add a game, Desktop and General
-  stay in view, and no row shrinks. While some games are out of view, a 2 px
-  line in the rail's margin shows where the list is.
+  stay in view, and no row shrinks. While some games sit out of view, a 2 px
+  line in the rail's margin shows the list's position.
 - Windows 11: Mica behind the settings window and flyout, real dark mode,
   follow the system theme.
 
 ## Motion
 
-- The throw: the block drops into the crook from 2 units up and to the
-  right, fading in, over 180 ms, `cubic-bezier(0.2, 0, 0, 1)`. Release lifts
-  it back out over 150 ms, same curve: the exit is the faster of the two
-  (Emil Kowalski's rule).
-- Arrivals: the flyout fades in and travels 6 px out of the taskbar edge
-  over 160 ms, `cubic-bezier(0.23, 1, 0.32, 1)`. Closing is instant.
+- The throw: the block drops into the crook from 2 units up and to the right,
+  fading in, over 180 ms, `cubic-bezier(0.2, 0, 0, 1)`. Release lifts it back
+  out over 150 ms, same curve: exits run faster than entrances (Emil
+  Kowalski's rule).
+- Arrivals: the flyout fades in and travels 6 px out of the taskbar edge over
+  160 ms, `cubic-bezier(0.23, 1, 0.32, 1)`. Closing takes no time.
 - Switches: the knob slides on a critically damped spring (0.15 s response,
   about 150 ms, no bounce), only when the user flips it. Held, the knob
   follows the pointer 1:1 and widens 4 px; released, it springs to the
   nearer side.
 - Segmented controls: the selection fill slides to the clicked option on
   the switch's spring. Keys move it at once.
-- Setup: page content arrives in up to three parts, 240 ms each, 70 ms
-  apart, rising 8 px. It is seen once, so it can take longer than settings.
-  The last page drops the block in (install) or lifts it out (uninstall).
+- Setup: page content arrives in up to three parts, 240 ms each, 70 ms apart,
+  rising 8 px. People see it once, so it can take longer than settings. The
+  last page drops the block in (install) or lifts it out (uninstall).
 - Grace notes in settings: a new or moved game's row slides in 6 px over
   200 ms; "Saved" fades in fast and out slowly; Remove's confirm window
   drains linearly along the button.
@@ -154,6 +152,12 @@ and is never a button or a state.
 
 ## Words
 
-Follow the unslop rules (`cursor/plugins` pstack/skills/unslop): plain words,
+Write in E-Prime: no form of "to be" (is, are, was, were, be, been, being, am,
+or a contraction of one). Say who or what acts instead: "Latch found no
+SteelSeries GG on this PC", not "SteelSeries GG is not installed". This covers
+the app, setup, the log, `--help`, the website, the README and these docs.
+Quotes keep their speaker's words.
+
+Follow Evan's unslop rules (`Archetypically/skills`) too: plain words,
 sentence case, no em dashes, no hype. Name the mechanism: "Turns HDR on when
 Overwatch starts", not "Elevate your gaming".

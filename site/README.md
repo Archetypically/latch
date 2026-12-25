@@ -1,7 +1,7 @@
 # latch.evanlee.engineer
 
 The Latch website: one static page in `public/`, served by Cloudflare Pages.
-There is no build step. What is in `public/` is what ships.
+It has no build step: `public/` ships as it stands.
 
 ## Preview locally
 
@@ -30,7 +30,7 @@ npm run format   # prettier --write
 
 Hallmark's `sloplint.mjs` reads the root-relative stylesheet links
 (`/styles.css`) as missing and then reports no focus or active styles. Run it
-on a copy whose `href`s are relative:
+on a copy with relative `href`s:
 
 ```sh
 rm -rf /tmp/site && cp -r public /tmp/site
@@ -42,7 +42,7 @@ node <hallmark>/scripts/sloplint.mjs /tmp/site --genre modern-minimal --scope pa
 
 Do not point `latch.evanlee.engineer` at the site until the first GitHub
 release exists: the Download links go to `releases/latest`, which 404s until
-`develop` merges to `main` and a release is cut.
+`develop` merges to `main` and the workflow publishes a release.
 
 Two ways; pick one.
 
@@ -65,7 +65,7 @@ Two ways; pick one.
 
 ## Files
 
-| File | What it is |
+| File | What it holds |
 | --- | --- |
 | `public/index.html` | The page. |
 | `public/tokens.css` | Colours, type, space and motion from `docs/DESIGN.md`. Change DESIGN.md first. |

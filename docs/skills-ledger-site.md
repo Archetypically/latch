@@ -2,9 +2,9 @@
 
 The website polish pass, Friday, December 18, 2026, on `wip/polish-site`. Each
 section covers one skill folder. "Translated" means a web rule turned into
-something else. On the site, which is itself web, that is almost always N/A.
-File refs are under `site/public/`. No browser was available, so nothing here
-was rendered.
+something else. The site already runs on the web, so that almost always reads
+N/A. File refs sit under `site/public/`. I had no browser, so I rendered
+nothing here.
 
 ## Hallmark
 
@@ -14,20 +14,20 @@ was rendered.
   - The finish review found two issues, both fixed:
     - The copy button changed width with its label. Its labels now share one cell (`index.html`, `styles.css`).
     - The config paragraph said a broken edit keeps the config. It now says Latch keeps it.
-  - Microinteractions: the copy confirmation lasts 2.5s and is announced (`app.js`).
+  - Microinteractions: the copy confirmation lasts 2.5s, and screen readers announce it (`app.js`).
   - Dark mode: the browser bar colour now follows a saved theme (`app.js`).
   - Kept the page at 450 visible words by dropping "Windows only" from the FAQ.
 - **Translated:** N/A.
 - **Not followed:**
-  - Render-tier checks (folds, screenshots). There is no browser here, so the stamp says so.
-  - Sloplint reports false FAILs when it runs on `public/` directly, because it can't resolve `/styles.css`. The workaround is in the README.
+  - Render-tier checks (folds, screenshots). I had no browser here, and the stamp says so.
+  - Sloplint reports false FAILs when it runs on `public/` directly, because it can't resolve `/styles.css`. The README has a workaround.
 
 ## Emil Kowalski
 
 ### emil-design-eng
 
 - **Applied:**
-  - Hover is gated behind `(hover: hover) and (pointer: fine)` (`styles.css`).
+  - Hover styles sit behind `(hover: hover) and (pointer: fine)` (`styles.css`).
   - One press scale for every button.
   - Theme switches no longer animate colours element by element (`app.js`).
 - **Translated:** N/A.
@@ -41,7 +41,7 @@ was rendered.
 
 ### interrupt-ui
 
-- **Applied:** None needed. The throw, the labels and the switch all use transitions, so they retarget mid-flight. The keeper's 120ms `seat` keyframe is too short to need interrupting.
+- **Applied:** None needed. The throw, the labels and the switch all use transitions, so they retarget mid-flight. The keeper's 120ms `seat` keyframe ends too soon to need interrupting.
 - **Translated:** N/A.
 - **Not followed:** None.
 
@@ -49,7 +49,7 @@ was rendered.
 
 - **Applied:** Rewrote reduced motion (see motion below).
 - **Translated:** N/A.
-- **Not followed:** Blur to mask the label crossfade. DESIGN.md's motion has no blur, and at 120ms and 4px any double exposure is brief.
+- **Not followed:** Blur to mask the label crossfade. DESIGN.md's motion has no blur, and at 120ms and 4px any double exposure passes quickly.
 
 ### animate
 
@@ -71,7 +71,7 @@ was rendered.
 
 ### remove-animations
 
-- **Applied:** Theme switches now apply without any transition (`app.js`). No scroll reveals were added.
+- **Applied:** Theme switches now apply without any transition (`app.js`). I added no scroll reveals.
 - **Translated:** N/A.
 - **Not followed:** None.
 
@@ -86,7 +86,7 @@ was rendered.
 
 ### break-ui
 
-- **Applied:** Checked the 320px width by arithmetic. The `#how` table needs about 313px but has 280px. Under 40rem its headings now wrap and its cells close up (`styles.css`). This is a lead, not verified.
+- **Applied:** Checked the 320px width by arithmetic. The `#how` table needs about 313px but has 280px. Under 40rem its headings now wrap and its cells close up (`styles.css`). I have not verified this.
 - **Translated:** N/A.
 - **Not followed:** None.
 
@@ -106,7 +106,7 @@ was rendered.
 
 - **Applied:** None.
 - **Translated:** N/A.
-- **Not followed:** A crossfade on theme change, to avoid an abrupt brightness jump. An instant switch is what a user who presses the toggle expects, and a view transition adds code for little gain.
+- **Not followed:** A crossfade on theme change, to avoid an abrupt brightness jump. A user who presses the toggle expects an instant switch, and a view transition adds code for little gain.
 
 ### mobile-native
 
@@ -120,7 +120,7 @@ was rendered.
 
 ### animation-vocabulary, ask-emil, learn-taste, ui-research, pick-ui-library, prototype
 
-N/A for all six. Each is a reference or a workflow skill with no rule to audit against.
+N/A for all six. Each holds a reference or a workflow, with no rule to audit against.
 
 ### animate-expo, ask-sonner, write-swift
 
@@ -135,10 +135,10 @@ Read in full, and used through the skills above.
 ### better-accessibility
 
 - **Applied:**
-  - Reduced motion is gentler, not zero: the bolt, the switch knob, the label slide, the keeper seat and the press scale are gone, and the fades stay.
+  - Reduced motion drops the movement of the bolt, the switch knob, the label slide, the keeper seat and the press scale, and keeps the fades.
   - Forced-colours styles for the switch (`styles.css`).
-  - The config `<pre>` is a named `role="region"`, because `aria-label` on a plain `pre` is unreliable (`index.html`).
-  - Copy results are announced (`app.js`).
+  - The config `<pre>` has a named `role="region"`, because screen readers treat `aria-label` on a plain `pre` unreliably (`index.html`).
+  - Screen readers announce copy results (`app.js`).
   - 44px touch targets.
 - **Translated:** N/A.
 - **Not followed:** None.
@@ -165,18 +165,18 @@ Read in full, and used through the skills above.
 
 - **Applied:** The 320px table fix (see break-ui above).
 - **Translated:** N/A.
-- **Not followed:** The section links hide under 40rem. The page is one short scroll, so a menu would be a new design. Your call.
+- **Not followed:** The section links hide under 40rem. The page takes one short scroll, so a menu would need a new design. Your call.
 
 ### better-typography
 
-- **Applied:** Added `-moz-osx-font-smoothing` beside the WebKit property. `font-synthesis: none` on body; every font in the stack ships a bold and the page sets no italics, so nothing is lost.
+- **Applied:** Added `-moz-osx-font-smoothing` beside the WebKit property. `font-synthesis: none` on body; every font in the stack ships a bold and the page sets no italics, so it loses nothing.
 - **Translated:** N/A.
 - **Not followed:**
   - Its curly quotes win over unslop's straight quotes in rendered text.
 
 ### better-colors
 
-- **Applied:** Measured every text and background pair the page uses, in both themes. Each passes AA; the lowest is light brass on paper at 4.65:1. One token pair fails and the page never draws it: light brass on brass-fill is 4.16:1 over paper-2 (3.90:1 over paper), so the light chip sets its text in ink through `--color-chip-text`.
+- **Applied:** Measured every text and background pair the page uses, in both themes. Each passes AA; light brass on paper scores lowest at 4.65:1. One token pair fails and the page never draws it: light brass on brass-fill gets 4.16:1 over paper-2 (3.90:1 over paper), so the light chip sets its text in ink through `--color-chip-text`.
 - **Translated:** N/A.
 - **Not followed:** None.
 
@@ -188,15 +188,15 @@ Read in full, and used through the skills above.
 
 ### interface-review
 
-- **Applied:** Reviewed my own diff against its removed-signals list. The blanket reduced-motion rule was replaced with a narrower one, not removed.
+- **Applied:** Reviewed my own diff against its removed-signals list. A narrower rule replaced the blanket reduced-motion rule.
 - **Translated:** N/A.
 - **Not followed:** None.
 
 ### viewport-audit
 
-- **Applied:** Followed `no-browser.md`. The table is the only width lead.
+- **Applied:** Followed `no-browser.md`. Only the table might overflow.
 - **Translated:** N/A.
-- **Not followed:** Screenshots. There is no browser.
+- **Not followed:** Screenshots. I had no browser.
 
 ### break, state-machine, variant, explain-interface, build-design, upskill, afk
 

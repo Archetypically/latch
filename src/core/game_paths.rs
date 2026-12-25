@@ -24,7 +24,7 @@ impl GamePaths {
             .ok()
             .and_then(|text| {
                 toml::from_str(&text)
-                    .map_err(|e| log::warn!("{} is not readable: {e}", file.display()))
+                    .map_err(|e| log::warn!("could not read {}: {e}", file.display()))
                     .ok()
             })
             .unwrap_or_default();

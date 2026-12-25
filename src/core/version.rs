@@ -40,7 +40,7 @@ impl FromStr for Version {
                 .next()
                 .ok_or_else(|| format!("{s}: missing {name}"))?
                 .parse()
-                .map_err(|_| format!("{s}: {name} is not a number"))
+                .map_err(|_| format!("{s}: {name} should hold a number"))
         };
         let version = Self {
             major: next("major")?,

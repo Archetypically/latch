@@ -142,7 +142,7 @@ impl Dimension for Hdr {
         for (key, remembered) in prior {
             if !targets.iter().any(|t| t.key == *key) {
                 log::debug!(
-                    "HDR: {} is no longer connected; not restoring it",
+                    "HDR: {} no longer connected; not restoring it",
                     remembered.name
                 );
             }
@@ -218,7 +218,7 @@ fn select<'a>(
         .collect();
     if named.is_empty() {
         return Err(DimensionError::new(format!(
-            "No connected display is named \"{wanted}\"."
+            "No connected display has the name \"{wanted}\"."
         )));
     }
     let capable: Vec<&ffi::Target> = named.into_iter().filter(|t| t.hdr_supported).collect();
@@ -250,7 +250,7 @@ fn present<'a>(
 /// skipped, not failed.
 fn set_verified(target: &ffi::Target, want: bool) -> Result<(), DimensionError> {
     if target.hdr_enabled == want {
-        log::debug!("HDR: {} is already {}", target.name, on_off(want));
+        log::debug!("HDR: {} already {}", target.name, on_off(want));
         return Ok(());
     }
     if write(target, want)? == ffi::WriteOutcome::NotSupported {

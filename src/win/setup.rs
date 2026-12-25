@@ -253,7 +253,7 @@ pub fn unusable_dir(dir: &str) -> Option<&'static str> {
         .into_iter()
         .flatten()
         .any(|folder| setup::within(dir, &folder.to_string_lossy()))
-        .then_some("That is where Latch keeps its settings and log. Pick another folder.")
+        .then_some("Latch keeps its settings and log in that folder. Pick another one.")
 }
 
 /// Whether this exe is the installed copy: `latch.exe` in the folder the
@@ -278,7 +278,7 @@ pub fn is_installed_copy() -> bool {
 /// [`remove_self_after_exit`].
 pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<Option<PathBuf>, String> {
     if !is_installed_copy() {
-        return Err("This copy of Latch is not the installed one.".to_owned());
+        return Err("This copy of Latch runs without an install.".to_owned());
     }
     let exe = std::env::current_exe().map_err(|e| format!("Latch could not find itself: {e}"))?;
     let dir = exe.parent().map_or_else(PathBuf::new, Path::to_owned);

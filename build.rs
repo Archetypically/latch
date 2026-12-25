@@ -22,5 +22,5 @@ fn main() {
     fs::write(&rc, format!("1 ICON \"{icon}\"\n")).expect("could not write latch.rc");
     embed_resource::compile(&rc, embed_resource::NONE)
         .manifest_required()
-        .expect("could not embed the app icon (is the Windows SDK's rc.exe installed?)");
+        .expect("could not embed the app icon (does this PC have the Windows SDK's rc.exe?)");
 }

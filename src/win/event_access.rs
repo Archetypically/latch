@@ -235,7 +235,7 @@ pub fn run_step(step: AccessStep) -> Outcome {
         ),
         Ok(EXIT_PARTIAL) => Outcome::Failed(
             "Latch removed what it could, but its rule on the Kernel-Process provider or \
-             your Performance Log Users membership is still there."
+             your Performance Log Users membership remains."
                 .to_owned(),
         ),
         _ => Outcome::Failed(format!("The admin step failed (code {code}).")),

@@ -221,7 +221,7 @@ pub fn check_and_install(report: &dyn Fn(UpdateStatus), may_install: &dyn Fn() -
         Err(e) => return fail(report, e),
     };
     let Some(version) = newer_version(&release, &current) else {
-        log::info!("update: {current} is up to date");
+        log::info!("update: {current} matches the newest release");
         report(UpdateStatus::UpToDate);
         return Outcome::Done;
     };
@@ -229,12 +229,12 @@ pub fn check_and_install(report: &dyn Fn(UpdateStatus), may_install: &dyn Fn() -
     if failed_version().as_deref() == Some(version_text.as_str()) {
         log::warn!("update: skipping {version_text}, which failed to start before");
         report(UpdateStatus::Failed(format!(
-            "Latch {version_text} did not start last time, so Latch is staying on {current}."
+            "Latch {version_text} did not start last time, so Latch stays on {current}."
         )));
         return Outcome::Done;
     }
     let defer = || {
-        log::info!("update: {version_text} waits until no game is engaged");
+        log::info!("update: {version_text} waits until no game holds the latch");
         report(UpdateStatus::Deferred {
             version: version_text.clone(),
         });
@@ -335,7 +335,7 @@ fn download_and_verify(
         .ok_or_else(|| format!("Release {version} has no {ASSET_NAME} to download."))?;
     if asset.size > MAX_DOWNLOAD {
         return Err(format!(
-            "The download for {version} is too large to be Latch."
+            "The download for {version} exceeds Latch's size limit."
         ));
     }
 
@@ -465,7 +465,7 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
         }
         return Err(format!("Latch could not put the new version in place: {e}"));
     }
-    log::info!("update: {to} is in place; starting it");
+    log::info!("update: put {to} in place; starting it");
 
     let started = Command::new(&exe_path)
         .arg(RESTARTED_FLAG)
@@ -492,7 +492,7 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
     let _ = fs::remove_file(launched_marker(to));
 
     if launched {
-        log::info!("update: {to} is running; exiting {from}");
+        log::info!("update: {to} runs; exiting {from}");
         return Ok(());
     }
 
@@ -545,7 +545,7 @@ fn wait_for_launch(child: &mut Child, version: &str) -> bool {
 /// aside first (renaming works even if it is still locked) and deleted later.
 fn restore_old(pending: &Pending) -> Result<(), String> {
     if !pending.old_path.exists() {
-        return Err(format!("{} is missing", pending.old_path.display()));
+        return Err(format!("could not find {}", pending.old_path.display()));
     }
     let failed = pending.exe_path.with_file_name(FAILED_EXE);
     let _ = fs::remove_file(&failed);

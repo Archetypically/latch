@@ -91,9 +91,7 @@
         copy.dataset.state = state;
         if (copyStatus) {
           copyStatus.textContent =
-            state === "done"
-              ? "Config copied"
-              : "Copy failed. The config is selected; press Ctrl+C to copy it.";
+            state === "done" ? "Config copied" : "Copy failed. Press Ctrl+C to copy the selected config.";
         }
         clearTimeout(timer);
         timer = setTimeout(() => {

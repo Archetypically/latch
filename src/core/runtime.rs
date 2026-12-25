@@ -80,7 +80,7 @@ impl ConfigStore {
         match parsed {
             Ok(config) => {
                 if self.error.take().is_some() {
-                    log::info!("config is valid again");
+                    log::info!("config parses again");
                 }
                 if config == self.good {
                     return false;

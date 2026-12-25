@@ -169,7 +169,7 @@ impl Client {
     fn resolve(&self) -> Result<String, DimensionError> {
         let gg = read_gg_address()?;
         if !is_loopback_authority(&gg) {
-            log::warn!("Sonar: GG's address {gg} is not loopback; refusing it");
+            log::warn!("Sonar: refusing GG's address {gg}, which leaves this computer");
             return Err(DimensionError::new(
                 "GG gave an address outside this computer, so Latch will not use it.",
             ));
@@ -179,7 +179,9 @@ impl Client {
             get_json(&self.agent, &format!("https://{gg}"), routes::SUB_APPS).map_err(|error| {
                 log::debug!("Sonar: GG /subApps at {gg} failed: {error:?}");
                 match error {
-                    CallError::Unreachable => DimensionError::new("SteelSeries GG is not running."),
+                    CallError::Unreachable => {
+                        DimensionError::new("SteelSeries GG has not started.")
+                    }
                     CallError::Status(_) | CallError::Garbled => {
                         DimensionError::new("SteelSeries GG did not answer as expected.")
                     }
@@ -197,7 +199,7 @@ impl Client {
             sonar.is_running
         );
         if sonar.is_enabled == Some(false) {
-            return Err(DimensionError::new("Sonar is turned off in GG."));
+            return Err(DimensionError::new("GG has Sonar turned off."));
         }
         let address = sonar
             .metadata
@@ -205,7 +207,7 @@ impl Client {
             .filter(|_| sonar.is_ready != Some(false) && sonar.is_running != Some(false))
             .map(|a| a.trim_end_matches('/').to_owned())
             .filter(|a| !a.is_empty())
-            .ok_or_else(|| DimensionError::new("Sonar is not running in GG yet."))?;
+            .ok_or_else(|| DimensionError::new("GG has not started Sonar yet."))?;
         let base = if address.contains("://") {
             address
         } else {
@@ -214,7 +216,9 @@ impl Client {
 
         let authority = base.strip_prefix("http://");
         if !authority.is_some_and(is_loopback_authority) {
-            log::warn!("Sonar: web server address {base} is not plain-HTTP loopback; refusing it");
+            log::warn!(
+                "Sonar: refusing web server address {base}, which needs plain HTTP on this computer"
+            );
             return Err(DimensionError::new(
                 "GG gave a Sonar address outside this computer, so Latch will not use it.",
             ));
@@ -282,14 +286,14 @@ fn read_gg_address() -> Result<String, DimensionError> {
     let text = std::fs::read_to_string(&path).map_err(|error| {
         log::debug!("Sonar: cannot read {}: {error}", path.display());
         if error.kind() == std::io::ErrorKind::NotFound {
-            DimensionError::new("SteelSeries GG is not installed.")
+            DimensionError::new("Latch found no SteelSeries GG on this PC.")
         } else {
             DimensionError::new("Latch could not read SteelSeries GG's settings.")
         }
     })?;
     let props: CoreProps = serde_json::from_str(&text).map_err(|error| {
         log::warn!(
-            "Sonar: {} is not the JSON Latch expects: {error}",
+            "Sonar: {} does not hold the JSON Latch expects: {error}",
             path.display()
         );
         DimensionError::new("Latch could not read SteelSeries GG's settings.")
@@ -298,7 +302,7 @@ fn read_gg_address() -> Result<String, DimensionError> {
         .gg_encrypted_address
         .map(|a| a.trim().to_owned())
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| DimensionError::new("SteelSeries GG is not running."))
+        .ok_or_else(|| DimensionError::new("SteelSeries GG has not started."))
 }
 
 /// True only for a bare loopback `host[:port]`: `127.0.0.1:6327` (any of

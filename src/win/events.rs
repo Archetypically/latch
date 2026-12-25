@@ -195,7 +195,7 @@ impl Detector for WinDetector {
         match (&self.events, &self.fallback) {
             (Some(source), _) if source.is_up() => Detection::Events,
             (Some(_), _) => Detection::Fallback(Fallback::Unavailable(
-                "Latch lost the Windows event session and is reconnecting.".to_owned(),
+                "Latch lost the Windows event session and keeps trying to reconnect.".to_owned(),
             )),
             (None, Some(fallback)) => Detection::Fallback(fallback.clone()),
             (None, None) => Detection::Polling,
@@ -224,7 +224,7 @@ enum StartError {
 impl StartError {
     fn from_status(status: WIN32_ERROR, call: &'static str) -> Self {
         if status == ERROR_ACCESS_DENIED {
-            log::warn!("events: {call} was denied");
+            log::warn!("events: Windows denied {call}");
             Self::AccessDenied(call)
         } else if status == ERROR_NO_SYSTEM_RESOURCES {
             Self::Other("Windows has no free event sessions right now.".to_owned())
@@ -245,10 +245,10 @@ impl StartError {
                 Access::Missing => Fallback::NeedsAccess,
                 Access::NextSignIn => Fallback::SignOutPending,
                 Access::Ready => Fallback::Unavailable(format!(
-                    "Windows refused {call} although your account is in Performance Log Users."
+                    "Windows refused {call} although your account belongs to Performance Log Users."
                 )),
             },
-            Self::Stopping => Fallback::Unavailable("Latch is stopping.".to_owned()),
+            Self::Stopping => Fallback::Unavailable("Latch has begun to quit.".to_owned()),
             Self::Other(message) => Fallback::Unavailable(message.clone()),
         }
     }
@@ -754,7 +754,7 @@ fn consume(shared: &Arc<Shared>, first: PROCESSTRACE_HANDLE) {
         }
         drop(state);
         log::warn!(
-            "events: the session ended ({}); polling until it is back",
+            "events: the session ended ({}); polling until it returns",
             status.0
         );
         (shared.waker)();
@@ -908,7 +908,7 @@ fn open_game(pid: u32, created: Option<u64>) -> Opened {
         if let (Some(expected), Some(actual)) = (created, opened.created)
             && expected != actual
         {
-            log::debug!("events: pid {pid} was reused before Latch opened it");
+            log::debug!("events: Windows reused pid {pid} before Latch opened it");
             opened.created = None;
             return opened;
         }

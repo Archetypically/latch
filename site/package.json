@@ -1,7 +1,7 @@
 {
   "name": "latch-website",
   "private": true,
-  "description": "Latch's one-page site, deployed to Cloudflare Pages from public/. Dev tooling only; nothing here builds the site.",
+  "description": "Latch's one-page site, deployed to Cloudflare Pages from public/. Dev tooling only; the site has no build step.",
   "type": "module",
   "license": "MIT OR Apache-2.0",
   "scripts": {
