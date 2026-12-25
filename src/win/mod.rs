@@ -13,5 +13,6 @@ pub mod paths;
 pub mod process;
 pub mod setup;
 pub mod sonar;
+pub mod stores;
 pub mod tray;
 pub mod update;
