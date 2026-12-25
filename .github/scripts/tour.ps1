@@ -125,7 +125,7 @@ foreach ($mode in 'light', 'dark') {
     Keys '^a'; Keys 'bg3'; WinShot "$mode-08-unsure" $h
     Keys '{ENTER}'; WinShot "$mode-09-choose" $h
     Keys '{ESC}'; WinShot "$mode-10-choose-escaped" $h
-    Keys '{ENTER}'; Keys '{DOWN}'; WinShot "$mode-11-choose-second" $h
+    Keys '{ENTER}'; Start-Sleep 1; Keys '{DOWN}'; WinShot "$mode-11-choose-second" $h
     Keys '{ENTER}'; Start-Sleep 1; WinShot "$mode-12-added-unsure" $h; Write-Host "after unsure: $(Exes)"
     ClickIn $h 90 174; Start-Sleep 1; Keys 'elden{ENTER}'; Start-Sleep 1; WinShot "$mode-13-added-sure" $h; Write-Host "after sure: $(Exes)"
     # By pointer: hover, click a row; escape twice; a click reopens.
@@ -141,7 +141,7 @@ foreach ($mode in 'light', 'dark') {
     Set-Content $cfg $one; Start-Sleep 2; Start-Process "$start/latch.exe"; $h = Win
     ClickIn $h 90 (122 + 36 + 17 + 38); Start-Sleep 1; WinShot "$mode-20-general" $h
     ClickIn $h 90 (122 + 36 + 17 + 38 + 38); Start-Sleep 1; WinShot "$mode-21-about" $h
-    ClickIn $h 90 122; Start-Sleep 1; Keys 'baldur{ENTER}{UP}{DOWN}{DOWN}{DOWN}{ENTER}'; Start-Sleep 2; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds; Shot "$mode-22-browse-folder" 0 0 $sc.Width $sc.Height; Keys '{ESC}'; Start-Sleep 1; WinShot "$mode-23-browse-cancelled" $h
+    ClickIn $h 90 122; Start-Sleep 1; Keys 'baldur{ENTER}'; Start-Sleep 1; Keys '{UP}{DOWN}{DOWN}{DOWN}{ENTER}'; Start-Sleep 2; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds; Shot "$mode-22-browse-folder" 0 0 $sc.Width $sc.Height; Keys '{ESC}'; Start-Sleep 1; WinShot "$mode-23-browse-cancelled" $h
     Set-Content $cfg "[general]`ntoasts = maybe"; Start-Sleep 2; ClickIn $h 420 300; Start-Sleep 1; WinShot "$mode-24-broken-config" $h
     Set-Content $cfg "[general]`ncheck_updates = false`n"; Start-Sleep 2; [Desk]::Close($h); Start-Sleep 1; Start-Process "$start/latch.exe"; $h = Win; Start-Sleep 1; WinShot "$mode-25-no-games" $h
     $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 5; $p.Refresh(); Write-Host "$mode list open, idle: $($p.TotalProcessorTime.TotalMilliseconds - $c) ms CPU in 5 s"
