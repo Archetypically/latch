@@ -46,21 +46,19 @@ impl AppIcons {
         }
     }
 
+    /// Remember where a game's exe is. An icon that was missing there is
+    /// looked for again: the drive may be back.
     pub fn learn(cx: &mut App, key: &str, path: &Path) {
-        cx.global_mut::<Self>().paths.learn(key, path);
+        let icons = cx.global_mut::<Self>();
+        icons.paths.learn(key, path);
+        icons
+            .icons
+            .get_mut()
+            .retain(|(exe, _), icon| exe != path || !matches!(icon, AppIcon::Missing));
     }
 
     pub fn forget(cx: &mut App, key: &str) {
         cx.global_mut::<Self>().paths.forget(key);
-    }
-
-    /// Look again for icons that were missing: a drive may be back. Windows
-    /// call this as they open.
-    pub fn retry_missing(cx: &App) {
-        cx.global::<Self>()
-            .icons
-            .borrow_mut()
-            .retain(|_, icon| !matches!(icon, AppIcon::Missing));
     }
 
     /// The icon of the game with this key.

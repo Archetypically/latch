@@ -152,7 +152,8 @@ foreach ($mode in 'light', 'dark', 'dark150') {
     Set-ItemProperty $theme AppsUseLightTheme $light -Type DWord; Set-ItemProperty $theme SystemUsesLightTheme $light -Type DWord
     if ($mode -eq 'dark150') { Write-Host "resolution $([Dpi]::Resolution(1920, 1080))"; Start-Sleep 2; Write-Host "scale $([Dpi]::Scale(2))"; Start-Sleep 3 }
     $k = 1; if ($mode -eq 'dark150') { $k = 1.5 }
-    Set-Content "$env:APPDATA\Latch\config.toml" $configText
+    $text = $configText; if ($mode -eq 'dark150') { $text = $text.Replace('exe = "Overwatch.exe"', "exe = `"Overwatch.exe`"`nname = `"A game with a very long name: the special edition`"") }
+    Set-Content "$env:APPDATA\Latch\config.toml" $text
     Remove-Item "$env:LOCALAPPDATA\Latch\game-paths.toml" -ErrorAction SilentlyContinue
     $p = Start-Process "$start/latch.exe" -PassThru; Start-Sleep 3
     Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object { Set-ItemProperty -LiteralPath $_.PSPath -Name IsPromoted -Value 1 -Type DWord }

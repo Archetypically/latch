@@ -4,14 +4,13 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, GetDIBits,
-    HBITMAP,
+    CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, GetDIBits, HBITMAP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW,
 };
 
-use super::glyph::OwnedBitmap;
+use super::glyph::{OwnedBitmap, bgra_info};
 
 /// The first icon in the exe at `path`, the one Explorer shows, `size` pixels
 /// square: BGRA, straight alpha. `None` if the file is gone, has no icon, or
@@ -67,18 +66,7 @@ pub fn load(path: &Path, size: u32) -> Option<Vec<u8>> {
 /// The pixels of a bitmap `edge` square, top row first, as 32-bit BGRA.
 fn read(bitmap: HBITMAP, edge: i32) -> Option<Vec<u8>> {
     let rows = u32::try_from(edge).ok()?;
-    let mut info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: u32::try_from(size_of::<BITMAPINFOHEADER>()).ok()?,
-            biWidth: edge,
-            biHeight: -edge,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut info = bgra_info(edge);
     let mut pixels = vec![0_u8; (rows as usize).pow(2) * 4];
     // SAFETY: the bitmap is in no DC, `info` asks for `edge` 32-bit rows, and
     // `pixels` holds exactly that many bytes.

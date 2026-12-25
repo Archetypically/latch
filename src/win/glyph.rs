@@ -77,13 +77,11 @@ impl Drop for OwnedBitmap {
     }
 }
 
-/// A zeroed 32-bit top-down bitmap, `size` square, and its pixels: `size *
-/// size * 4` bytes in BGRA order, valid while the bitmap lives.
-pub fn dib(size: u32) -> Option<(OwnedBitmap, *mut c_void)> {
-    let edge = i32::try_from(size).ok()?;
-    let info = BITMAPINFO {
+/// Describes a 32-bit bitmap `edge` square: BGRA, top row first.
+pub fn bgra_info(edge: i32) -> BITMAPINFO {
+    BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
-            biSize: u32::try_from(size_of::<BITMAPINFOHEADER>()).ok()?,
+            biSize: u32::try_from(size_of::<BITMAPINFOHEADER>()).expect("a 40-byte struct"),
             biWidth: edge,
             // Negative height: rows run top to bottom.
             biHeight: -edge,
@@ -93,7 +91,13 @@ pub fn dib(size: u32) -> Option<(OwnedBitmap, *mut c_void)> {
             ..Default::default()
         },
         ..Default::default()
-    };
+    }
+}
+
+/// A zeroed 32-bit top-down bitmap, `size` square, and its pixels: `size *
+/// size * 4` bytes in BGRA order, valid while the bitmap lives.
+pub fn dib(size: u32) -> Option<(OwnedBitmap, *mut c_void)> {
+    let info = bgra_info(i32::try_from(size).ok()?);
     let mut bits: *mut c_void = std::ptr::null_mut();
     // SAFETY: `info` describes a valid 32-bit DIB and `bits` receives its
     // pixel pointer.

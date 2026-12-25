@@ -64,7 +64,6 @@ pub fn open_at_general(cx: &mut App) {
 }
 
 fn open_with(cx: &mut App, start: Option<Page>) {
-    AppIcons::retry_missing(cx);
     let mica = Live::get(cx).mica;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -311,6 +310,12 @@ fn normalize_exe(raw: &str) -> Result<String, String> {
     } else {
         Ok(format!("{name}.exe"))
     }
+}
+
+/// Where `exe` is, if `raw`, what someone typed for it, is a full path.
+fn typed_path(raw: &str, exe: &str) -> Option<PathBuf> {
+    let path = Path::new(raw.trim().trim_matches('"').trim());
+    path.is_absolute().then(|| path.with_file_name(exe))
 }
 
 /// Find `current` among `items` (after the first, "none" entry), adding it
@@ -746,6 +751,9 @@ impl SettingsView {
         }
         let stored = exe.clone();
         if self.save_game(Field::Exe, window, cx, |game| game.exe = stored) {
+            if let Some(path) = typed_path(text, &exe) {
+                AppIcons::learn(cx, &new_key, &path);
+            }
             self.page = Page::Game(new_key);
             self.exe_input
                 .update(cx, |input, cx| input.set_text(exe, cx));
@@ -789,14 +797,14 @@ impl SettingsView {
             Ok(exe) => exe,
             Err(message) => return self.set_problem(Field::Add, message, cx),
         };
+        let typed = typed_path(raw, &exe);
         let key = exe.to_lowercase();
         if self.game(&key).is_some() {
             return self.set_problem(Field::Add, format!("{exe} is already in the list."), cx);
         }
         if self.save(Field::Add, cx, |c| c.games.push(Game::new(exe))) {
-            let typed = Path::new(raw.trim().trim_matches('"'));
-            if let Some(path) = path.or_else(|| typed.is_absolute().then_some(typed)) {
-                AppIcons::learn(cx, &key, path);
+            if let Some(path) = path.map(Path::to_owned).or(typed) {
+                AppIcons::learn(cx, &key, &path);
             }
             self.add_input
                 .update(cx, |input, cx| input.set_text("", cx));

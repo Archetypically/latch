@@ -539,19 +539,23 @@ list, "Running now" and the flyout. DESIGN.md "Apps' own icons" has the look.
 - **Where the path comes from.** Latch notes the full path when a configured
   game runs, so your current games show the controller until each has run once
   with this version. Dropping the `.exe` or a shortcut on settings teaches it
-  at once, also for a game already in the list. Latch does not search the
-  disk, Steam or the registry for games.
+  at once, also for a game already in the list, and so does typing its full
+  path. That is also the way for a game whose anti-cheat hides its path from
+  Latch. Latch does not search the disk, Steam or the registry for games.
 - **Kept outside the config**, in `%LOCALAPPDATA%\Latch\game-paths.toml`. It is
   about this PC, and an older Latch refuses a config with a key it does not
   know. If you disagree: a `path` key per `[[game]]`.
-- **Only the path is kept, not the picture**, so a game's new icon shows after
-  an update, at any display scale. A moved or uninstalled game falls back to
-  the controller, and gets its icon back the next time it runs or is dropped
-  in. If you disagree: save the picture too, and an uninstalled game keeps it.
-- **Read when shown.** Opening settings or the flyout reads the icons it needs
-  on background threads and keeps them until Latch quits. Nothing is read
-  while Latch sits in the tray. An icon that was missing is tried again each
-  time a window opens.
+- **Only the path is kept, not the picture**, so the icon is right at any
+  display scale. A moved or uninstalled game falls back to the controller, and
+  gets its icon back the next time it runs or is dropped in. If you disagree:
+  save the picture too, and an uninstalled game keeps it.
+- **Read when shown.** The first time a window needs an icon, a background
+  thread reads it, and Latch keeps it until it quits. So a game's new icon, or
+  the fallback for one that is gone, shows after Latch restarts. Nothing is
+  read while Latch sits in the tray.
+- **Windows scales the icon** when the exe has none at the size needed. At
+  125% that means 20 px, which few exes carry, so some look a little soft
+  there. At 100%, 150% and 200% they were sharp.
 - **The settings status bar has it too**, as the issue lists: it names the
   engaged game as the flyout does.
 - **Not in the right-click tray menu or in toasts.** The menu names the game

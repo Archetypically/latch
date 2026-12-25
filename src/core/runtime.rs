@@ -30,8 +30,7 @@ pub trait Sink: Send {
     fn snapshot(&self, snapshot: &Snapshot);
     /// Called once per engage or release, when toasts are on.
     fn notice(&self, notice: Notice);
-    /// Called when a configured game runs from a path not seen since Latch
-    /// started.
+    /// Called when a configured game starts, with its exe's full path.
     fn game_seen(&self, key: &str, path: &Path);
 }
 
@@ -118,7 +117,7 @@ pub struct Runtime {
     config_dirty: bool,
     /// Pids seen before, so a compatibility restart only fires on first sight.
     seen: HashSet<u32>,
-    /// Where each game last ran from, to report only changes.
+    /// The running games' exes already reported to the sink.
     seen_at: HashMap<String, PathBuf>,
     first_poll: bool,
     restarted_at: HashMap<String, Instant>,
@@ -460,6 +459,10 @@ impl Runtime {
 
     /// Tell the sink where the running games' exes are.
     fn report_paths(&mut self, running: &[RunningGame]) {
+        // A game that ended is reported again at its next start: settings may
+        // have forgotten its path since.
+        self.seen_at
+            .retain(|key, _| running.iter().any(|game| game.key == *key));
         // Oldest first, so of two copies running at once the newest counts.
         let newest: HashMap<&String, &PathBuf> = running
             .iter()

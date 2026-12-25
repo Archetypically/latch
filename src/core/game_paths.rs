@@ -1,10 +1,10 @@
 //! Where each game's exe was last seen: `%LOCALAPPDATA%\Latch\game-paths.toml`.
 //!
 //! The config names a game by file name only, and Latch needs the file itself
-//! to show the game's icon. It learns the path when the game runs, or when
-//! its exe is dropped on settings. This is a cache about this PC, so it stays
-//! out of the config; deleting it costs nothing but the icons, until each
-//! game runs again.
+//! to show the game's icon. It learns the path when the game runs, or from
+//! settings, when the exe is dropped there, picked or typed with its folder.
+//! This is a cache about this PC, so it stays out of the config; deleting it
+//! costs nothing but the icons, until each game runs again.
 
 use std::collections::BTreeMap;
 use std::fs;

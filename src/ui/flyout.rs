@@ -55,7 +55,6 @@ fn estimated_height(snapshot: &Snapshot) -> Pixels {
 }
 
 pub fn open(cx: &mut App, anchor: Option<Anchor>) {
-    AppIcons::retry_missing(cx);
     let height = estimated_height(&Live::get(cx).snapshot);
     let (bounds, display_id, edge) = platform::flyout_bounds(anchor, FLYOUT_WIDTH, height, cx);
     let mica = Live::get(cx).mica;
@@ -210,13 +209,20 @@ impl FlyoutView {
                     .child(
                         div()
                             .flex()
-                            .items_center()
                             .gap(px(6.))
                             .text_size(type_size::BODY)
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .children(AppIcons::engaged(snapshot, window, cx))
+                            // A long name wraps; the icon stays by its first line.
+                            .children(AppIcons::engaged(snapshot, window, cx).map(|icon| {
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .h(px(20.))
+                                    .child(icon)
+                            }))
                             .child(div().min_w_0().child(title)),
                     )
                     .child(controls::secondary(detail, theme)),
