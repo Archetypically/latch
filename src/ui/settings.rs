@@ -547,6 +547,8 @@ impl SettingsView {
         if this.page == Page::Add {
             this.scan_games(cx);
             window.focus(&this.search_focus(cx), cx);
+            // A new window sends no focus event for this.
+            this.open_search(window, cx);
         }
         this
     }
