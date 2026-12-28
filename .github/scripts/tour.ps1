@@ -114,14 +114,14 @@ function Area([int] $X, [int] $Y, [int] $W, [int] $H) {
     $f = [Desk]::Frame($h); $b = [Drawing.Bitmap]::new($W, $H); $g = [Drawing.Graphics]::FromImage($b)
     $g.CopyFromScreen($f.Left + $X, $f.Top + $Y, 0, 0, $b.Size); $g.Dispose(); return $b
 }
-function Diff($a, $b) { $n = 0; for ($i = 0; $i -lt $a.Width; $i++) { for ($j = 0; $j -lt $a.Height; $j++) { if ($a.GetPixel($i, $j) -ne $b.GetPixel($i, $j)) { $n++ } } }; return $n }
+function Changed($a, $b) { $n = 0; for ($i = 0; $i -lt $a.Width; $i++) { for ($j = 0; $j -lt $a.Height; $j++) { if ($a.GetPixel($i, $j) -ne $b.GetPixel($i, $j)) { $n++ } } }; return $n }
 # Wheel over the open list; count the pixels that changed on the page's labels, left of it, and in the list.
 function WheelTest([string] $What, [int] $X, [int] $Y, [int] $By) {
     $f = [Desk]::Frame($h); [Mouse]::Move($f.Left + $X, $f.Top + $Y); Start-Sleep -Milliseconds 300
     $p0 = Area 240 50 110 340; $l0 = Area ($X - 60) ($Y - 30) 120 60
     [Mouse]::Wheel($f.Left + $X, $f.Top + $Y, $By); Start-Sleep -Milliseconds 500
     $p1 = Area 240 50 110 340; $l1 = Area ($X - 60) ($Y - 30) 120 60
-    Write-Host "WHEEL $What by ${By}: page changed $(Diff $p0 $p1) px, list changed $(Diff $l0 $l1) px"
+    Write-Host "WHEEL $What by ${By}: page changed $(Changed $p0 $p1) px, list changed $(Changed $l0 $l1) px"
 }
 function Start-Latch([string] $From) {
     New-Item -ItemType Directory -Force "$start/app" | Out-Null; Copy-Item $From "$start/app/latch.exe" -Force; Set-Content "$start/app/latch.portable" 'tour'
@@ -144,15 +144,17 @@ function OpenTest([string] $What) {
 function Set-Light([int] $L) { Set-ItemProperty $theme AppsUseLightTheme $L -Type DWord; Set-ItemProperty $theme SystemUsesLightTheme $L -Type DWord }
 try {
     Set-Light 0
-    # Before: the build Evan has.
-    Start-Latch $Old; [Sz]::To($h, 640, 440); Start-Sleep 1; ClickIn $h 90 100; ClickIn $h 490 360; Start-Sleep 1; WinShot 'old-open' $h
-    WheelTest 'OLD' 490 300 -120; WinShot 'old-wheel' $h -Stay; Keys '{ESC}'; OpenTest 'old'; Stop-Latch
-    # After.
-    Start-Latch $Exe; [Sz]::To($h, 640, 440); Start-Sleep 1; ClickIn $h 490 360; Start-Sleep 1; WinShot 'small-open' $h
-    WheelTest 'NEW' 490 260 -120; WinShot 'small-wheel' $h -Stay
-    WheelTest 'NEW past the end' 490 260 -1200; WheelTest 'NEW at the end' 490 260 -1200; WinShot 'small-end' $h -Stay
-    WheelTest 'NEW past the top' 490 260 1200; WheelTest 'NEW at the top' 490 260 1200
-    WheelTest 'NEW on the page' 300 200 -120; WinShot 'small-page-wheel' $h -Stay; Keys '{ESC}'
+    # The page sits at its end, so a wheel up over the list would move it.
+    foreach ($build in 'OLD', 'NEW') {
+        Start-Latch ($build -eq 'OLD' ? $Old : $Exe); [Sz]::To($h, 640, 440); Start-Sleep 1; [Desk]::Click(([Desk]::Frame($h)).Left + 90, ([Desk]::Frame($h)).Top + 100)
+        $f = [Desk]::Frame($h); [Mouse]::Wheel($f.Left + 300, $f.Top + 200, -1200); Start-Sleep -Milliseconds 500
+        ClickIn $h 490 196; Start-Sleep -Milliseconds 600; WinShot "$build-open" $h; $y = 290
+        WheelTest "$build down" 490 $y -120; WinShot "$build-down" $h -Stay
+        WheelTest "$build past the end" 490 $y -2400; WheelTest "$build at the end, down" 490 $y -120; WinShot "$build-end" $h -Stay
+        WheelTest "$build past the top" 490 $y 2400; WheelTest "$build at the top, up" 490 $y 120; WinShot "$build-top" $h -Stay
+        if ($build -eq 'NEW') { WheelTest 'NEW over the search field, up' 490 196 120; WheelTest 'NEW beside the list, up' 300 200 120; WinShot 'NEW-beside' $h -Stay }
+        Keys '{ESC}'; if ($build -eq 'OLD') { OpenTest 'old'; Stop-Latch }
+    }
     [Sz]::To($h, 762, 561); Start-Sleep 1; ClickIn $h 90 200; ClickIn $h 90 100; Start-Sleep 1; WinShot 'game' $h
     ClickIn $h 610 360; WinShot 'open' $h
     Keys 'ftstps'; WinShot 'fuzzy' $h
@@ -165,10 +167,10 @@ try {
     Keys '{ENTER}'; Keys 'dont{ENTER}'; Write-Host "dont picked: $(Preset)"
     ClickIn $h 610 360; Keys 'fps'; ClickIn $h 610 310; Start-Sleep -Milliseconds 500; WinShot 'clicked-row' $h; Write-Host "row clicked: $(Preset)"
     ClickIn $h 610 360; ClickIn $h 300 520; WinShot 'clicked-away' $h
-    ClickIn $h 610 360; ClickIn $h 610 298; WinShot 'other-picker' $h; Keys 'evry'; WinShot 'monitor-typed' $h; Keys '{ESC}'
-    ClickIn $h 90 184; Start-Sleep 1; ClickIn $h 610 180; WinShot 'desktop' $h; Keys 'bas hevy'; WinShot 'desktop-typed' $h; Keys '{ESC}'
+    ClickIn $h 610 298; WinShot 'monitor' $h; Keys 'hypr'; WinShot 'monitor-typed' $h; Keys '{ENTER}'; Write-Host "monitor picked: $(Preset)"
+    ClickIn $h 90 184; Start-Sleep 1; ClickIn $h 610 180; WinShot 'desktop' $h; Keys 'bas hevy'; WinShot 'desktop-typed' $h; Keys '{TAB}'; WinShot 'desktop-tabbed' $h
     ClickIn $h 90 138; Start-Sleep 2; WinShot 'add' $h; [Sz]::To($h, 640, 440); Start-Sleep 1; WheelTest 'NEW add a game' 420 260 -120
-    [Sz]::To($h, 762, 561); Keys 'hads'; WinShot 'add-fuzzy' $h; Keys '^a'; Keys 'stardw valy'; WinShot 'add-fuzzy-2' $h; Keys '^a'; Keys 'zelda'; WinShot 'add-none' $h; Keys '{ESC}{ESC}'
+    [Sz]::To($h, 762, 561); Keys 'hads'; WinShot 'add-fuzzy' $h; Keys '{ENTER}'; Write-Host "hads enter picked: $(Preset)"; Keys '{DOWN}'; WinShot 'add-fuzzy-down' $h; Keys '^a'; Keys 'stardw valy'; WinShot 'add-fuzzy-2' $h; Keys '^a'; Keys 'zelda'; WinShot 'add-none' $h; Keys '{ESC}{ESC}'
     OpenTest 'new'; Stop-Latch
     Set-Light 1; Start-Latch $Exe; ClickIn $h 610 360; Keys 'ftstps'; WinShot 'light-fuzzy' $h; Keys '^a{BACKSPACE}'; WinShot 'light-open' $h
 } catch { Write-Host "failed: $_ $($_.ScriptStackTrace)"; $sc = [Windows.Forms.Screen]::PrimaryScreen.Bounds; Shot "error" 0 0 $sc.Width $sc.Height }
