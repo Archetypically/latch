@@ -1,0 +1,24 @@
+name: Upgrade trial
+# TEMPORARY scratch branch.
+on: { push: { branches: ['wip/upgrade-trial'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: upgrade-trial, cancel-in-progress: true }
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - shell: bash
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with: { name: latch-c534e1ae7a3e252d19e34d772850a066b7f05f453a84cb63fc3caa860aed879f, path: old, run-id: 52345610305, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: latch-1b8ef92271830c3d5b69b42c6a313a500de5efd5a9bdec7feeb4e375ad6d8221, path: new, run-id: 52379047565, github-token: '${{ github.token }}' }
+      - shell: pwsh
+        run: ./.github/scripts/upgrade.ps1 -Old old/target/release/latch.exe -New new/target/release/latch.exe
