@@ -17,7 +17,7 @@ below wherever they differ; DESIGN.md "Motion" holds the values.
 | animate, choreograph | One lead per event: the block throws, and the chip and status words follow 60 ms later |
 | gestures | A dragged rail row follows the pointer and drops into place; a release outside the window drops it too |
 | remove-animations | Kept keys, reloads, closing, search results and list hover free of travel |
-| animation-performance | Nothing asks for frames at rest: 0 to 16 ms of CPU over 8 seconds with settings open |
+| animation-performance | Nothing asks for frames at rest: under 80 ms of CPU over 8 seconds with a window open, drawn without a graphics card |
 | evans-ui-pass | A review by an agent that wrote none of it: 12 findings, all fixed |
 
 Translated: gpui has no transforms on divs, so a press moves the fill's edges

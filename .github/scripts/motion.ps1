@@ -197,7 +197,7 @@ if ($Part -eq 'first') {
         $i = Tray; $x = [int](($i.Left + $i.Right) / 2); $y = [int](($i.Top + $i.Bottom) / 2)
         [Mouse]::Glide($x, $y, 1); Press; $script:h = Win; Rest 500
         Rec 'throw' ($screen.Right - 420) ($screen.Bottom - 480) 420 480
-        Rest 200; $script:g = Start-Process 'C:\fake\bnet\Overwatch\_retail_\Overwatch.exe' -PassThru; Rest 1500
+        Rest 200; $script:g = Start-Process 'C:\fake\bnet\Overwatch\_retail_\Overwatch.exe' -WindowStyle Hidden -PassThru; Rest 1500
         $g | Stop-Process -Force; Rest 1200
         [Desk]::Close($h); Start-Sleep 1
     }
@@ -207,7 +207,7 @@ if ($Part -eq 'first') {
         To 110 (GameY 3) 500; To 110 $about 400; Rest 300
     }
     Scene 'engage' {
-        RecWin 'engage'; Rest 200; $script:g = Start-Process 'C:\fake\bnet\Overwatch\_retail_\Overwatch.exe' -PassThru; Rest 1500
+        RecWin 'engage'; Rest 200; $script:g = Start-Process 'C:\fake\bnet\Overwatch\_retail_\Overwatch.exe' -WindowStyle Hidden -PassThru; Rest 1500
         $g | Stop-Process -Force; Rest 1200
     }
     CloseWin; Stop-Latch

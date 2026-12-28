@@ -1775,7 +1775,7 @@ impl SettingsView {
         let about = fixed(Page::About, glyph::INFO, "About", cx);
         let selection = selected.map(|row| {
             let games = any_games.then_some((above + last_top, after));
-            self.selection(row, games, hidden, glides, theme)
+            self.selection(row, games, hidden, moves, theme)
         });
 
         div()
