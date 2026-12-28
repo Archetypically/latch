@@ -2318,7 +2318,7 @@ impl SettingsView {
             ));
         }
         match grant {
-            GrantStatus::Removed => {
+            GrantStatus::Removed if *detection == Detection::Polling => {
                 rows.push(
                     div()
                         .pt(px(8.))

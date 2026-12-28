@@ -205,8 +205,8 @@ pub fn run_elevated(args: &[String]) -> ExitCode {
             .contains(&a.as_str())
             .then(|| (a.as_str(), args.get(i + 1)))
     });
-    // Only an account SID: S-1-5-21-… (local or domain) or S-1-12-1-…
-    // (Microsoft Entra).
+    // Only a local, domain (S-1-5-21-…) or Microsoft Entra (S-1-12-1-…) SID,
+    // never a built-in one such as Everyone.
     let Some((flag, Some(sid))) = found else {
         return ExitCode::from(EXIT_BAD_ARGS);
     };
@@ -223,12 +223,12 @@ pub fn run_elevated(args: &[String]) -> ExitCode {
     })
 }
 
-/// Give `user` both rules, or leave none behind.
+/// Give `user` both rules. If one fails, take back the other.
 fn grant(user: &Sid) -> u8 {
     for (guid, rights) in [(SESSION_GUID, SESSION_RIGHTS), (PROVIDER, PROVIDER_RIGHTS)] {
         let code = add_rule(&guid, user, rights);
         if code != EXIT_OK {
-            remove(user);
+            let _ = remove(user);
             return code;
         }
     }
