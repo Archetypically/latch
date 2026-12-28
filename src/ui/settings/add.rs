@@ -29,7 +29,6 @@ use crate::ui::theme::{Fonts, TITLEBAR, Theme, glyph, motion, size as type_size,
 const ROW: f32 = 48.;
 /// The most rows shown at once. The half row says there are more.
 const ROWS: f32 = 6.5;
-const STATUS_BAR: f32 = 36.;
 /// A game's files take the place of its row, so the second half of a double
 /// click, or a held Enter, would land on one unread. This long passes first.
 const READ_FOR: Duration = Duration::from_millis(600);
@@ -551,7 +550,7 @@ impl SettingsView {
         // As tall as its rows, as long as that fits above the status bar.
         let bottom = field.map_or(TITLEBAR * 5., |field| field.bottom() + px(6.));
         let chrome = f32::from(space::LIST_GAP) * 2.
-            + STATUS_BAR
+            + f32::from(super::STATUS_BAR)
             + 10.
             + if heading.is_some() { 36. } else { 0. };
         let room = f32::from(window.viewport_size().height - bottom) - chrome;

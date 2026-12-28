@@ -172,8 +172,9 @@ spring with no bounce. Every value lives in `src/ui/theme.rs` `motion`.
   apart, rising 8 px. Later pages arrive in one piece, and Back brings them
   from above. The mark stays put. The last page throws the block in (install)
   or lifts it out (uninstall).
-- **The keyboard never waits.** Arrow keys, Tab, Enter and Escape change
-  things at once. So do config reloads.
+- **The keyboard never waits.** Pages, menus, focus and the flyout change at
+  once from the keyboard, and so does everything after a config reload. Only a
+  switch slides on Space, and its setting has already changed.
 - **Nothing** bounces, loops while idle, or animates a control's size.
 - **With Windows' animation effects off,** nothing travels or shakes, and the
   fades stay.
