@@ -718,14 +718,21 @@ administrator. I ran Latch from normal accounts on throwaway Windows Server
 - **Cause two: the grant lacked a right.** With the December 19th rights,
   `StartTrace` failed for an account outside the group. It also checks
   `TRACELOG_GUID_ENABLE` on the session's GUID, which Microsoft's page
-  documents for providers only. I tried the rights one by one: these four work,
-  and leaving out any of the first three (create, enable, query) breaks a
-  call Latch makes.
+  documents for providers only. I tried the rights one by one: Latch needs all
+  four, and no others.
 - **I took the group fallback out.** It cannot enable Kernel-Process, it let
   every app of yours read Windows traces, and the grant now works without it.
   Latch no longer reads or changes the group, so Remove cannot take you out
   of a group that another app put you in.
+- **What I ran.** Accounts in and out of the group, a standard one and an
+  unelevated administrator, pressing **Allow…** and **Remove…** in Settings.
+  Latch saw 64 of 64 game starts by event, typically 0.2 s after Windows
+  created the process, and exits within 20 ms. Remove put Windows' rules back
+  exactly, kept the group, and left another account's grant alone.
 - **Remove shows only after Latch's own grant** (`EventAccessGranted` in
   `HKCU\Software\Latch`), and leaves other accounts' rules alone. One limit: if
   another app gave your account the very same Kernel-Process rule, Latch
   cannot tell them apart and removes it.
+- **A limit that stays:** two Windows accounts signed in at once, both running
+  Latch by event, share one session and would replace each other's. If you
+  share the PC that way: give each account its own session name.
