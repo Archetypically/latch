@@ -48,7 +48,7 @@ use crate::win::icon;
 pub enum TrayAction {
     /// Pass straight to the runtime.
     Command(Command),
-    /// Left click: show or hide the flyout. `anchor` is the icon's rectangle
+    /// Left click: show or hide the flyout. `anchor` holds the icon's rectangle
     /// in physical screen pixels (left, top, right, bottom), when Windows says.
     ToggleFlyout {
         anchor: Option<(i32, i32, i32, i32)>,
@@ -69,9 +69,9 @@ pub struct Tray {
 
 #[derive(Debug)]
 struct Inner {
-    /// The tray window, as an integer because `HWND` is not `Send`.
+    /// The tray window, as an integer because `HWND` does not implement `Send`.
     hwnd: isize,
-    /// The latest state, read by the tray thread on [`WM_REFRESH`] and when
+    /// The latest state. The tray thread reads it on [`WM_REFRESH`] and when
     /// the menu opens.
     state: Shared,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -82,19 +82,19 @@ type Shared = Arc<Mutex<(Snapshot, AppStatus)>>;
 
 /// Shell callback for the icon (mouse and keyboard events).
 const WM_TRAY: u32 = WM_APP + 1;
-/// New state is waiting in [`Inner::state`].
+/// New state waits in [`Inner::state`].
 const WM_REFRESH: u32 = WM_APP + 2;
-/// Our icon's id under our window. A uID rather than a GUID: a GUID binds
-/// the icon to the exe path, which trips over updates and moved binaries.
+/// Our icon's id under our window. A uID, not a GUID: a GUID binds the icon to
+/// the exe path, which trips over updates and moved binaries.
 const ICON_ID: u32 = 1;
 /// Keyboard activation of the icon (Enter or Space on it).
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
-/// Clicks closer together than this are one gesture. Windows sends a second
-/// `NIN_SELECT` for a double click and two `NIN_KEYSELECT` for Enter; without
-/// this, the flyout would open and close at once. Windows' default
-/// double-click time.
+/// Clicks closer together than this count as one gesture. Windows sends a
+/// second `NIN_SELECT` for a double click and two `NIN_KEYSELECT` for Enter;
+/// without this, the flyout would open and close at once. Matches Windows'
+/// default double-click time.
 const GESTURE: Duration = Duration::from_millis(500);
-/// Longest text for a disabled status line before it is cut, in characters.
+/// The longest a menu line can get, in characters, before Latch cuts it.
 const LINE_MAX: usize = 64;
 /// How long [`Tray::shutdown`] waits for the thread to finish.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
@@ -147,8 +147,8 @@ impl Tray {
     }
 
     fn post(&self, message: u32) {
-        // SAFETY: posting to a window handle is safe even if the window has
-        // since been destroyed; the call then fails, which we ignore.
+        // SAFETY: posting to a window handle stays safe even after its window
+        // goes away; the call then fails, and we ignore that.
         let _ = unsafe { PostMessageW(Some(hwnd(self.inner.hwnd)), message, WPARAM(0), LPARAM(0)) };
     }
 }
@@ -166,21 +166,21 @@ const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Per
 const WINDOW_CLASS: PCWSTR = w!("Latch.Tray");
 
 thread_local! {
-    /// The tray thread's own state. Borrowed briefly per message, never
+    /// The tray thread's own state. Each message borrows it briefly, never
     /// across a call that can pump messages (the menu's modal loop).
     static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
 }
 
-/// The id of Explorer's `TaskbarCreated` broadcast, registered once.
+/// The id of Explorer's `TaskbarCreated` broadcast. `run` registers it once.
 static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// What the tray thread knows between messages.
 struct Window {
     on_action: Box<dyn Fn(TrayAction) + Send>,
     shared: Shared,
-    /// The icon is in the notification area.
+    /// The notification area holds the icon.
     added: bool,
-    /// The icon Windows was last given, and what it was drawn for.
+    /// The icon Windows last received, and what we drew it for.
     icon: Option<(IconKey, OwnedIcon)>,
     /// Icon edge in physical pixels at the window's DPI.
     size: u32,
@@ -196,7 +196,7 @@ struct IconKey {
     light_taskbar: bool,
 }
 
-/// An icon handle destroyed on drop.
+/// An icon handle that destroys itself on drop.
 struct OwnedIcon(HICON);
 
 impl Drop for OwnedIcon {
@@ -251,15 +251,15 @@ fn run(
     WINDOW.with_borrow_mut(Option::take);
 }
 
-/// Runs `f` on the tray thread's state, if it is set up and not borrowed.
+/// Runs `f` on the tray thread's state, if it exists and nothing borrows it.
 fn with_window<T>(f: impl FnOnce(&mut Window) -> T) -> Option<T> {
     WINDOW.with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
 fn create_window() -> Result<HWND, String> {
-    // SAFETY: the class and window name are static wide strings, the window
-    // procedure is a valid `extern "system"` function, and the module handle
-    // is our own exe.
+    // SAFETY: static wide strings name the class and the window, the window
+    // procedure has a valid `extern "system"` signature, and the module handle
+    // comes from our own exe.
     unsafe {
         let instance = GetModuleHandleW(None).map_err(|e| format!("no module handle: {e}"))?;
         let class = WNDCLASSEXW {
@@ -270,7 +270,7 @@ fn create_window() -> Result<HWND, String> {
             ..Default::default()
         };
         // Fails harmlessly if the class already exists; creating the window
-        // below is the real check.
+        // below does the real check.
         RegisterClassExW(&raw const class);
         // A hidden tool window, not a message-only one: message-only windows
         // miss the broadcasts we need (TaskbarCreated, WM_SETTINGCHANGE).
@@ -299,9 +299,9 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
             with_window(|w| w.sync(window));
         }
         WM_SETTINGCHANGE => {
-            // Any setting change may carry a new scale; only
-            // ImmersiveColorSet changes the taskbar theme. `sync` redraws
-            // the icon only if either actually changed.
+            // Any setting change may carry a new scale; only ImmersiveColorSet
+            // changes the taskbar theme. `sync` redraws the icon only if one of
+            // them changed.
             let color = is_color_change(lparam);
             with_window(|w| {
                 if color {
@@ -331,9 +331,9 @@ extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: L
         // ends the process.
         windows::Win32::UI::WindowsAndMessaging::WM_QUERYENDSESSION => return LRESULT(1),
         windows::Win32::UI::WindowsAndMessaging::WM_ENDSESSION if wparam.0 != 0 => {
-            // The app's callback answers Quit by blocking (bounded) until
-            // the runtime has released and joined, so returning from here,
-            // after which Windows may end the process, comes after release.
+            // The app's callback answers Quit by blocking (bounded) until the
+            // runtime has released and joined. Windows may end the process once
+            // this returns, so the release comes first.
             log::info!("session ending: releasing");
             with_window(|w| w.emit(TrayAction::Quit));
         }
@@ -363,8 +363,8 @@ impl Window {
             .map_or_else(|_| Default::default(), |state| state.clone())
     }
 
-    /// Bring the icon and tooltip in line with the latest state, adding the
-    /// icon if it is not there yet. Redraws the icon only when its look
+    /// Bring the icon and tooltip in line with the latest state, and add the
+    /// icon if the taskbar lacks it. Redraws the icon only when its look
     /// changed.
     fn sync(&mut self, window: HWND) {
         let (snapshot, _) = self.snapshot();
@@ -390,19 +390,19 @@ impl Window {
         fill(&mut data.szTip, &snapshot.tooltip());
 
         if self.added {
-            // A failed modify leaves the icon in place (Explorer was busy):
-            // keep `added` and try again on the next sync. Only
-            // TaskbarCreated means the icon is gone.
-            // SAFETY: `data` is fully initialized and names our own icon.
+            // A failed modify leaves the icon in place (a busy Explorer): keep
+            // `added` and try again on the next sync. Only TaskbarCreated means
+            // the icon has gone.
+            // SAFETY: this fully initialized `data` names our own icon.
             if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) }.as_bool() {
                 log::debug!("the taskbar did not take the icon update; retrying on the next");
             }
         } else {
             data.uFlags |= NIF_MESSAGE;
             data.uCallbackMessage = WM_TRAY;
-            // SAFETY: as above. Fails while Explorer is not running; the
-            // TaskbarCreated broadcast brings us back here when it is. It
-            // also fails if the icon is somehow still there, so then modify.
+            // SAFETY: as above. Fails while Explorer does not run; the
+            // TaskbarCreated broadcast brings us back here when it starts. It
+            // also fails if the icon somehow remains, so then modify.
             self.added = unsafe {
                 Shell_NotifyIconW(NIM_ADD, &raw const data).as_bool()
                     || Shell_NotifyIconW(NIM_MODIFY, &raw const data).as_bool()
@@ -442,7 +442,7 @@ impl Window {
     }
 }
 
-/// A `NOTIFYICONDATAW` naming our icon, with nothing else set.
+/// A `NOTIFYICONDATAW` that names our icon and sets nothing else.
 fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: cb_size::<NOTIFYICONDATAW>(),
@@ -452,8 +452,8 @@ fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-/// Handles the shell's callback. With `NOTIFYICON_VERSION_4` the event is the
-/// low word of `lparam` and the anchor point is packed into `wparam`.
+/// Handles the shell's callback. With `NOTIFYICON_VERSION_4` the low word of
+/// `lparam` holds the event, and `wparam` packs the anchor point.
 fn on_icon_event(window: HWND, wparam: WPARAM, lparam: LPARAM) {
     let (event, _) = split(lparam.0);
     match event {
@@ -482,13 +482,13 @@ fn icon_rect(window: HWND) -> Option<(i32, i32, i32, i32)> {
         uID: ICON_ID,
         ..Default::default()
     };
-    // SAFETY: `id` is fully initialized and names our own icon.
+    // SAFETY: this fully initialized `id` names our own icon.
     let rect = unsafe { Shell_NotifyIconGetRect(&raw const id) }.ok()?;
     Some((rect.left, rect.top, rect.right, rect.bottom))
 }
 
 /// The low and high 16-bit words of a message parameter.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // unpacking 16-bit words is the point
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // unpacks 16-bit words on purpose
 fn split(value: isize) -> (u32, u32) {
     let value = value as usize;
     ((value & 0xFFFF) as u32, ((value >> 16) & 0xFFFF) as u32)
@@ -496,7 +496,7 @@ fn split(value: isize) -> (u32, u32) {
 
 /// The low and high words as signed screen coordinates (multi-monitor
 /// setups put the taskbar at negative positions).
-#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // unpacking 16-bit words is the point
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // unpacks 16-bit words on purpose
 fn split_signed(value: usize) -> (i32, i32) {
     (
         i32::from(value as u16 as i16),
@@ -518,16 +518,16 @@ struct IconSize {
 }
 
 impl IconSize {
-    /// Sized from the menu's own font, a twelfth over its em. A full-height
-    /// icon then draws 1.4 times as tall as the capitals, the same as in
-    /// Latch's windows (DESIGN.md "Icons").
+    /// Takes its size from the menu's own font, a twelfth over its em. A
+    /// full-height icon then draws 1.4 times as tall as the capitals, the same
+    /// as in Latch's windows (DESIGN.md "Icons").
     fn new(window: HWND, cell: u32) -> Self {
         let mut metrics = NONCLIENTMETRICSW {
             cbSize: cb_size::<NONCLIENTMETRICSW>(),
             ..Default::default()
         };
-        // SAFETY: `metrics` is the struct this query fills, with its size
-        // set, and `window` is our own.
+        // SAFETY: this query fills a NONCLIENTMETRICSW, `metrics` states its
+        // size, and we own `window`.
         let text = unsafe {
             SystemParametersInfoForDpi(
                 SPI_GETNONCLIENTMETRICS.0,
@@ -581,8 +581,8 @@ impl Menu {
 
     fn append(&self, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
         let text = HSTRING::from(menu_text(text));
-        // SAFETY: `handle` is our live menu and `text` outlives the call; the
-        // menu copies the string.
+        // SAFETY: `handle` names our live menu and `text` outlives the call;
+        // the menu copies the string.
         let _ = unsafe { AppendMenuW(self.handle, flags, id, &text) };
     }
 
@@ -596,8 +596,8 @@ impl Menu {
         self.item_with(Some(glyph), text, action, MF_STRING)
     }
 
-    /// `glyph` is `None` for an item that can be checked: Windows draws an
-    /// icon in the check mark's place, which would hide it.
+    /// Pass no `glyph` for an item that can carry a check mark: Windows draws
+    /// an icon in the check mark's place, which would hide it.
     fn item_with(
         &mut self,
         glyph: Option<&str>,
@@ -632,8 +632,9 @@ impl Menu {
             hbmpItem: icon.0,
             ..Default::default()
         };
-        // SAFETY: `id` is a command in our live menu, `info` is initialized
-        // for its mask, and the bitmap is kept until the menu is gone.
+        // SAFETY: `id` names a command in our live menu, `info` sets the field
+        // its mask names, and `icons` keeps the bitmap until the menu goes
+        // away.
         if unsafe { SetMenuItemInfoW(self.handle, id, false, &raw const info) }.is_ok() {
             self.icons.push(icon);
         }
@@ -648,7 +649,7 @@ impl Menu {
         self.actions.get(index).cloned()
     }
 
-    /// The whole menu for this state. Built fresh each time it opens.
+    /// The whole menu for this state. Each opening builds a fresh one.
     fn build(snapshot: &Snapshot, status: &AppStatus, icons: IconSize) -> Option<Self> {
         let mut menu = Self::new(icons)?;
 
@@ -730,7 +731,7 @@ impl Menu {
         menu.separator();
         menu.item(glyph::QUIT, "Quit Latch", TrayAction::Quit);
 
-        // SAFETY: `settings` is a command id in our live menu.
+        // SAFETY: `settings` names a command in our live menu.
         let _ = unsafe { SetMenuDefaultItem(menu.handle, settings, 0) };
         Some(menu)
     }
@@ -764,8 +765,8 @@ fn dimension_line(
     }
 }
 
-/// The update item's icon and label, and whether an update is in progress
-/// (the item is disabled then).
+/// The update item's icon and label, and whether to disable it: a check or an
+/// install runs, or an update waits.
 fn update_line(status: &AppStatus) -> (&'static str, String, bool) {
     match &status.update {
         UpdateStatus::Idle => (glyph::SYNC, "Check for updates".to_owned(), false),
@@ -802,7 +803,7 @@ fn menu_text(text: &str) -> String {
     line.replace('&', "&&")
 }
 
-/// Shows the menu at (`x`, `y`) and runs what was chosen. Runs a modal loop,
+/// Shows the menu at (`x`, `y`) and runs the user's choice. Runs a modal loop,
 /// so it must not hold the [`WINDOW`] borrow.
 fn show_menu(window: HWND, x: i32, y: i32) {
     let Some(((snapshot, status), cell)) = with_window(|w| (w.snapshot(), w.size)) else {
@@ -812,8 +813,8 @@ fn show_menu(window: HWND, x: i32, y: i32) {
         return;
     };
     // SAFETY: plain calls on our own window and menu, on the thread that owns
-    // both. The foreground dance is what Windows documents for notification
-    // icon menus: without it the menu does not close when you click away.
+    // both. Windows documents the foreground dance for notification icon menus:
+    // without it the menu does not close when you click away.
     let chosen = unsafe {
         let _ = SetForegroundWindow(window);
         let align = if GetSystemMetrics(SM_MENUDROPALIGNMENT) == 0 {
@@ -859,13 +860,13 @@ fn light_taskbar() -> bool {
 const DISABLED_ALPHA: u8 = 102;
 
 /// The menu's text color, for its icons. `None` in high contrast: there a
-/// highlighted item swaps its colors, and an icon drawn in the old one could
-/// vanish into the highlight.
+/// highlighted item swaps its colors, and an icon in the old one could vanish
+/// into the highlight.
 fn menu_ink() -> Option<Ink> {
     if high_contrast() {
         return None;
     }
-    // The menu is dark when apps are, if this Windows has dark menus.
+    // The menu goes dark when apps do, if this Windows has dark menus.
     let dark = uxtheme_ordinal(135).is_some()
         && windows_registry::CURRENT_USER
             .open(PERSONALIZE)
@@ -880,7 +881,7 @@ fn high_contrast() -> bool {
         cbSize: cb_size::<HIGHCONTRASTW>(),
         ..Default::default()
     };
-    // SAFETY: `info` is the struct this query fills, with its size set.
+    // SAFETY: this query fills a HIGHCONTRASTW, and `info` states its size.
     unsafe {
         SystemParametersInfoW(
             SPI_GETHIGHCONTRAST,
@@ -892,23 +893,24 @@ fn high_contrast() -> bool {
     .is_ok_and(|()| info.dwFlags.contains(HCF_HIGHCONTRASTON))
 }
 
-/// Whether a `WM_SETTINGCHANGE` is the light/dark theme switch.
+/// Whether a `WM_SETTINGCHANGE` announces the light/dark theme switch.
 fn is_color_change(lparam: LPARAM) -> bool {
     if lparam.0 == 0 {
         return false;
     }
     let area = PCWSTR(lparam.0 as *const u16);
-    // SAFETY: for WM_SETTINGCHANGE a non-null lParam is a null-terminated
-    // wide string naming the changed area, valid for this message.
+    // SAFETY: for WM_SETTINGCHANGE a non-null lParam points to a
+    // null-terminated wide string naming the changed area, valid for this
+    // message.
     let area = unsafe { area.as_wide() };
     area.iter().copied().eq("ImmersiveColorSet".encode_utf16())
 }
 
 /// An icon from straight-alpha RGBA pixels, `size` square.
 ///
-/// A 32-bit top-down DIB carries the color and alpha; Windows reads icon
-/// alpha as straight (not premultiplied), the same as in `.ico` files. The
-/// all-zero mask is only used by drawing paths that ignore alpha.
+/// A 32-bit top-down DIB carries the color and alpha; Windows reads icon alpha
+/// as straight (not premultiplied), the same as in `.ico` files. Only drawing
+/// paths that ignore alpha use the all-zero mask.
 fn create_icon(rgba: &[u8], size: u32) -> Option<OwnedIcon> {
     let edge = i32::try_from(size).ok()?;
     if rgba.len() != (size as usize).pow(2) * 4 {
@@ -925,7 +927,7 @@ fn create_icon(rgba: &[u8], size: u32) -> Option<OwnedIcon> {
         *dst = [b, g, r, a];
     }
 
-    // 1 bpp rows are padded to 16 bits.
+    // Windows pads 1 bpp rows to 16 bits.
     let stride = size.div_ceil(16) as usize * 2;
     let zeros = vec![0_u8; stride * size as usize];
     // SAFETY: `zeros` holds a full 1 bpp bitmap of this size.
@@ -941,17 +943,17 @@ fn create_icon(rgba: &[u8], size: u32) -> Option<OwnedIcon> {
         hbmMask: mask.0,
         hbmColor: color.0,
     };
-    // SAFETY: both bitmaps are valid; the icon copies them, so dropping them
-    // afterwards is correct.
+    // SAFETY: valid bitmaps; the icon copies them, so we may drop them
+    // afterwards.
     unsafe { CreateIconIndirect(&raw const info) }
         .ok()
         .map(OwnedIcon)
 }
 
-/// An undocumented uxtheme export, looked up by ordinal. `None` on builds
-/// that lack it (before Windows 10 1903), where menus simply stay light.
+/// An undocumented uxtheme export, found by ordinal. `None` on builds that lack
+/// it (before Windows 10 1903), where menus stay light.
 fn uxtheme_ordinal(ordinal: u16) -> Option<unsafe extern "system" fn() -> isize> {
-    // SAFETY: loading a system DLL by name; it stays loaded for the process.
+    // SAFETY: loads a system DLL by name; it stays loaded for the process.
     let uxtheme = unsafe { LoadLibraryW(w!("uxtheme.dll")) }.ok()?;
     // SAFETY: an ordinal lookup passes the ordinal in the name pointer's low
     // word, as GetProcAddress documents.
@@ -978,7 +980,7 @@ fn allow_dark_menus() {
 
 /// Re-reads the light/dark choice and redraws menu themes with it: 104
 /// `RefreshImmersiveColorPolicyState` and 136 `FlushMenuThemes`, both
-/// `void(void)`. Called at start and when the theme changes.
+/// `void(void)`. Runs at start and when the theme changes.
 fn refresh_menu_themes() {
     type VoidFn = unsafe extern "system" fn();
     type Proc = unsafe extern "system" fn() -> isize;

@@ -23,7 +23,7 @@ impl Fit {
     }
 }
 
-/// What someone typed, taken apart once. A blank one fits every name.
+/// What someone typed, split into words once. A blank one fits every name.
 pub struct Query {
     words: Vec<String>,
     run_on: String,
@@ -119,8 +119,8 @@ fn starts_word(typed: &str, words: &[String]) -> bool {
     })
 }
 
-/// How many letters `typed` leaves out of the start of `name`. No more may be
-/// missing than typed, plus two: beyond that nearly every long name fits.
+/// How many letters `typed` leaves out of the start of `name`: at most two
+/// more than it has, since beyond that nearly every long name fits.
 fn left_out(typed: &[char], name: &[char]) -> Option<usize> {
     let mut end = 0;
     for letter in typed {
@@ -131,7 +131,7 @@ fn left_out(typed: &[char], name: &[char]) -> Option<usize> {
 }
 
 /// What the wrong, extra, missing and swapped letters cost that turn `typed`
-/// into the start of `name`: one is fine from four letters on, two from eight.
+/// into the start of `name`. Allows one from four letters on, two from eight.
 fn slips(typed: &[char], name: &[char]) -> Option<usize> {
     /// One slip counts like this many letters left out.
     const SLIP: usize = 3;
@@ -162,8 +162,8 @@ fn slips(typed: &[char], name: &[char]) -> Option<usize> {
     (edits <= allowed).then_some(edits * SLIP)
 }
 
-/// Lowercase words, accents and punctuation dropped: `Ragnarök` can be typed
-/// `ragnarok`, and `Baldur's` `baldurs`.
+/// Lowercase words, without accents and punctuation: `ragnarok` finds
+/// `Ragnarök`, and `baldurs` finds `Baldur's`.
 fn words(text: &str) -> Vec<String> {
     let plain: String = text
         .chars()
@@ -194,7 +194,7 @@ const fn plain(c: char) -> char {
     }
 }
 
-/// `4` and `iv` are both 4.
+/// `4` and `iv` both give 4.
 fn number(word: &str) -> Option<u32> {
     const ROMAN: [&str; 16] = [
         "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv",

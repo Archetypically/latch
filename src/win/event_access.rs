@@ -8,11 +8,10 @@
 //! Membership of Performance Log Users does not help: Kernel-Process carries
 //! its own rules, and they leave that group out.
 //!
-//! Latch starts itself elevated with one of the helper flags and the
-//! unelevated user's own SID; that process makes the change and exits
-//! ([`run_elevated`]). The elevated process may run as a different
-//! administrator (an "over the shoulder" prompt), which is why the SID is
-//! passed rather than looked up there.
+//! Latch starts itself elevated with one of the helper flags and the unelevated
+//! user's own SID; that process makes the change and exits ([`run_elevated`]).
+//! The elevated process may run as a different administrator (an "over the
+//! shoulder" prompt), so Latch passes the SID instead of looking it up there.
 
 use std::ffi::c_void;
 use std::process::ExitCode;
@@ -80,18 +79,19 @@ const HELPER_WAIT_MS: u32 = 60_000;
 const EXIT_OK: u8 = 0;
 const EXIT_BAD_ARGS: u8 = 2;
 const EXIT_FAILED: u8 = 3;
-/// The grant would have replaced Windows' default rules; undone.
+/// The grant replaced Windows' default rules, so the helper undid it.
 const EXIT_ROLLED_BACK: u8 = 4;
-/// Removal could not take everything out; the rest was removed.
+/// Removal left some rules in place and took out the rest.
 const EXIT_PARTIAL: u8 = 5;
 
-/// Latch's admin step gave this account event access. Recorded when it
-/// succeeds, because only an administrator can read the rules themselves.
+/// Latch's admin step gave this account event access. Latch records the grant
+/// when it succeeds, because only an administrator can read the rules
+/// themselves.
 pub fn granted() -> bool {
     flag(GRANTED)
 }
 
-/// The one-time ask was already shown.
+/// Latch already showed the one-time ask.
 pub fn asked() -> bool {
     flag(ASKED)
 }
@@ -130,7 +130,7 @@ pub enum Outcome {
 }
 
 /// Ask Windows for admin approval and run `step` elevated. Blocks until the
-/// prompt is answered and the helper exits: call it off the UI thread.
+/// user answers the prompt and the helper exits: call it off the UI thread.
 pub fn run_step(step: AccessStep) -> Outcome {
     let flag = match step {
         AccessStep::Grant => GRANT_FLAG,
@@ -170,12 +170,12 @@ pub fn run_step(step: AccessStep) -> Outcome {
         return Outcome::Failed("Windows did not report on the admin step.".to_owned());
     }
     let process = Owned(info.hProcess);
-    // SAFETY: the handle is valid until `process` drops.
+    // SAFETY: the handle stays valid until `process` drops.
     if unsafe { WaitForSingleObject(process.0, HELPER_WAIT_MS) } != WAIT_OBJECT_0 {
         return Outcome::Failed("The admin step did not finish within a minute.".to_owned());
     }
     let mut code = 0u32;
-    // SAFETY: the handle is valid and the process has exited.
+    // SAFETY: the handle stays valid, and the process has exited.
     if unsafe { GetExitCodeProcess(process.0, &raw mut code) }.is_err() {
         return Outcome::Failed("Windows did not report how the admin step went.".to_owned());
     }
@@ -235,9 +235,9 @@ fn grant(user: &Sid) -> u8 {
     EXIT_OK
 }
 
-/// Add an allow rule for `user` on `guid`, then read it back. The rules that
-/// were there before must all still be there: if adding one replaced Windows'
-/// defaults, put things back as they were.
+/// Add an allow rule for `user` on `guid`, then read it back. Every earlier
+/// rule must survive: if adding one replaced Windows' defaults, put the old
+/// rules back.
 fn add_rule(guid: &GUID, user: &Sid, rights: u32) -> u8 {
     let Ok(before) = query_aces(guid) else {
         return EXIT_FAILED;
@@ -311,7 +311,7 @@ fn restore(guid: &GUID, aces: &[Ace]) -> Result<(), String> {
     }
 }
 
-/// One access control entry, kept whole so a DACL can be rebuilt exactly.
+/// One access control entry, whole, so Latch can rebuild a DACL exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Ace {
     kind: u8,
@@ -371,7 +371,7 @@ fn query_aces(guid: &GUID) -> Result<Vec<Ace>, String> {
 /// `acl` must point to a valid ACL.
 unsafe fn acl_aces(acl: *const ACL) -> Result<Vec<Ace>, String> {
     let mut info = ACL_SIZE_INFORMATION::default();
-    // SAFETY: valid ACL; `info` is the size the class needs.
+    // SAFETY: valid ACL; `info` has the size the class needs.
     unsafe {
         GetAclInformation(
             acl,
@@ -384,11 +384,11 @@ unsafe fn acl_aces(acl: *const ACL) -> Result<Vec<Ace>, String> {
     let mut aces = Vec::new();
     for index in 0..info.AceCount {
         let mut ace: *mut c_void = std::ptr::null_mut();
-        // SAFETY: index is below the ACL's count.
+        // SAFETY: `index` stays below the ACL's count.
         unsafe { GetAce(acl, index, &raw mut ace) }.map_err(|e| e.message())?;
         // SAFETY: every ACE starts with a header giving its size.
         let header = unsafe { &*ace.cast::<ACE_HEADER>() };
-        // SAFETY: the ACE is `AceSize` readable bytes.
+        // SAFETY: the ACE spans `AceSize` readable bytes.
         let raw =
             unsafe { std::slice::from_raw_parts(ace.cast::<u8>(), usize::from(header.AceSize)) }
                 .to_vec();
@@ -410,8 +410,8 @@ unsafe fn acl_aces(acl: *const ACL) -> Result<Vec<Ace>, String> {
     Ok(aces)
 }
 
-/// Replace `guid`'s DACL with `aces` in one write. The object name format
-/// for ETW GUIDs is not documented, so Latch reads the DACL under each
+/// Replace `guid`'s DACL with `aces` in one write. Microsoft does not document
+/// the object name format for ETW GUIDs, so Latch reads the DACL under each
 /// candidate name and writes only through the one that matches what ETW
 /// reports, then reads it back.
 fn write_aces(guid: &GUID, aces: &[Ace]) -> Result<(), String> {
@@ -430,7 +430,7 @@ fn write_aces(guid: &GUID, aces: &[Ace]) -> Result<(), String> {
     unsafe { InitializeAcl(acl, total, ACL_REVISION) }.map_err(|e| e.message())?;
     for ace in aces {
         // SAFETY: appends one well-formed ACE copied from a DACL; the buffer
-        // was sized for all of them.
+        // has room for all of them.
         unsafe {
             AddAce(
                 acl,
@@ -467,7 +467,8 @@ fn write_aces(guid: &GUID, aces: &[Ace]) -> Result<(), String> {
 fn named_aces(name: &HSTRING) -> Result<Vec<Ace>, String> {
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: a valid name; Windows allocates `descriptor`, freed below.
+    // SAFETY: a valid name; Windows allocates `descriptor`, and LocalFree below
+    // frees it.
     let status = unsafe {
         GetNamedSecurityInfoW(
             PCWSTR(name.as_ptr()),
@@ -486,10 +487,11 @@ fn named_aces(name: &HSTRING) -> Result<Vec<Ace>, String> {
     let aces = if dacl.is_null() {
         Ok(Vec::new())
     } else {
-        // SAFETY: the DACL points inside `descriptor`, alive until freed.
+        // SAFETY: the DACL points inside `descriptor`, alive until LocalFree
+        // below.
         unsafe { acl_aces(dacl) }
     };
-    // SAFETY: allocated by GetNamedSecurityInfoW with LocalAlloc.
+    // SAFETY: GetNamedSecurityInfoW allocated it with LocalAlloc.
     let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
     aces
 }
@@ -504,14 +506,14 @@ impl Sid {
 
     /// Copy a SID Windows owns.
     fn copy(sid: PSID) -> Result<Self, String> {
-        // SAFETY: `sid` came from Windows; IsValidSid checks it before the
-        // length is read.
+        // SAFETY: `sid` came from Windows; IsValidSid checks it before anything
+        // reads its length.
         if !unsafe { IsValidSid(sid) }.as_bool() {
             return Err("invalid SID".to_owned());
         }
-        // SAFETY: valid SID, checked above.
+        // SAFETY: IsValidSid accepted this SID above.
         let len = unsafe { GetLengthSid(sid) } as usize;
-        // SAFETY: a valid SID is `len` readable bytes.
+        // SAFETY: a valid SID spans `len` readable bytes.
         let bytes = unsafe { std::slice::from_raw_parts(sid.0.cast::<u8>(), len) };
         Ok(Self(bytes.to_vec()))
     }
@@ -519,7 +521,7 @@ impl Sid {
 
 fn current_user_sid() -> Result<Sid, String> {
     let mut token = HANDLE::default();
-    // SAFETY: the pseudo-handle needs no closing; `token` is closed below.
+    // SAFETY: the pseudo-handle needs no closing; `Owned` closes `token`.
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) }
         .map_err(|e| e.message())?;
     let token = Owned(token);
@@ -540,18 +542,19 @@ fn current_user_sid() -> Result<Sid, String> {
     }
     .map_err(|e| e.message())?;
     // SAFETY: Windows filled the buffer with a TOKEN_USER whose SID points
-    // inside the same buffer, which lives until the copy is made.
+    // inside the same buffer, which outlives the copy.
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
     Sid::copy(user.User.Sid)
 }
 
 fn sid_string(sid: &Sid) -> Result<String, String> {
     let mut text = PWSTR::null();
-    // SAFETY: valid SID; Windows allocates `text`, freed below.
+    // SAFETY: valid SID; Windows allocates `text`, and LocalFree below frees
+    // it.
     unsafe { ConvertSidToStringSidW(sid.psid(), &raw mut text) }.map_err(|e| e.message())?;
     // SAFETY: Windows returned a null-terminated string.
     let result = unsafe { text.to_string() }.map_err(|e| e.to_string());
-    // SAFETY: allocated by ConvertSidToStringSidW with LocalAlloc.
+    // SAFETY: ConvertSidToStringSidW allocated it with LocalAlloc.
     let _ = unsafe { LocalFree(Some(HLOCAL(text.0.cast::<c_void>()))) };
     result
 }
@@ -559,22 +562,23 @@ fn sid_string(sid: &Sid) -> Result<String, String> {
 fn sid_from_string(text: &str) -> Result<Sid, String> {
     let text = HSTRING::from(text);
     let mut sid = PSID::default();
-    // SAFETY: `text` is null-terminated; Windows allocates `sid`, freed below.
+    // SAFETY: `text` ends in a null; Windows allocates `sid`, and LocalFree
+    // below frees it.
     unsafe { ConvertStringSidToSidW(PCWSTR(text.as_ptr()), &raw mut sid) }
         .map_err(|e| e.message())?;
     let copy = Sid::copy(sid);
-    // SAFETY: allocated by ConvertStringSidToSidW with LocalAlloc.
+    // SAFETY: ConvertStringSidToSidW allocated it with LocalAlloc.
     let _ = unsafe { LocalFree(Some(HLOCAL(sid.0))) };
     copy
 }
 
-/// Closes the handle when dropped.
+/// Closes the handle on drop.
 struct Owned(HANDLE);
 
 impl Drop for Owned {
     fn drop(&mut self) {
         if !self.0.is_invalid() {
-            // SAFETY: an open handle, closed exactly once.
+            // SAFETY: an open handle that only this drop closes.
             let _ = unsafe { CloseHandle(self.0) };
         }
     }

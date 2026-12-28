@@ -1,4 +1,4 @@
-//! A single-line text field, adapted from gpui's `input` example.
+//! A single-line text field that adapts gpui's `input` example.
 //!
 //! It commits on Enter or when it loses focus, and Escape puts back the last
 //! committed text. Owners subscribe to [`TextInputEvent`].
@@ -78,8 +78,8 @@ pub enum TextInputEvent {
     Submit(String),
 }
 
-/// Draws the list under a search field, or nothing while it is closed. Gets
-/// where the field was in the last frame.
+/// Draws the list under a search field, or nothing while closed. Gets the
+/// field's bounds in the last frame.
 pub type Dropdown = Rc<dyn Fn(Option<Bounds<Pixels>>, &mut Window, &mut App) -> Option<AnyElement>>;
 
 pub struct TextInput {
@@ -99,11 +99,10 @@ pub struct TextInput {
     /// Horizontal scroll, so the caret stays in view in long text.
     scroll_x: Pixels,
     is_selecting: bool,
-    /// Shown before the text.
+    /// Stands before the text.
     icon: Option<&'static str>,
-    /// Makes this a combo box. The list is drawn inside the field's element,
-    /// so a screen reader can follow its highlight while the field has the
-    /// focus.
+    /// Makes this a combo box. The list draws inside the field's element, so a
+    /// screen reader can follow its highlight while the field has the focus.
     dropdown: Option<Dropdown>,
     _blur: Subscription,
 }
@@ -178,7 +177,8 @@ impl TextInput {
         cx.notify();
     }
 
-    /// True while the user is editing, so a reload must not clobber it.
+    /// True while the field holds an unsaved edit and the focus, so a reload
+    /// must not clobber it.
     pub fn is_editing(&self, window: &Window) -> bool {
         self.focus.is_focused(window) && self.content != self.committed
     }
@@ -418,8 +418,8 @@ impl TextInput {
         self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
     }
 
-    /// The previous character boundary. Exe names and game titles are
-    /// plain text, so characters are close enough to graphemes here.
+    /// The previous character boundary. Exe names and game titles hold plain
+    /// text, so characters come close enough to graphemes here.
     fn previous_boundary(&self, offset: usize) -> usize {
         self.content[..offset]
             .char_indices()
@@ -565,7 +565,7 @@ impl EntityInputHandler for TextInput {
     }
 }
 
-/// Colors the line element needs, captured at render time.
+/// Colors the line element needs, from render time.
 #[derive(Clone, Copy)]
 struct Ink {
     placeholder: Hsla,

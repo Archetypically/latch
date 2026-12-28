@@ -1,13 +1,13 @@
 //! Wires Latch together.
 //!
 //! Threads:
-//! - main: gpui. Owns the windows, shows toasts, and is the hub every other
-//!   thread reports to through one async channel.
+//! - main: gpui, the hub. Owns the windows, shows toasts, and hears from every
+//!   other thread through one async channel.
 //! - runtime: [`crate::core::runtime::Runtime`], detecting games and engaging.
 //! - event detection: an ETW consumer and an exit waiter
 //!   ([`crate::win::events`]), when event-driven detection runs.
 //! - tray: its own hidden window and message loop ([`crate::win::tray`]).
-//! - short-lived workers for update checks.
+//! - short-lived workers for update checks and event access steps.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -41,14 +41,14 @@ use crate::win::{
     autostart, event_access, instance, paths, process::WinProcessControl, shell, update,
 };
 
-/// The app identity toasts are posted under.
+/// Windows shows our toasts under this app identity.
 const APP_ID: &str = "Archetypically.Latch";
 /// Toasts replace each other: one quiet notification at a time.
 const NOTICE_TAG: &str = "latch-transition";
 /// Daily update check; the first one runs a minute after start.
 const UPDATE_EVERY: Duration = Duration::from_hours(24);
 const UPDATE_FIRST: Duration = Duration::from_secs(60);
-/// While a game is engaged, a found update is retried this often.
+/// While a game stays engaged, retry a found update this often.
 const UPDATE_RETRY: Duration = Duration::from_mins(10);
 /// How long the tray thread holds a Quit (at sign-out, Windows ends the
 /// process once it returns) waiting for the release to finish.
@@ -69,7 +69,7 @@ enum AppEvent {
     Access(AccessStep, GrantStatus),
     /// The settings window asked for an event access step.
     AccessStep(AccessStep),
-    /// An update is installed and the new binary is starting: exit now.
+    /// The updater installed an update and started the new binary: exit now.
     RestartForUpdate,
 }
 
@@ -123,7 +123,7 @@ impl Services for AppServices {
             .watcher
             .lock()
             .map_or_else(|_| Vec::new(), |mut w| w.running_apps(events::image_path));
-        // Windows' own programs are no one's games.
+        // Leave out Windows' own programs.
         if let Some(windows) = std::env::var_os("SystemRoot").map(PathBuf::from) {
             running.retain(|app| {
                 !app.path
@@ -164,8 +164,8 @@ impl Services for AppServices {
 }
 
 /// Releases everything exactly once, from whichever path gets there first:
-/// the hub's quit, gpui's quit (say, at sign-out), or neither (the tray's
-/// sign-out handler waits on [`Releaser::wait`]).
+/// the hub's quit or gpui's quit (say, at sign-out). The tray's sign-out
+/// handler waits on [`Releaser::wait`].
 struct Releaser {
     commands: mpsc::Sender<Command>,
     runtime: Mutex<Option<thread::JoinHandle<()>>>,
@@ -177,7 +177,8 @@ impl Releaser {
     /// Stop the runtime (which releases every dimension), mark the release
     /// done, then remove the tray icon. Later calls do nothing.
     fn release(&self) {
-        // Held through the join, so a second caller waits for the first.
+        // Hold the lock through the join, so a second caller waits for the
+        // first.
         let mut runtime = self.runtime.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(handle) = runtime.take() {
             let _ = self.commands.send(Command::Shutdown);
@@ -186,8 +187,8 @@ impl Releaser {
             let _ = handle.join();
         }
         drop(runtime);
-        // Signal before the tray shutdown: the tray thread may be blocked in
-        // `wait`, and the tray shutdown waits for that thread.
+        // Signal before the tray shutdown: the tray thread may sit in `wait`,
+        // and the tray shutdown waits for that thread.
         *self.done.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.done.1.notify_all();
         let tray = self
@@ -228,7 +229,7 @@ struct Hub {
     snapshot: Snapshot,
     status: AppStatus,
     releaser: Arc<Releaser>,
-    /// A game is engaged; updates wait while this is true.
+    /// True while a game stays engaged; updates wait meanwhile.
     engaged: Arc<AtomicBool>,
     updating: bool,
 }
@@ -237,8 +238,8 @@ struct Hub {
 #[allow(clippy::too_many_lines)] // the startup sequence, in order
 pub fn run(args: &[String]) -> ExitCode {
     // Setup and uninstall run without the log: the log would create the data
-    // folder (which marks Latch as used before, so a cancelled setup would
-    // never be offered again), and uninstall may be deleting that folder.
+    // folder (which marks Latch as used before, so Latch would never offer a
+    // cancelled setup again), and uninstall may delete that folder.
     if args.iter().any(|a| a == setup::UNINSTALL_FLAG) {
         return ui::run_setup(ui::SetupMode::Uninstall, false);
     }
@@ -263,7 +264,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let wait = if restarted {
         update::RESTARTED_WAIT
     } else if after_setup {
-        // Setup holds the mutex until its window has closed.
+        // Setup holds the mutex until its window closes.
         AFTER_SETUP_WAIT
     } else {
         Duration::ZERO
@@ -272,7 +273,8 @@ pub fn run(args: &[String]) -> ExitCode {
         if restarted || after_setup {
             log::info!("another Latch still runs; exiting");
         } else {
-            // Started again from Start or a shortcut: bring up the running one.
+            // The user started Latch again, from Start or a shortcut: bring up
+            // the running one.
             log::info!("another Latch already runs; asking it to open settings");
             instance::show_running();
         }
@@ -309,7 +311,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
     let tray = spawn_tray(events.clone(), Arc::clone(&releaser));
     // Setup and uninstall ask a running Latch to quit, so it can release
-    // its game settings before its file is replaced or removed.
+    // its game settings before they replace or remove its file.
     let quit_events = events.clone();
     instance::listen_for_quit(move || {
         let _ = quit_events.send_blocking(AppEvent::Tray(TrayAction::Quit));
@@ -323,7 +325,7 @@ pub fn run(args: &[String]) -> ExitCode {
         *releaser.tray.lock().unwrap_or_else(PoisonError::into_inner) = Some(tray.clone());
     }
     let engaged = Arc::new(AtomicBool::new(false));
-    // Always scheduled: each run re-reads `check_updates` from the config.
+    // Schedule these always: each run re-reads `check_updates` from the config.
     schedule_update_checks(events.clone());
 
     let services: Arc<dyn Services> = Arc::new(AppServices {
@@ -385,7 +387,7 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 impl Hub {
-    /// Returns true once Latch is shutting down.
+    /// Returns true once Latch shuts down.
     fn handle(&mut self, event: AppEvent, cx: &mut App) -> bool {
         match event {
             AppEvent::Snapshot(snapshot) => {
@@ -584,7 +586,7 @@ fn spawn_tray(events: EventTx, releaser: Arc<Releaser>) -> Option<Tray> {
         let _ = events.send_blocking(AppEvent::Tray(action));
         if quit {
             // At sign-out Windows ends the process once the tray's handler
-            // returns: hold it until the release is done. The release
+            // returns: hold it until the release finishes. The release
             // signals before it shuts the tray down, so this never
             // deadlocks with that join.
             releaser.wait(RELEASE_WAIT);
@@ -620,9 +622,8 @@ fn schedule_update_checks(events: EventTx) {
 }
 
 /// Check and install on a worker thread. An install never runs while a game
-/// is engaged (it would toggle HDR mid-game): it waits, retrying every
-/// [`UPDATE_RETRY`] until no game is engaged. Returns false if the thread
-/// could not start.
+/// stays engaged (it would toggle HDR mid-game): it waits, and retries every
+/// [`UPDATE_RETRY`]. Returns false if the thread could not start.
 fn spawn_update_check(events: EventTx, engaged: Arc<AtomicBool>) -> bool {
     thread::Builder::new()
         .name("latch-update".into())

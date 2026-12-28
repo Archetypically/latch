@@ -1,4 +1,5 @@
-//! Windows HDR through `DisplayConfigSetDeviceInfo`. See SPEC.md, HDR implementation.
+//! Windows HDR through `DisplayConfigSetDeviceInfo`. See SPEC.md, HDR
+//! implementation.
 //!
 //! Two layers:
 //!
@@ -10,8 +11,7 @@
 //!    remembers their prior state on the first engage, sets and verifies, and
 //!    restores on release.
 //!
-//! Everything here is unverified on real hardware: it was written and
-//! type-checked on Linux.
+//! Unverified on real hardware: the author wrote and type-checked it on Linux.
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
@@ -46,13 +46,13 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>, DimensionError> {
 /// returns.
 const VERIFY_RETRY_DELAY: Duration = Duration::from_millis(250);
 
-/// The value reported when no connected display can do HDR.
+/// The value to report when no connected display can do HDR.
 const NO_HDR_DISPLAY: &str = "No HDR display";
 
 /// What a display looked like before the first engage, to restore on release.
 #[derive(Debug, Clone)]
 struct Remembered {
-    /// For logs only; the map key is the [`ffi::TargetKey`].
+    /// For logs only; the [`ffi::TargetKey`] keys the map.
     name: String,
     hdr_enabled: bool,
 }
@@ -60,8 +60,8 @@ struct Remembered {
 /// The HDR dimension.
 #[derive(Debug, Default)]
 pub struct Hdr {
-    /// `Some` while a game engage is in effect: each engaged display's state
-    /// from before the first engage. Cleared by release.
+    /// `Some` while a game engage holds: each engaged display's state from
+    /// before the first engage. Release clears it.
     prior: Option<HashMap<ffi::TargetKey, Remembered>>,
 }
 
@@ -74,10 +74,10 @@ impl Hdr {
         self.prior.is_some()
     }
 
-    /// Remember the current state of `selected` displays not yet remembered.
-    /// The first engage after a release starts the map; a later engage (a
-    /// second game, perhaps naming another monitor) only adds to it, so the
-    /// state from before the first game is kept.
+    /// Remember the current state of the `selected` displays the map lacks. The
+    /// first engage after a release starts the map; a later engage (a second
+    /// game, perhaps naming another monitor) only adds to it, so it keeps the
+    /// state from before the first game.
     fn remember(&mut self, selected: &[&ffi::Target]) {
         let prior = self.prior.get_or_insert_with(HashMap::new);
         for target in selected {
@@ -168,7 +168,7 @@ impl Dimension for Hdr {
                 Ok(summarize(&reread(&touched)?))
             }
         })?;
-        // Forgotten only once restored, so a failed release can be retried.
+        // Forget only after a restore, so a failed release can run again.
         self.prior = None;
         Ok(state)
     }
@@ -201,9 +201,9 @@ impl Dimension for Hdr {
     }
 }
 
-/// The displays a profile targets. `None` is every HDR-capable display
+/// The displays a profile targets. `None` selects every HDR-capable display
 /// (possibly none). A name matches case-insensitively; two identical monitors
-/// share a name and are both selected.
+/// share a name, so it selects both.
 fn select<'a>(
     targets: &'a [ffi::Target],
     monitor: Option<&str>,
@@ -234,8 +234,7 @@ fn names_match(name: &str, wanted: &str) -> bool {
     name.trim().to_lowercase() == wanted.to_lowercase()
 }
 
-/// Remembered displays that are still connected, paired with what was
-/// remembered.
+/// Remembered displays that remain connected, each with its remembered state.
 fn present<'a>(
     targets: &'a [ffi::Target],
     prior: &'a HashMap<ffi::TargetKey, Remembered>,
@@ -245,9 +244,9 @@ fn present<'a>(
         .filter_map(move |t| prior.get(&t.key).map(|r| (t, r)))
 }
 
-/// Set one display's HDR and verify it took. Idempotent: a display already in
-/// `want` is left alone. A display that rejects the set as unsupported is
-/// skipped, not failed.
+/// Set one display's HDR and verify it took. Idempotent: leaves a display
+/// already in `want` alone. Skips a display that rejects the set as
+/// unsupported, without failing.
 fn set_verified(target: &ffi::Target, want: bool) -> Result<(), DimensionError> {
     if target.hdr_enabled == want {
         log::debug!("HDR: {} already {}", target.name, on_off(want));
@@ -260,8 +259,8 @@ fn set_verified(target: &ffi::Target, want: bool) -> Result<(), DimensionError> 
         log::debug!("HDR: {} switched {}", target.name, on_off(want));
         return Ok(());
     }
-    // The switch may still be in flight: wait and look again; if it still
-    // disagrees, ask once more and give it one more wait.
+    // Windows may still have the switch in flight: wait and look again; if it
+    // still disagrees, ask once more and give it one more wait.
     log::debug!(
         "HDR: {} did not read back {} yet; retrying",
         target.name,
@@ -314,7 +313,7 @@ fn read_enabled(target: &ffi::Target) -> Result<bool, DimensionError> {
         .map_err(|code| ffi::read_error(&target.name, code))
 }
 
-/// Fresh copies of `targets` with their HDR state read again.
+/// Fresh copies of `targets`, with their HDR state read again.
 fn reread(targets: &[&ffi::Target]) -> Result<Vec<ffi::Target>, DimensionError> {
     targets
         .iter()
@@ -329,7 +328,7 @@ fn reread(targets: &[&ffi::Target]) -> Result<Vec<ffi::Target>, DimensionError> 
         .collect()
 }
 
-/// Every per-display failure joined into one error, or the success state.
+/// Join every per-display failure into one error, or return the success state.
 fn finish(
     failures: Vec<DimensionError>,
     ok: impl FnOnce() -> Result<DimensionState, DimensionError>,
@@ -396,17 +395,17 @@ mod ffi {
 
     // ---- Device-info types and packets -----------------------------------
     //
-    // Windows 11 24H2 (build 26100) split HDR from wide color gamut. The new
-    // types are not in the windows crate. Values and layouts are pinned from
-    // mingw-w64 `mingw-w64-headers/include/wingdi.h` (master, read
-    // 2026-12-18: the `_DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2` and
+    // Windows 11 24H2 (build 26100) split HDR from wide color gamut. The
+    // windows crate lacks the new types. These values and layouts come from
+    // mingw-w64 `mingw-w64-headers/include/wingdi.h` (master, read 2026-12-18:
+    // the `_DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2` and
     // `_DISPLAYCONFIG_SET_HDR_STATE` typedefs and the
-    // `DISPLAYCONFIG_DEVICE_INFO_TYPE` enum), as SPEC.md pins them from
-    // there and from Kodi's `SDK_26100.h` shim:
+    // `DISPLAYCONFIG_DEVICE_INFO_TYPE` enum), as SPEC.md pins them from there
+    // and from Kodi's `SDK_26100.h` shim:
     //
     //   DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15
     //   DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE             = 16
-    //   DISPLAYCONFIG_DEVICE_INFO_SET_WCG_STATE             = 17  (never used)
+    //   DISPLAYCONFIG_DEVICE_INFO_SET_WCG_STATE             = 17  (unused)
     //
     //   GET_ADVANCED_COLOR_INFO_2 { header; union { bitfield; UINT32 value };
     //     DISPLAYCONFIG_COLOR_ENCODING colorEncoding; UINT32 bitsPerColorChannel;
@@ -420,8 +419,8 @@ mod ffi {
     //   SET_HDR_STATE { header; union { enableHdr:1, reserved:31; UINT32 value } }
     //                                                                // 24 bytes
     //
-    // MSVC allocates UINT32 bitfields from the least significant bit, so
-    // "bit N" is `1 << N` of the union's `value` word.
+    // MSVC allocates UINT32 bitfields from the least significant bit, so "bit
+    // N" means `1 << N` of the union's `value` word.
 
     const GET_ADVANCED_COLOR_INFO_2: DISPLAYCONFIG_DEVICE_INFO_TYPE =
         DISPLAYCONFIG_DEVICE_INFO_TYPE(15);
@@ -434,18 +433,18 @@ mod ffi {
     const INFO2_HDR_USER_ENABLED: u32 = 1 << 5;
     const SET_HDR_ENABLE: u32 = 1 << 0;
 
-    // Pre-24H2 layout (in the windows crate; mirrored here as a plain `value`
-    // word), from `_DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO` in the Windows SDK
+    // Pre-24H2 layout (in the windows crate; a plain `value` word mirrors it
+    // here), from `_DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO` in the Windows SDK
     // `wingdi.h` (same in mingw-w64's): advancedColorSupported:1,
     // advancedColorEnabled:1, wideColorEnforced:1,
     // advancedColorForceDisabled:1, reserved:28; and
     // SET_ADVANCED_COLOR_STATE { enableAdvancedColor:1, reserved:31 }.
     //
     // Before 24H2, Auto Color Management on an SDR display also reports
-    // advanced color as supported and enabled, with wideColorEnforced set.
-    // That is wide color gamut, not HDR, and SPEC says Latch must not change
-    // WCG, so a display with wideColorEnforced set counts as neither
-    // HDR-capable nor HDR-on.
+    // advanced color as supported and enabled, and sets wideColorEnforced. That
+    // means wide color gamut, not HDR, and SPEC says Latch must not change WCG,
+    // so a display that sets wideColorEnforced counts as neither HDR-capable
+    // nor HDR-on.
     const INFO_ADVANCED_COLOR_SUPPORTED: u32 = 1 << 0;
     const INFO_ADVANCED_COLOR_ENABLED: u32 = 1 << 1;
     const INFO_WIDE_COLOR_ENFORCED: u32 = 1 << 2;
@@ -500,23 +499,23 @@ mod ffi {
     ///
     /// # Safety
     ///
-    /// Implementors must be `#[repr(C)]`, begin with a
-    /// `DISPLAYCONFIG_DEVICE_INFO_HEADER`, and have exactly the size and
-    /// layout Windows uses for `KIND`: Windows reads or writes `header.size`
-    /// bytes through the header pointer.
+    /// Implementors must use `#[repr(C)]`, begin with a
+    /// `DISPLAYCONFIG_DEVICE_INFO_HEADER`, and have exactly the size and layout
+    /// Windows uses for `KIND`: Windows reads or writes `header.size` bytes
+    /// through the header pointer.
     unsafe trait Packet: Default {
         const KIND: DISPLAYCONFIG_DEVICE_INFO_TYPE;
         fn header_mut(&mut self) -> &mut DISPLAYCONFIG_DEVICE_INFO_HEADER;
     }
 
-    // SAFETY: repr(C), header first, 36 bytes as pinned above for type 15.
+    // SAFETY: repr(C), header first, 36 bytes, the layout above for type 15.
     unsafe impl Packet for AdvancedColorInfo2 {
         const KIND: DISPLAYCONFIG_DEVICE_INFO_TYPE = GET_ADVANCED_COLOR_INFO_2;
         fn header_mut(&mut self) -> &mut DISPLAYCONFIG_DEVICE_INFO_HEADER {
             &mut self.header
         }
     }
-    // SAFETY: repr(C), header first, 24 bytes as pinned above for type 16.
+    // SAFETY: repr(C), header first, 24 bytes, the layout above for type 16.
     unsafe impl Packet for SetHdrState {
         const KIND: DISPLAYCONFIG_DEVICE_INFO_TYPE = SET_HDR_STATE;
         fn header_mut(&mut self) -> &mut DISPLAYCONFIG_DEVICE_INFO_HEADER {
@@ -524,7 +523,7 @@ mod ffi {
         }
     }
     // SAFETY: repr(C), header first, same size as the windows crate's
-    // DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO (asserted above).
+    // DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO (an assert above checks it).
     unsafe impl Packet for AdvancedColorInfo {
         const KIND: DISPLAYCONFIG_DEVICE_INFO_TYPE =
             DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
@@ -533,7 +532,7 @@ mod ffi {
         }
     }
     // SAFETY: repr(C), header first, same size as the windows crate's
-    // DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE (asserted above).
+    // DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE (an assert above checks it).
     unsafe impl Packet for SetAdvancedColorState {
         const KIND: DISPLAYCONFIG_DEVICE_INFO_TYPE =
             DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
@@ -550,13 +549,13 @@ mod ffi {
     }
 
     /// `size_of::<T>()` as a Win32 `u32` size field.
-    #[allow(clippy::cast_possible_truncation)] // guarded by the assert on the line above the cast
+    #[allow(clippy::cast_possible_truncation)] // the assert above the cast guards it
     const fn size_u32<T>() -> u32 {
         assert!(size_of::<T>() <= u32::MAX as usize);
         size_of::<T>() as u32
     }
 
-    /// A zeroed packet of type `P` addressed to `target`.
+    /// A zeroed packet of type `P` for `target`.
     fn packet<P: Packet>(target: TargetId) -> P {
         let mut packet = P::default();
         *packet.header_mut() = DISPLAYCONFIG_DEVICE_INFO_HEADER {
@@ -568,11 +567,11 @@ mod ffi {
         packet
     }
 
-    /// `DisplayConfigGetDeviceInfo`; `Err` is the Win32 error code.
+    /// `DisplayConfigGetDeviceInfo`; `Err` holds the Win32 error code.
     fn get<P: Packet>(target: TargetId) -> Result<P, u32> {
         let mut packet = packet::<P>(target);
         // SAFETY: `P: Packet` guarantees a repr(C) struct that starts with a
-        // header whose type and size match its layout; the pointer is valid
+        // header whose type and size match its layout; the pointer stays valid
         // and exclusive for the duration of the call.
         let code = unsafe { DisplayConfigGetDeviceInfo(packet.header_mut()) };
         if code == 0 {
@@ -582,7 +581,7 @@ mod ffi {
         }
     }
 
-    /// `DisplayConfigSetDeviceInfo`; `Err` is the Win32 error code.
+    /// `DisplayConfigSetDeviceInfo`; `Err` holds the Win32 error code.
     fn set<P: Packet>(mut packet: P) -> Result<(), u32> {
         // SAFETY: as in `get`; Windows only reads through the pointer.
         let code = unsafe { DisplayConfigSetDeviceInfo(&raw const *packet.header_mut()) };
@@ -626,8 +625,8 @@ mod ffi {
             dwOSVersionInfoSize: size_u32::<OSVERSIONINFOW>(),
             ..Default::default()
         };
-        // SAFETY: `info` is a valid, writable OSVERSIONINFOW with its size
-        // field set, as RtlGetVersion requires.
+        // SAFETY: `info` points to a valid, writable OSVERSIONINFOW whose size
+        // field holds its size, as RtlGetVersion requires.
         let status = unsafe { RtlGetVersion(&raw mut info) };
         status.is_ok().then(|| {
             log::debug!(
@@ -661,16 +660,16 @@ mod ffi {
     }
 
     /// What identifies a display across a driver reset or GPU change, for
-    /// remembering its prior state: the monitor's device path, which a TDR
-    /// does not change (the adapter LUID does). Falls back to the
-    /// [`TargetId`] when Windows gives no path.
+    /// remembering its prior state: the monitor's device path, which survives a
+    /// TDR (the adapter LUID does not). Falls back to the [`TargetId`] when
+    /// Windows gives no path.
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     pub(super) enum TargetKey {
         DevicePath(String),
         Id(TargetId),
     }
 
-    /// An active display and its HDR state as read just now.
+    /// An active display and its HDR state at the last read.
     #[derive(Debug, Clone)]
     pub(super) struct Target {
         /// For calls; valid until the topology changes.
@@ -702,10 +701,10 @@ mod ffi {
         ))
     }
 
-    /// Every active display with its name and HDR state. A display whose
-    /// color state cannot be read (virtual and indirect displays, or one
-    /// mid mode change) is listed as not HDR-capable rather than failing the
-    /// whole list.
+    /// Every active display with its name and HDR state. When Windows cannot
+    /// give a display's color state (virtual and indirect displays, or one mid
+    /// mode change), the list marks it as not HDR-capable instead of failing
+    /// whole.
     pub(super) fn targets() -> Result<Vec<Target>, DimensionError> {
         Ok(active_target_ids()?
             .into_iter()
@@ -777,9 +776,9 @@ mod ffi {
             check(sized)?;
             let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
             let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
-            // SAFETY: the arrays hold exactly the element counts passed in;
-            // Windows writes at most that many and updates the counts. The
-            // topology id must be null with QDC_ONLY_ACTIVE_PATHS.
+            // SAFETY: the arrays hold exactly the element counts this passes
+            // in; Windows writes at most that many and updates the counts.
+            // QDC_ONLY_ACTIVE_PATHS requires a null topology id.
             let queried = unsafe {
                 QueryDisplayConfig(
                     QDC_ONLY_ACTIVE_PATHS,

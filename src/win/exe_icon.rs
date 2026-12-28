@@ -13,9 +13,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::glyph::{OwnedBitmap, bgra_info};
 
 /// The first icon in the exe at `path`, the one Explorer shows, `size` pixels
-/// square: BGRA, straight alpha. `None` if the file is gone, has no icon, or
-/// Windows won't let Latch read it. Reads the file, so call it off the UI
-/// thread. Nothing in the exe runs.
+/// square: BGRA, straight alpha. `None` if the file no longer exists, has no
+/// icon, or Windows won't let Latch read it. Reads the file, so call it off the
+/// UI thread. Nothing in the exe runs.
 pub fn load(path: &Path, size: u32) -> Option<Vec<u8>> {
     let edge = i32::try_from(size).ok()?;
     // The call takes a fixed buffer, so a path past MAX_PATH has no icon.
@@ -29,8 +29,8 @@ pub fn load(path: &Path, size: u32) -> Option<Vec<u8>> {
         return None;
     }
     let mut icons = [HICON::default()];
-    // SAFETY: `file` is null-terminated and `icons` has room for the one icon
-    // asked for.
+    // SAFETY: `file` ends in a null, and `icons` has room for the one icon this
+    // asks for.
     let found = unsafe { PrivateExtractIconsW(&file, 0, edge, edge, Some(&mut icons), None, 0) };
     if found != 1 || icons[0].is_invalid() {
         return None;
@@ -38,7 +38,7 @@ pub fn load(path: &Path, size: u32) -> Option<Vec<u8>> {
     let icon = OwnedIcon(icons[0]);
 
     let mut info = ICONINFO::default();
-    // SAFETY: the icon is live and `info` receives two bitmaps we then own.
+    // SAFETY: the icon stays live, and `info` receives two bitmaps we then own.
     unsafe { GetIconInfo(icon.0, &raw mut info) }.ok()?;
     let mask = OwnedBitmap(info.hbmMask);
     let color = OwnedBitmap(info.hbmColor);
@@ -70,7 +70,7 @@ fn read(bitmap: HBITMAP, edge: i32) -> Option<Vec<u8>> {
     let rows = u32::try_from(edge).ok()?;
     let mut info = bgra_info(edge);
     let mut pixels = vec![0_u8; (rows as usize).pow(2) * 4];
-    // SAFETY: the bitmap is in no DC, `info` asks for `edge` 32-bit rows, and
+    // SAFETY: no DC holds the bitmap, `info` asks for `edge` 32-bit rows, and
     // `pixels` holds exactly that many bytes.
     let copied = unsafe {
         let dc = CreateCompatibleDC(None);
@@ -93,7 +93,8 @@ struct OwnedIcon(HICON);
 
 impl Drop for OwnedIcon {
     fn drop(&mut self) {
-        // SAFETY: PrivateExtractIconsW made this icon for us; destroyed once.
+        // SAFETY: PrivateExtractIconsW made this icon for us, and only this
+        // drop destroys it.
         let _ = unsafe { DestroyIcon(self.0) };
     }
 }

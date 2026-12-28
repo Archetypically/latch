@@ -1,7 +1,7 @@
-//! A small file logger: `%LOCALAPPDATA%\Latch\latch.log`, rotated at 1 MB.
+//! A small file logger: `%LOCALAPPDATA%\Latch\latch.log`.
 //!
-//! One previous file is kept as `latch.log.1`. Lines are
-//! `2026-12-18T03:04:05Z INFO  hdr: message`.
+//! It rotates at 1 MB and keeps one previous file, `latch.log.1`. Lines look
+//! like `2026-12-18T03:04:05Z INFO  hdr: message`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -18,8 +18,8 @@ struct FileLogger {
     file: Mutex<Option<File>>,
 }
 
-/// Install the logger. Logging to a file that cannot be opened is skipped
-/// silently: a missing log is never a reason not to start.
+/// Install the logger. If the file does not open, skip logging silently: a
+/// missing log must never stop Latch from starting.
 pub fn init(path: &Path, level: LevelFilter) {
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);

@@ -1,9 +1,9 @@
-//! Latch's mark, drawn on its 16-unit pixel grid: an L (the frame) and a
-//! square (the block) that seats in its crook when a game is engaged. The
-//! geometry matches the tray icon in `src/win/icon.rs`, which is the source
-//! of truth. The throw drops the block into the crook from up and to the
-//! right (DESIGN.md: 180 ms in, 150 ms back out, one curve); see
-//! [`super::Throw`] for how an interrupted drop turns around.
+//! Latch's mark, drawn on its 16-unit pixel grid: an L (the frame) and a square
+//! (the block) that seats in its crook when a game engages. The geometry
+//! matches the tray icon in `src/win/icon.rs`, the source of truth. The throw
+//! drops the block into the crook from up and to the right (DESIGN.md: 180 ms
+//! in, 150 ms back out, one curve); see [`super::Throw`] for how an interrupted
+//! drop turns around.
 
 use std::time::Instant;
 
@@ -30,10 +30,10 @@ pub struct MarkState {
     pub attention: bool,
 }
 
-/// The mark at `size` logical pixels square. `key` keeps the animation
-/// state of two marks in one window apart. `opened` is the throw generation
-/// when the window opened: the block drops only for a change the window saw
-/// happen, so a window opened mid-drop draws where the block is going.
+/// The mark at `size` logical pixels square. `key` keeps the animation state of
+/// two marks in one window apart. `opened` holds the throw generation when the
+/// window opened: the block drops only for a change the window saw happen, so a
+/// window opened mid-drop draws the block at its destination.
 pub fn mark(
     key: &'static str,
     state: MarkState,
@@ -60,10 +60,10 @@ pub fn mark_with(
     let u = |units: f32| px(units * unit);
     let ink = theme.text;
 
-    // Animate only a real idle/engaged change that happened while this
-    // window was open, and only while the mark agrees with it. With
-    // "Animation effects" off the block is simply where it belongs.
-    // Attention shows the block in place, notched, in the mark's red.
+    // Animate only a real idle/engaged change that happened while this window
+    // stood open, and only while the mark agrees with it. With "Animation
+    // effects" off the block takes its place at once. Attention shows the block
+    // in place, notched, in the mark's red.
     let animating = !state.attention
         && throw.generation != opened
         && throw.engaged == state.engaged
@@ -123,12 +123,12 @@ pub fn mark_with(
             .opacity(at)
     };
     let block: Option<AnyElement> = if animating {
-        // The block's place comes from the clock of the change itself, not
-        // from when this element first drew: both windows agree, and a
-        // change that interrupts a drop carries on from the block's spot.
-        // Frames keep coming while `throw.moving()`: gpui's own clock for
-        // this id starts at the first draw, which is never before the
-        // throw's `at`, and runs the same duration, so it ends no earlier.
+        // The block's place comes from the clock of the change itself, not from
+        // this element's first draw: both windows agree, and a change that
+        // interrupts a drop carries on from the block's spot. Frames keep
+        // coming while `throw.moving()`: gpui's own clock for this id starts at
+        // the first draw, never before the throw's `at`, and runs the same
+        // duration, so it ends no earlier.
         Some(
             block
                 .with_animation(

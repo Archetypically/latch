@@ -19,7 +19,7 @@ name = "latch"
 path = "src/main.rs"
 
 # Platform-neutral core: config, profile resolution, the runtime loop, logging,
-# version comparison. Compiles on Linux so the logic can be checked anywhere.
+# version comparison. Compiles on Linux so any machine can check the logic.
 [dependencies]
 log = { version = "0.4.35", features = ["std"] }
 roxmltree = "0.21.3"

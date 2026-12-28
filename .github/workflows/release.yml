@@ -1,13 +1,13 @@
 name: Release
 
 # Every merge to main builds latch.exe and publishes it as a GitHub Release,
-# with latch-portable.zip beside it (the same exe and the portable marker).
-# The version is Cargo.toml's when that has no tag yet (a hand bump);
-# otherwise it is the highest v-tag with the patch number raised by one. The
-# bump is written into Cargo.toml in the runner only, so the binary reports
-# it; nothing is committed back to main. A commit that already carries a
-# release tag is not published twice. The running app updates itself from
-# the newest release within a day.
+# with latch-portable.zip beside it (the same exe and the portable marker). The
+# version comes from Cargo.toml when that has no tag yet (a hand bump);
+# otherwise from the highest v-tag with the patch number raised by one. The bump
+# goes into Cargo.toml in the runner only, so the binary reports it; nothing
+# commits it back to main. A commit that already carries a release tag does not
+# publish twice. The running app updates itself from the newest release within a
+# day.
 on:
   push:
     branches: [main]
@@ -27,7 +27,7 @@ jobs:
     runs-on: windows-latest
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
-      # (actions/checkout#1843), and this repository is SHA-256.
+      # (actions/checkout#1843), and this repository uses SHA-256.
       - name: Check out
         shell: bash
         env:
@@ -71,8 +71,8 @@ jobs:
           }
           Write-Host "Cargo.toml says $cargo; releasing $version"
           if ($version -ne $cargo) {
-            # The first `version = ` line is [package]'s. Cargo.lock follows
-            # on the next build.
+            # The first `version = ` line belongs to [package]. Cargo.lock
+            # follows on the next build.
             $toml = Get-Content Cargo.toml -Raw
             $toml = ([regex]'(?m)^version = "[^"]*"').Replace($toml, "version = `"$version`"", 1)
             Set-Content Cargo.toml $toml -NoNewline

@@ -5,17 +5,17 @@ use crate::core::dimension::{DimensionKind, DimensionState};
 /// Everything the tray and the windows show. Cheap to clone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    /// The game whose profile is engaged, if any.
+    /// The engaged game, if any.
     pub active: Option<ActiveGame>,
-    /// Watching is paused: nothing engages until resumed.
+    /// The user paused watching: nothing engages until they resume.
     pub paused: bool,
     /// One row per dimension, in [`DimensionKind`] order.
     pub dimensions: Vec<DimensionStatus>,
-    /// The config on disk is broken; the last good one is in use.
+    /// What broke the config on disk; the last good one still applies.
     pub config_error: Option<String>,
-    /// A manual override is holding a dimension away from its profile.
+    /// A manual override holds a dimension away from its profile.
     pub overridden: bool,
-    /// How games are being detected right now.
+    /// How Latch detects games right now.
     pub detection: Detection,
     pub finished: Finished,
 }
@@ -29,7 +29,7 @@ pub struct Finished {
     pub release: u32,
 }
 
-/// How the runtime is detecting games right now.
+/// How the runtime detects games right now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Detection {
     /// Event-driven: ETW start events and exit waits.
@@ -37,11 +37,11 @@ pub enum Detection {
     /// Polling, as the config asks.
     #[default]
     Polling,
-    /// The config asks for events, but Latch is polling because of this.
+    /// The config asks for events, but Latch polls because of this.
     Fallback(Fallback),
 }
 
-/// Why event-driven detection is not running.
+/// Why event-driven detection does not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fallback {
     /// Windows denied the session; the one-time admin step grants it.
@@ -62,10 +62,10 @@ pub struct ActiveGame {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DimensionStatus {
     pub kind: DimensionKind,
-    /// Last state read back. `None` before the first read, or after a failure
-    /// left the state unknown.
+    /// Last state read back; a failure leaves it alone. `None` before the
+    /// first read.
     pub state: Option<DimensionState>,
-    /// Last failure, cleared by the next success.
+    /// Last failure; the next success clears it.
     pub error: Option<String>,
 }
 
@@ -142,7 +142,7 @@ pub struct Notice {
 pub struct AppStatus {
     /// Latch's own version, "0.1.0".
     pub version: String,
-    /// Registered to start with Windows.
+    /// Latch starts with Windows.
     pub autostart: bool,
     pub update: UpdateStatus,
     /// The one-time event access grant.
@@ -164,7 +164,7 @@ impl Default for AppStatus {
     }
 }
 
-/// An admin step for event access. Each is one UAC prompt.
+/// An admin step for event access. Each takes one UAC prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessStep {
     /// Rights on Latch's session and the Kernel-Process provider only.
@@ -173,35 +173,35 @@ pub enum AccessStep {
     Remove,
 }
 
-/// Where the last event access step is.
+/// Where the last event access step stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum GrantStatus {
     #[default]
     Idle,
-    /// Windows is asking for admin approval.
+    /// Windows asks for admin approval.
     Waiting,
     /// The user cancelled the admin prompt.
     Cancelled,
-    /// Event access was removed.
+    /// The step removed event access.
     Removed,
     /// The step failed; the message says why.
     Failed(String),
 }
 
-/// Where the self-updater is.
+/// Where the self-updater stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum UpdateStatus {
-    /// Nothing checked yet this session.
+    /// No check yet this session.
     #[default]
     Idle,
     Checking,
     UpToDate,
-    /// A newer release exists and is being downloaded and verified.
+    /// A newer release exists; the updater downloads and verifies it now.
     Installing {
         version: String,
     },
-    /// A newer release exists, but a game is engaged; it installs once the
-    /// game closes.
+    /// A newer release exists, but a game stays engaged; the release installs
+    /// once the game closes.
     Deferred {
         version: String,
     },

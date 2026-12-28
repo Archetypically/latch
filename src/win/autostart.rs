@@ -1,8 +1,8 @@
 //! Start with Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 //!
-//! Per-user only, so no admin rights and no UAC prompt are ever involved.
-//! Latch adds itself once, on its first launch; after that the user's choice
-//! (from the menu or Task Manager's Startup tab) sticks.
+//! Per-user only, so it needs no admin rights and no UAC prompt. Latch adds
+//! itself once, on its first launch; after that the user's choice (from the
+//! menu or Task Manager's Startup tab) sticks.
 
 use std::path::{Path, PathBuf};
 
@@ -73,10 +73,10 @@ fn mark_first_run_done() {
     }
 }
 
-/// On the very first launch, register; later launches respect the user's choice.
-/// If the entry points at a Latch that is no longer there (the exe was
-/// moved), point it here quietly. An entry for a Latch that still exists,
-/// such as the installed copy while a portable one runs, is left alone.
+/// On the first launch, register; later launches respect the user's choice. If
+/// the entry points at a Latch that no longer exists (someone moved the exe),
+/// point it here quietly. Leave alone an entry for a Latch that still exists,
+/// such as the installed copy while a portable one runs.
 pub fn register_on_first_launch() {
     let Some(exe) = current_exe() else {
         log::warn!("autostart: could not find the running exe");
@@ -119,7 +119,7 @@ fn current_exe() -> Option<PathBuf> {
     std::env::current_exe().ok()
 }
 
-/// The path the Run value starts, with quotes and arguments removed.
+/// The path the Run value starts, without quotes or arguments.
 fn run_entry() -> Option<PathBuf> {
     let raw = CURRENT_USER
         .open(RUN_KEY)
@@ -162,8 +162,8 @@ fn same_path(a: &Path, b: &Path) -> bool {
         .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
 }
 
-/// Only repoint an entry that looks like ours, so a value some other tool
-/// wrote under the same name is never silently replaced.
+/// Only repoint an entry that looks like ours, so Latch never silently replaces
+/// a value some other tool wrote under the same name.
 fn is_latch_exe(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("latch.exe"))

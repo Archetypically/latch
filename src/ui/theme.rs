@@ -10,10 +10,10 @@ use gpui::{App, Global, Hsla, Pixels, SharedString, WindowAppearance, hsla, px, 
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub dark: bool,
-    /// Mica is behind the window, so the root paints nothing.
+    /// Mica sits behind the window, so the root paints nothing.
     pub mica: bool,
     pub background: Hsla,
-    /// Raised surfaces that must be opaque: dropdown lists.
+    /// Raised surfaces that need an opaque fill: dropdown lists.
     pub surface: Hsla,
     pub text: Hsla,
     pub text_secondary: Hsla,
@@ -31,8 +31,8 @@ pub struct Theme {
     pub brass: Hsla,
     pub brass_fill: Hsla,
     pub attention: Hsla,
-    /// The mark's block when something needs a look. Darker than `attention`
-    /// on dark and lighter-than-ink on light, so it differs from brass in
+    /// The mark's block when something needs a look. Darker than `attention` on
+    /// dark and lighter than ink on light, so it differs from brass in
     /// lightness, not only in hue (DESIGN.md "Color").
     pub mark_attention: Hsla,
     /// The 1 px focus ring: secondary text, like smolcast.
@@ -147,7 +147,7 @@ pub mod size {
     /// The plus fills 13/16 of its em where other icons fill 14 to 16, so
     /// it gets a larger em to look the same size.
     pub const ICON_PLUS: Pixels = px(16.);
-    /// The square every icon is centered in, so labels line up in a column.
+    /// The square that centers every icon, so labels line up in a column.
     pub const ICON_CELL: Pixels = px(16.);
 }
 
@@ -170,9 +170,8 @@ pub mod space {
 /// Motion (DESIGN.md "Motion", read with Emil Kowalski's and Jakub Krehel's
 /// rules): every duration, distance and spring the windows use.
 ///
-/// Build with `LATCH_SLOW=1` in the environment to run all of it at a tenth
-/// of its speed, which is how to look for flaws (Jakub: slow it down before
-/// calling it done).
+/// Build with `LATCH_SLOW=1` in the environment to run all of it at a tenth of
+/// its speed and look for flaws (Jakub: slow it down before calling it done).
 pub mod motion {
     use std::f32::consts::TAU;
     use std::time::Duration;
@@ -191,7 +190,7 @@ pub mod motion {
 
     /// A critically damped spring (Apple's damping 1.0: no bounce, since no
     /// click applies a force worth overshooting) with this response, in
-    /// seconds. It turns around from where it is, at the speed it has.
+    /// seconds. It turns around from its current place, at its current speed.
     const fn spring(response: f32) -> SpringConfig {
         #[allow(clippy::cast_precision_loss)] // 1 or 10
         let frequency = TAU / (response * SLOW as f32);
@@ -200,7 +199,7 @@ pub mod motion {
 
     /// The block dropping into the L's crook.
     pub const THROW: Duration = ms(180);
-    /// The block lifting back out: faster than the throw, since it is the exit.
+    /// The block lifting back out: faster than the throw, as an exit.
     pub const RELEASE: Duration = ms(150);
 
     /// The pointer over a control: quick in, a little slower out, so a sweep
@@ -224,7 +223,7 @@ pub mod motion {
     /// How far the flyout's window travels, in logical px: the gap it keeps
     /// from the taskbar, so it starts touching it.
     pub const ENTER_RISE: f32 = 12.;
-    /// How visible a page and the flyout's content are on their first frame.
+    /// The opacity of a page and the flyout's content on their first frame.
     pub const DIM: f32 = 0.4;
     /// A settings page chosen with the pointer.
     pub const PAGE: Duration = ms(160);
@@ -300,7 +299,7 @@ pub fn enter_curve() -> impl Fn(f32) -> f32 {
     cubic_bezier(0.23, 1., 0.32, 1.)
 }
 
-/// The font families found on this machine, resolved once in `init`.
+/// The font families this machine has. `init` resolves them once.
 #[derive(Debug, Clone)]
 pub struct Fonts {
     pub ui: SharedString,
@@ -341,5 +340,5 @@ pub use crate::win::glyph;
 pub const RAIL_WIDTH: Pixels = px(232.);
 /// The flyout's logical width.
 pub const FLYOUT_WIDTH: Pixels = px(320.);
-/// Height of the app-drawn title bar.
+/// Height of the title bar the app draws.
 pub const TITLEBAR: Pixels = px(32.);

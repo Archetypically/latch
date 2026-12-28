@@ -1,18 +1,18 @@
 //! Event-driven game detection. See SPEC.md, "Game detection".
 //!
 //! - Start: a real-time ETW session on `Microsoft-Windows-Kernel-Process`
-//!   delivers every process start within about [`FLUSH_MS`]. The callback
-//!   keeps only configured exes.
-//! - Exit: each matched game is opened with `SYNCHRONIZE` and one waiter
-//!   thread waits on all the handles, so an exit is seen the moment it
-//!   happens. A game that refuses the handle (some anti-cheat) is covered by
-//!   the provider's process-stop event instead.
+//!   delivers every process start within about [`FLUSH_MS`]. The callback keeps
+//!   only configured exes.
+//! - Exit: Latch opens each matched game with `SYNCHRONIZE`, and one waiter
+//!   thread waits on all the handles, so it sees an exit the moment it happens.
+//!   When a game refuses the handle (some anti-cheat), the provider's
+//!   process-stop event covers it instead.
 //! - Resync: one process-list read when the session (re)starts, when the
-//!   configured exes change, and when the session reports lost events. Never
-//!   on a timer.
+//!   configured exes change, and when the session reports lost events. Never on
+//!   a timer.
 //!
-//! [`WinDetector`] is what the runtime holds. It runs the event source when
-//! the config asks for events and Windows allows it, and polls otherwise.
+//! The runtime holds a [`WinDetector`]. It runs the event source when the
+//! config asks for events and Windows allows it, and polls otherwise.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsString, c_void};
@@ -53,28 +53,28 @@ const KEYWORD_PROCESS: u64 = 0x10;
 const EVENT_PROCESS_START: u16 = 1;
 const EVENT_PROCESS_STOP: u16 = 2;
 
-/// The session's name and GUID. Fixed, so an orphan from a crash is found
-/// and replaced.
+/// The session's name and GUID. Fixed, so the next run finds and replaces an
+/// orphan from a crash.
 const SESSION_NAME: PCWSTR = w!("Latch-Process-Events");
 const SESSION_NAME_STR: &str = "Latch-Process-Events";
 pub(crate) const SESSION_GUID: GUID = GUID::from_u128(0x6c1e_7a52_3f0d_4b8e_9a61_5d2c_8e4f_b173);
 /// Room for the name ETW copies back into the properties.
 const NAME_CAP: usize = 64;
 
-/// `EVENT_TRACE_USE_MS_FLUSH_TIMER` (Windows 7 and later; not in the
-/// `windows` crate): `FlushTimer` is in milliseconds, not seconds.
+/// `EVENT_TRACE_USE_MS_FLUSH_TIMER` (Windows 7 and later; not in the `windows`
+/// crate): `FlushTimer` counts milliseconds, not seconds.
 const USE_MS_FLUSH_TIMER: u32 = 0x10;
-/// How often ETW hands non-empty buffers to Latch. Real-time sessions
-/// otherwise flush once a second, which would be no faster than polling.
+/// How often ETW hands non-empty buffers to Latch. Real-time sessions otherwise
+/// flush once a second, no faster than polling.
 const FLUSH_MS: u32 = 100;
-/// Buffer size in KB, and how many. Process events are a few hundred bytes.
+/// Buffer size in KB, and how many. A process event takes a few hundred bytes.
 const BUFFER_KB: u32 = 16;
 const MIN_BUFFERS: u32 = 4;
 const MAX_BUFFERS: u32 = 32;
-/// `Wnode.ClientContext` 2: event timestamps are system time (a FILETIME).
+/// `Wnode.ClientContext` 2: event timestamps use system time (a FILETIME).
 const CLOCK_SYSTEM_TIME: u32 = 2;
 
-/// How often the session's lost-event counters are read.
+/// How often Latch reads the session's lost-event counters.
 const LOST_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// Waits between reconnect attempts after the session ends; the last repeats.
 const RECONNECT: [Duration; 5] = [
@@ -86,14 +86,15 @@ const RECONNECT: [Duration; 5] = [
 ];
 /// Retry starting a session that failed for a reason other than access.
 const RETRY_START_EVERY: Duration = Duration::from_secs(30);
-/// A game seen by event is at most this old when the runtime first sees it.
+/// A game found by event started at most this long before the runtime first
+/// sees it.
 const EVENT_FRESH: Duration = Duration::from_secs(5);
-/// `WaitForMultipleObjects` takes 64 handles; one is the wake event.
+/// `WaitForMultipleObjects` takes 64 handles; the wake event uses one.
 const MAX_WAITS: usize = 63;
 /// Detail lookups per tick, so a burst of starts never stalls the runtime.
 const DETAILS_PER_TICK: usize = 4;
 
-/// Called when the set of running games may have changed.
+/// Runs when the set of running games may have changed.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// The runtime's [`Detector`] on Windows.
@@ -162,7 +163,8 @@ impl Detector for WinDetector {
         self.maintain();
         match &mut self.events {
             Some(source) if source.is_up() => source.running(keys, &mut self.poll),
-            // Not asked for, not allowed, or reconnecting: poll.
+            // The config asks for polling, or no event session runs right now:
+            // poll.
             _ => self.poll.poll(keys),
         }
     }
@@ -216,7 +218,7 @@ enum StartError {
     /// Windows denied `StartTrace`, `EnableTraceEx2` or `OpenTrace`; the log
     /// says which.
     AccessDenied,
-    /// Latch is shutting down.
+    /// Latch has begun to quit.
     Stopping,
     Other(String),
 }
@@ -267,11 +269,11 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    /// Configured exes, lowercased.
+    /// Configured exes, in lowercase.
     keys: HashSet<String>,
     games: HashMap<u32, Tracked>,
-    /// Handles of games no longer tracked. The waiter may be waiting on
-    /// them, so only the waiter closes them.
+    /// Handles of games Latch no longer tracks. The waiter may still wait on
+    /// them, so only the waiter closes them while it runs.
     retired: Vec<Handle>,
     up: bool,
     stopping: bool,
@@ -289,7 +291,7 @@ struct Tracked {
     /// Seconds since the Unix epoch.
     started: u64,
     path: Option<PathBuf>,
-    /// `None` until looked up.
+    /// `None` until `fill_details` looks them up.
     args: Option<Vec<OsString>>,
     handle: Option<Handle>,
     /// When Latch started tracking it.
@@ -380,7 +382,8 @@ impl Shared {
 
 impl EventSource {
     fn start(waker: Waker) -> Result<Self, StartError> {
-        // SAFETY: plain call; an auto-reset event, closed by `Event`'s drop.
+        // SAFETY: plain call; makes an auto-reset event, which `Event`'s drop
+        // closes.
         let wake = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
             .map_err(|e| StartError::Other(e.message()))?;
         let shared = Arc::new(Shared {
@@ -468,7 +471,8 @@ impl EventSource {
     }
 
     /// Read the session's lost-event counters, at most every
-    /// [`LOST_CHECK_EVERY`]. True when they grew: something may be missed.
+    /// [`LOST_CHECK_EVERY`]. True when they grew: Latch may have missed
+    /// something.
     fn lost_events(&mut self) -> bool {
         if self.lost_checked.elapsed() < LOST_CHECK_EVERY {
             return false;
@@ -492,7 +496,7 @@ impl EventSource {
         grew
     }
 
-    /// One process-list read, reconciled with what events reported.
+    /// Read the process list once and reconcile it with what events reported.
     fn resync(&self, keys: &HashSet<String>, poll: &mut Watcher) {
         let began = Instant::now();
         let found = poll.poll(keys);
@@ -507,8 +511,8 @@ impl EventSource {
         let fresh: Vec<(RunningGame, Opened)> = found
             .iter()
             .filter(|g| {
-                // Same pid and start time: already tracked. Otherwise the
-                // pid is new or was reused.
+                // Same pid and start time: already tracked. Otherwise the pid
+                // came up new, or Windows reused it.
                 !known
                     .get(&g.pid)
                     .is_some_and(|s| *s == 0 || g.started == 0 || s.abs_diff(g.started) <= 2)
@@ -517,8 +521,8 @@ impl EventSource {
             .collect();
         let found_pids: HashSet<u32> = found.iter().map(|g| g.pid).collect();
         let mut state = self.shared.lock();
-        // Tracked before the read began but not in it: gone. Anything newer
-        // came from an event after the read and stays.
+        // Tracked before the read began but missing from it: gone. Anything
+        // newer came from an event after the read began and stays.
         let gone: Vec<u32> = state
             .games
             .iter()
@@ -558,8 +562,8 @@ impl EventSource {
         self.shared.wake_waiter.set();
     }
 
-    /// Look up arguments (and a missing path) for games seen by event, for a
-    /// compatibility restart. One try each.
+    /// Look up arguments (and a missing path) for games that events found, for
+    /// a compatibility restart. One try each.
     fn fill_details(&self, poll: &mut Watcher) {
         let pending: Vec<u32> = self
             .shared
@@ -600,8 +604,8 @@ impl Drop for EventSource {
         // consumer so ProcessTrace returns.
         stop_session(control);
         if let Some(trace) = trace {
-            // SAFETY: a handle from OpenTraceW, closed exactly once: whoever
-            // takes it from the state closes it.
+            // SAFETY: a handle from OpenTraceW. Whoever takes it from the state
+            // closes it, so it closes exactly once.
             let _ = unsafe { CloseTrace(PROCESSTRACE_HANDLE { Value: trace }) };
         }
         self.shared.wake_waiter.set();
@@ -632,7 +636,8 @@ fn connect(shared: &Arc<Shared>) -> Result<PROCESSTRACE_HANDLE, StartError> {
     if state.stopping {
         drop(state);
         stop_session(Some(control));
-        // SAFETY: just opened, closed once.
+        // SAFETY: OpenTraceW returned this handle above, and only this call
+        // closes it.
         let _ = unsafe { CloseTrace(trace) };
         return Err(StartError::Stopping);
     }
@@ -644,7 +649,7 @@ fn connect(shared: &Arc<Shared>) -> Result<PROCESSTRACE_HANDLE, StartError> {
 fn start_session() -> Result<u64, StartError> {
     let mut handle = CONTROLTRACE_HANDLE::default();
     let mut properties = Properties::new();
-    // SAFETY: `properties` is sized as its Wnode says, with room for the name.
+    // SAFETY: `properties` has the size its Wnode says, with room for the name.
     let mut status =
         unsafe { StartTraceW(&raw mut handle, SESSION_NAME, &raw mut properties.inner) };
     if status == ERROR_ALREADY_EXISTS {
@@ -706,7 +711,7 @@ fn open_trace(shared: &Arc<Shared>) -> Result<PROCESSTRACE_HANDLE, StartError> {
     Ok(trace)
 }
 
-/// Stop Latch's session by handle, or by name when there is none.
+/// Stop Latch's session by handle, or by name without one.
 fn stop_session(control: Option<u64>) {
     let mut properties = Properties::new();
     let status = control_trace(control, &mut properties, EVENT_TRACE_CONTROL_STOP);
@@ -724,7 +729,7 @@ fn control_trace(
         Some(value) => (CONTROLTRACE_HANDLE { Value: value }, PCWSTR::null()),
         None => (CONTROLTRACE_HANDLE::default(), SESSION_NAME),
     };
-    // SAFETY: `properties` is sized as its Wnode says.
+    // SAFETY: `properties` has the size its Wnode says.
     unsafe { ControlTraceW(handle, name, &raw mut properties.inner, code) }
 }
 
@@ -733,13 +738,14 @@ fn control_trace(
 fn consume(shared: &Arc<Shared>, first: PROCESSTRACE_HANDLE) {
     let mut trace = first;
     loop {
-        // SAFETY: a handle from OpenTraceW; the callback's context is
+        // SAFETY: a handle from OpenTraceW; the callback's context points to
         // `shared`, which this thread keeps alive.
         let status = unsafe { ProcessTrace(&[trace], None, None) };
         let mut state = shared.lock();
         state.up = false;
         if let Some(value) = state.trace.take() {
-            // SAFETY: closed exactly once, by whoever takes it.
+            // SAFETY: whoever takes the handle from the state closes it,
+            // exactly once.
             let _ = unsafe { CloseTrace(PROCESSTRACE_HANDLE { Value: value }) };
         }
         if state.stopping {
@@ -814,9 +820,9 @@ fn wait_exits(shared: &Arc<Shared>) {
             }
             (pids, handles)
         };
-        // SAFETY: every handle stays open until this thread closes it: the
-        // wake event lives in `shared`, and game handles are only closed
-        // here or after they are retired, which this thread clears above.
+        // SAFETY: every handle stays open until this thread closes it: the wake
+        // event lives in `shared`, and only this thread closes game handles,
+        // here or when it clears the retired ones above.
         let result = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
         let index = result.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
         if index == 0 {
@@ -852,7 +858,8 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     if record.EventHeader.ProviderId != PROVIDER || record.UserContext.is_null() {
         return;
     }
-    // SAFETY: the context is the `Shared` the consumer thread keeps alive.
+    // SAFETY: the context points to the `Shared` the consumer thread keeps
+    // alive.
     let shared = unsafe { &*record.UserContext.cast::<Shared>() };
     match record.EventHeader.EventDescriptor.Id {
         EVENT_PROCESS_START => shared.on_start(record),
@@ -861,23 +868,23 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     }
 }
 
-/// A game process opened for its exit.
+/// A game process, open so Latch can see its exit.
 struct Opened {
     handle: Option<Handle>,
     created: Option<u64>,
     path: Option<PathBuf>,
 }
 
-/// Open `pid` for waiting (and, if allowed, for its create time and path).
-/// When `created` is known and the process's differs, the pid was reused:
-/// no handle.
+/// Open `pid` for waiting (and, if allowed, for its create time and path). When
+/// the caller knows `created` and the process's differs, Windows reused the
+/// pid: no handle.
 fn open_game(pid: u32, created: Option<u64>) -> Opened {
     let mut opened = Opened {
         handle: None,
         created: None,
         path: None,
     };
-    // SAFETY: plain calls with a pid; failures are handled.
+    // SAFETY: plain calls with a pid; the code handles failures.
     let (handle, can_query) = match unsafe {
         OpenProcess(
             PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -960,7 +967,7 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-// Payload properties, read by name through TDH so a new event version with
+// Read payload properties by name through TDH, so a new event version with
 // added fields still parses.
 
 fn property(record: &EVENT_RECORD, name: PCWSTR) -> Option<Vec<u8>> {
@@ -970,7 +977,7 @@ fn property(record: &EVENT_RECORD, name: PCWSTR) -> Option<Vec<u8>> {
         Reserved: 0,
     }];
     let mut size = 0u32;
-    // SAFETY: a valid record and descriptor; the name is a static string.
+    // SAFETY: a valid record and descriptor, and a static string for the name.
     if unsafe { TdhGetPropertySize(record, None, &descriptor, &raw mut size) } != 0 || size == 0 {
         return None;
     }
@@ -1004,8 +1011,8 @@ fn string_property(record: &EVENT_RECORD, name: PCWSTR) -> Option<String> {
     (!wide.is_empty()).then(|| String::from_utf16_lossy(&wide))
 }
 
-/// The pid is the first field of both events in every version: a fallback
-/// when TDH cannot read the schema.
+/// Both events start with the pid in every version: a fallback when TDH cannot
+/// read the schema.
 fn first_u32(record: &EVENT_RECORD) -> Option<u32> {
     if record.UserDataLength < 4 || record.UserData.is_null() {
         return None;
@@ -1053,23 +1060,23 @@ impl Properties {
     }
 }
 
-/// A process handle, closed when dropped.
+/// A process handle that closes on drop.
 struct Handle(HANDLE);
 
-// SAFETY: a process handle may be used and closed from any thread.
+// SAFETY: any thread may use and close a process handle.
 unsafe impl Send for Handle {}
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: an open handle, closed exactly once.
+        // SAFETY: an open handle that only this drop closes.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
 
-/// An event handle shared between threads.
+/// An event handle that threads share.
 struct Event(HANDLE);
 
-// SAFETY: event handles may be signalled and waited on from any thread.
+// SAFETY: any thread may signal and wait on an event handle.
 unsafe impl Send for Event {}
 // SAFETY: as above.
 unsafe impl Sync for Event {}
@@ -1083,7 +1090,7 @@ impl Event {
 
 impl Drop for Event {
     fn drop(&mut self) {
-        // SAFETY: an open handle, closed exactly once.
+        // SAFETY: an open handle that only this drop closes.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }

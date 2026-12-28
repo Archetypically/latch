@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rasterize the PNG icons and the social card from public/latch.svg.
 
-There is no SVG renderer in the tool chain, so this reads the two symbols
+The tool chain has no SVG renderer, so this reads the two symbols
 (#frame, #block) straight out of latch.svg and draws them with Pillow.
 It understands what the mark uses: <rect> with rx, and <path> made of M, H, V,
 L and Z in absolute coordinates on the 16 x 16 grid. Run it after changing
@@ -9,8 +9,8 @@ latch.svg:
 
     python3 scripts/make-images.py
 
-Needs Pillow. The social card's type is Inter Display, the closest free face
-to Segoe UI Variable on a machine without Windows fonts; set LATCH_OG_FONT to a
+Needs Pillow. The social card uses Inter Display, the closest free face to
+Segoe UI Variable on a machine without Windows fonts; set LATCH_OG_FONT to a
 .otf or .ttf path to use another.
 """
 

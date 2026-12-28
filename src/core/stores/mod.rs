@@ -1,14 +1,15 @@
 //! Games the stores installed on this PC, and the exe each one runs as.
 //!
 //! Latch watches for an exe's file name, so a wrong one means it never
-//! engages and never says why. Each result therefore says whether Latch is
-//! sure: the store, or the game's own files, named the exe. When nothing does,
-//! [`FoundGame::exes`] holds the ones it could be, for a person to choose.
+//! engages and never says why. Each result therefore has a
+//! [`FoundGame::sure`]: true when the store, or the game's own files, settle
+//! the exe. When nothing does, [`FoundGame::exes`] holds the candidates, for a
+//! person to choose.
 //!
 //! Reading only: nothing here writes, runs a game or goes online. Every file
-//! can be missing, half-written or from a newer store client, so a reader
-//! skips what it cannot make sense of. The Windows side, `win::stores`, finds
-//! the folders and registry values and calls these.
+//! can go missing, stop halfway or come from a newer store client, so a
+//! reader skips what it cannot make sense of. The Windows side, `win::stores`,
+//! finds the folders and registry values and calls these.
 
 pub mod battle_net;
 pub mod epic;
@@ -72,13 +73,13 @@ pub struct FoundGame {
     pub folder: PathBuf,
     /// The exes it may run as, best guess first. Never empty.
     pub exes: Vec<PathBuf>,
-    /// The first of them is more than a guess.
+    /// The first of them beats a guess.
     pub sure: bool,
 }
 
 impl FoundGame {
-    /// `None` when the folder is gone or holds no exe a game could run as.
-    /// `named` are the exes the store says it starts.
+    /// `None` without a name, or when the folder has gone or holds no exe a
+    /// game could run as. `named` holds the exes the store says it starts.
     fn new(store: Store, name: &str, folder: &Path, named: &[PathBuf]) -> Option<Self> {
         let name = clean_name(name);
         let folder = tidy(folder);
@@ -125,7 +126,7 @@ impl FoundGame {
     }
 }
 
-/// `Path::starts_with`, but blind to case, as Windows paths are.
+/// `Path::starts_with`, but blind to case, like Windows.
 pub fn starts_with(path: &Path, folder: &Path) -> bool {
     let mut parts = path.components();
     folder.components().all(|want| {
@@ -150,7 +151,7 @@ fn tidy(path: &Path) -> PathBuf {
 }
 
 /// `relative`, as a store wrote it with either slash, inside `folder`.
-/// `None` if it is empty or would leave the folder.
+/// `None` if empty, or if it would leave the folder.
 fn inside(folder: &Path, relative: &str) -> Option<PathBuf> {
     let mut path = tidy(folder);
     let mut any = false;

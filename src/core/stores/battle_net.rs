@@ -145,7 +145,7 @@ enum Field<'a> {
 }
 
 impl<'a> Message<'a> {
-    /// Its fields by number, up to the first thing that is no protobuf.
+    /// Its fields by number, up to the first bytes that break protobuf.
     fn fields(self) -> impl Iterator<Item = (u64, Field<'a>)> {
         let mut rest = self.0;
         std::iter::from_fn(move || {

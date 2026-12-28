@@ -1,6 +1,6 @@
 # Package latch-portable.zip: latch.exe beside latch.portable, the marker
 # that keeps a copy portable (src/core/setup.rs, PORTABLE_MARKER). CI and the
-# release workflow both run this, so the zip is the same in both.
+# release workflow both run this, so both make the same zip.
 param(
     [Parameter(Mandatory)] [string] $Exe,
     [Parameter(Mandatory)] [string] $Out

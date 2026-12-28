@@ -1,5 +1,5 @@
 //! The few Win32 calls the windows need that gpui does not offer: reduced
-//! motion, whether Mica is available, round corners on the flyout, and
+//! motion, whether this Windows has Mica, round corners on the flyout, and
 //! placing the flyout by the tray icon in physical pixels (and knowing which
 //! edge it sits against, so it arrives from there).
 
@@ -26,7 +26,7 @@ use windows::core::BOOL;
 /// Windows 11 22H2: the first build where gpui applies the Mica backdrop.
 const MICA_BUILD: u32 = 22_621;
 
-/// True when "Animation effects" is off in Windows settings.
+/// True with "Animation effects" off in Windows settings.
 pub fn reduced_motion() -> bool {
     let mut enabled = BOOL(1);
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL through the pointer,
@@ -48,8 +48,8 @@ pub fn mica_supported() -> bool {
         dwOSVersionInfoSize: u32::try_from(size_of::<OSVERSIONINFOW>()).unwrap_or(0),
         ..Default::default()
     };
-    // SAFETY: `info` is a live OSVERSIONINFOW with its size field set, as
-    // RtlGetVersion requires.
+    // SAFETY: the pointer points at `info`, a live OSVERSIONINFOW with its size
+    // field set, as RtlGetVersion requires.
     let status = unsafe { RtlGetVersion(&raw mut info) };
     status.is_ok() && info.dwBuildNumber >= MICA_BUILD
 }
@@ -88,7 +88,7 @@ pub fn round_corners(window: &Window) {
 /// The tray icon's rectangle in physical pixels: left, top, right, bottom.
 pub type Anchor = (i32, i32, i32, i32);
 
-/// Whether the cursor is over `anchor` right now (both in physical pixels).
+/// Whether the cursor sits over `anchor` right now (both in physical pixels).
 pub fn cursor_in(anchor: Anchor) -> bool {
     let mut cursor = POINT::default();
     // SAFETY: GetCursorPos writes one POINT into a live local.
@@ -100,7 +100,7 @@ pub fn cursor_in(anchor: Anchor) -> bool {
 }
 
 /// Ask Windows to make `window` the foreground window. Windows refuses
-/// unless this process may take the foreground, as it may just after a
+/// unless this process may take the foreground, as it may right after a
 /// click on its tray icon.
 pub fn bring_to_front(window: &Window) {
     let Some(hwnd) = hwnd(window) else { return };
@@ -116,7 +116,7 @@ struct Placement {
     edge: Edge,
 }
 
-/// The screen edge the flyout sits against: where the taskbar is.
+/// The screen edge the flyout sits against, where the taskbar sits too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
     Bottom,
@@ -162,12 +162,12 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
         cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or(0),
         ..Default::default()
     };
-    // SAFETY: `info` is a live MONITORINFO with cbSize set.
+    // SAFETY: the pointer points at `info`, a live MONITORINFO with cbSize set.
     let _ = unsafe { GetMonitorInfoW(monitor, &raw mut info) };
     let (mut dpi_x, mut dpi_y) = (96_u32, 96_u32);
-    // SAFETY: both pointers are live locals.
+    // SAFETY: both pointers point at live locals.
     let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) };
-    #[allow(clippy::cast_precision_loss)] // a DPI is a small integer
+    #[allow(clippy::cast_precision_loss)] // a DPI stays a small integer
     let scale = dpi_x.max(96) as f32 / 96.;
 
     let work = info.rcWork;
@@ -195,9 +195,9 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
         (work.right - w - gap, clamp_y(center.y - h / 2), Edge::Right)
     } else {
         // The icon sits inside the work area: the overflow menu, or an
-        // auto-hide taskbar (whose work area is the whole monitor). Sit
-        // beside the icon on the side away from the nearest monitor edge,
-        // and arrive from that edge, where the taskbar is.
+        // auto-hide taskbar (whose work area covers the whole monitor). Sit
+        // beside the icon on the side away from the nearest monitor edge, and
+        // arrive from that edge, where the taskbar sits.
         let screen = info.rcMonitor;
         let edge = [
             (bottom.abs_diff(screen.bottom), Edge::Bottom),
@@ -228,8 +228,8 @@ fn placement(anchor: Option<Anchor>, width: f32, height: f32) -> Placement {
 }
 
 impl Placement {
-    /// The same place, `away` logical px closer to the taskbar's edge: where
-    /// the flyout is partway through its rise.
+    /// The same place, `away` logical px closer to the taskbar's edge: the
+    /// flyout partway through its rise.
     fn toward_edge(self, away: f32) -> Self {
         let (dx, dy) = self.edge.toward();
         #[allow(clippy::cast_possible_truncation)] // a few px
@@ -249,7 +249,7 @@ impl Placement {
 
 /// Initial window bounds for the flyout, in gpui's per-display logical
 /// coordinates (physical divided by that display's scale), and the display.
-/// `away` is how far toward the taskbar it starts.
+/// `away` says how far toward the taskbar it starts.
 pub fn flyout_bounds(
     anchor: Option<Anchor>,
     width: Pixels,
@@ -259,7 +259,7 @@ pub fn flyout_bounds(
 ) -> (Bounds<Pixels>, Option<DisplayId>) {
     let Placement { rect, scale, .. } =
         placement(anchor, f32::from(width), f32::from(height)).toward_edge(away);
-    #[allow(clippy::cast_precision_loss)] // screen coordinates are small
+    #[allow(clippy::cast_precision_loss)] // screen coordinates stay small
     let origin: Point<Pixels> = point(px(rect.left as f32 / scale), px(rect.top as f32 / scale));
     let display = cx
         .displays()
@@ -269,13 +269,13 @@ pub fn flyout_bounds(
     (Bounds::new(origin, size(width, height)), display)
 }
 
-/// Move and resize the flyout so its content area is `content` (logical
-/// px), still by the anchor, and `away` logical px toward the taskbar while
-/// it rises.
+/// Move and resize the flyout so its content area takes `content` (logical px),
+/// still by the anchor, and `away` logical px toward the taskbar while it
+/// rises.
 ///
 /// The move runs on a later turn of the message loop, not now. `SetWindowPos`
 /// sends `WM_SIZE` straight to gpui's window procedure, which needs the App
-/// that a frame or an update holds, so a resize made from one never reached
+/// that a frame or an update holds, so a resize from inside one never reached
 /// gpui: it logged `RefCell already borrowed` and kept laying out at the old
 /// size while Windows showed the new one, clipping the flyout.
 pub fn fit_flyout(
@@ -295,12 +295,12 @@ pub fn fit_flyout(
 /// Place `hwnd` so its client area covers `client` (physical px, screen
 /// coordinates). gpui's pop-up windows keep a frame Windows draws invisibly
 /// (7 px at 100% on the left, right and bottom), so the window rect has to
-/// be larger than the client rect by that frame.
+/// exceed the client rect by that frame.
 fn set_client_rect(hwnd: HWND, client: RECT) {
     let (mut frame, mut inner, mut origin) = (RECT::default(), RECT::default(), POINT::default());
     // SAFETY: plain calls on a window this thread owns (or one it owned:
-    // IsWindow catches a flyout closed before this ran); every pointer is a
-    // live local.
+    // IsWindow catches a flyout that closed before this ran); every pointer
+    // points at a live local.
     let measured = unsafe {
         IsWindow(Some(hwnd)).as_bool()
             && GetWindowRect(hwnd, &raw mut frame).is_ok()
@@ -314,7 +314,7 @@ fn set_client_rect(hwnd: HWND, client: RECT) {
     let top = origin.y - frame.top;
     let right = (frame.right - frame.left) - inner.right - left;
     let bottom = (frame.bottom - frame.top) - inner.bottom - top;
-    // SAFETY: as above; the flags keep z-order and activation as they are.
+    // SAFETY: as above; the flags keep the current z-order and activation.
     let _ = unsafe {
         SetWindowPos(
             hwnd,

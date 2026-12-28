@@ -20,17 +20,18 @@ use super::setup::{Com, take_string};
 const DIALOG: GUID = GUID::from_u128(0x3b7f_4d0a_92c1_4e6d_8a55_c0d1_7e2f_6b94);
 
 /// Ask for one or more exes, or shortcuts to them, in a window over `owner`.
-/// Empty when the user cancels. Opens in `folder`, or without one where it was
-/// last. Blocks until the window closes, so call it on a thread of its own.
+/// Empty when the user cancels. Opens in `folder`, or without one where the
+/// user last left it. Blocks until the window closes, so call it on a thread of
+/// its own.
 pub fn pick_exes(owner: Option<isize>, folder: Option<&Path>) -> Result<Vec<PathBuf>> {
     let _com = Com::enter()?;
     let types = [COMDLG_FILTERSPEC {
         pszName: w!("Games and shortcuts"),
         pszSpec: w!("*.exe;*.lnk"),
     }];
-    // SAFETY: COM is up on this thread until `_com` drops, after the dialog;
-    // every string is static, and `owner` is only a window handle to Windows,
-    // which refuses one that is gone.
+    // SAFETY: COM stays up on this thread until `_com` drops, after the dialog;
+    // every string outlives the call that reads it, and Windows treats `owner`
+    // as only a window handle and refuses one whose window no longer exists.
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
@@ -41,7 +42,8 @@ pub fn pick_exes(owner: Option<isize>, folder: Option<&Path>) -> Result<Vec<Path
         dialog.SetFileTypes(&types)?;
         dialog.SetTitle(w!("Add a game"))?;
         dialog.SetOkButtonLabel(w!("Add game"))?;
-        // Where it opens the first time; after that, where it was last.
+        // Where it opens the first time; after that, where the user last left
+        // it.
         if let Ok(folder) =
             SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)
         {

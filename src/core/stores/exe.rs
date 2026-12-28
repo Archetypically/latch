@@ -1,14 +1,14 @@
-//! Which exe in a game's folder is the game.
+//! Which exe in a game's folder runs the game.
 //!
-//! Stores name the program they start, which is often not the one that keeps
-//! running: a launcher, an anti-cheat's starter, or the small exe Unreal puts
-//! at the top of the folder. In order of trust:
+//! Stores name the program they start, which often does not keep running: a
+//! launcher, an anti-cheat's starter, or the small exe Unreal puts at the top
+//! of the folder. In order of trust:
 //!
 //! 1. The anti-cheat's own settings name the game it starts.
-//! 2. Unreal's `Binaries\Win64\...-Shipping.exe` is the game.
+//! 2. Unreal's `Binaries\Win64\...-Shipping.exe` runs the game.
 //! 3. The exe the store starts, unless its name says launcher, or another
 //!    exe in the folder fits the game better.
-//! 4. Otherwise every exe in the folder that could be it, best guess first.
+//! 4. Otherwise every exe in the folder that could run it, best guess first.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 /// hold up the rest.
 const DEPTH: usize = 5;
 const ENTRIES: usize = 10_000;
-/// The most exes offered when a person has to choose.
+/// The most exes to offer when a person has to choose.
 const CHOICES: usize = 8;
 
 /// What an exe's name says about it.
@@ -98,7 +98,8 @@ const LAUNCHER: [&str; 5] = [
 /// `PlayGTAV.exe`, `start_game.exe`.
 const LAUNCHER_WORDS: [&str; 5] = ["play", "start", "starter", "launch", "boot"];
 
-/// `game` is the title: Tools Up! runs as `Tools Up!.exe`, and is no tool.
+/// `game` holds the title: Tools Up! runs as `Tools Up!.exe`, yet counts as a
+/// game, not a tool.
 fn kind(exe: &Path, game: &str) -> Kind {
     let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) else {
         return Kind::Other;
@@ -129,7 +130,7 @@ fn kind(exe: &Path, game: &str) -> Kind {
 fn words(name: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut last = ' ';
-    // "Baldur's" is one word.
+    // "Baldur's" counts as one word.
     for c in name.chars().filter(|c| !matches!(c, '\'' | '’')) {
         if c.is_alphanumeric() {
             let starts = !last.is_alphanumeric()
@@ -147,7 +148,7 @@ fn words(name: &str) -> Vec<String> {
     words
 }
 
-/// Whether this exe could be the game with this title: not a launcher, a
+/// Whether this exe could run the game with this title, unlike a launcher, a
 /// crash handler and so on.
 pub fn watched(exe: &Path, game: &str) -> bool {
     kind(exe, game) == Kind::Game
@@ -180,8 +181,8 @@ fn dedup(exes: &mut Vec<PathBuf>) {
 }
 
 /// The exes the game `name` in `folder` may run as, best guess first, and
-/// whether the first one is more than a guess; see the module's notes.
-/// `named` are the ones its store starts.
+/// whether the first one beats a guess; see the module's notes. `named` holds
+/// the ones its store starts.
 pub fn resolve(folder: &Path, name: &str, named: &[PathBuf]) -> (Vec<PathBuf>, bool) {
     let mut named: Vec<PathBuf> = named
         .iter()
@@ -234,7 +235,7 @@ pub fn resolve(folder: &Path, name: &str, named: &[PathBuf]) -> (Vec<PathBuf>, b
     });
     let mut exes: Vec<PathBuf> = found.into_iter().map(|exe| exe.path).collect();
     dedup(&mut exes);
-    // Unreal's name for the game itself, or the only exe that could be it,
+    // Unreal's name for the game itself, or the only exe that could run it,
     // leaves nothing to choose.
     let shipping = exes.iter().filter(|exe| is_shipping(exe)).count();
     let games = exes.iter().filter(|exe| watched(exe, name)).count();
@@ -250,8 +251,8 @@ pub fn resolve(folder: &Path, name: &str, named: &[PathBuf]) -> (Vec<PathBuf>, b
     (exes, false)
 }
 
-/// What starting `exe` leaves running: itself, nothing Latch can name if it
-/// is a launcher, or for the small exe at the top of an Unreal game,
+/// What starting `exe` leaves running: itself, nothing Latch can name for a
+/// launcher, or for the small exe at the top of an Unreal game,
 /// `Name\Binaries\Win64\Name-Win64-Shipping.exe`. A few games keep that one
 /// in `Engine`, and some stores have a platform folder of their own. Fortnite's
 /// launcher sits right beside the game.
@@ -296,7 +297,7 @@ fn is_shipping(exe: &Path) -> bool {
 /// Easy Anti-Cheat's `EasyAntiCheat\Settings.json`, with a file more for each
 /// other build, and `BattlEye`'s `BattlEye\BELauncher.ini`.
 fn named_by_anti_cheat(folder: &Path, name: &str, named: &[PathBuf]) -> Vec<PathBuf> {
-    // They sit beside the exe the store starts, which may be further down.
+    // They sit beside the exe the store starts, which may sit further down.
     let beside = named.iter().filter_map(|exe| exe.parent());
     let mut tops: Vec<&Path> = beside.chain([folder]).collect();
     tops.dedup();
@@ -338,7 +339,7 @@ fn easy_anti_cheat(json: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `64BitExe=Game.exe`, or `32BitExe=` where that is all there is.
+/// `64BitExe=Game.exe`, or `32BitExe=` where the file names no 64-bit one.
 fn battl_eye(ini: &str) -> Option<String> {
     let value = |want: &str| {
         ini.lines()
@@ -354,13 +355,13 @@ struct Candidate {
     bytes: u64,
 }
 
-/// Every exe under the folder of the game `name` that is not plainly something
-/// else, and whether the search saw the whole folder.
+/// Every exe under the folder of the game `name` except the `Kind::Other`
+/// ones, and whether the search saw the whole folder.
 fn search(folder: &Path, name: &str) -> (Vec<Candidate>, bool) {
     let mut found = Vec::new();
     let mut complete = true;
     let mut left = ENTRIES;
-    // Breadth first, so the top folders are read before the count runs out.
+    // Breadth first, to read the top folders before the count runs out.
     let mut level = vec![folder.to_owned()];
     for _ in 0..DEPTH {
         let mut below = Vec::new();
@@ -440,8 +441,8 @@ fn is_32_bit(exe: &Path) -> bool {
         })
 }
 
-/// Find an exe by its file name under `folder`, the newest one if it is there
-/// more than once (Heroes of the Storm keeps its last version around).
+/// Find an exe by its file name under `folder`. Of several, prefer 64-bit,
+/// then the newest (Heroes of the Storm keeps its last version around).
 pub fn find_named(folder: &Path, name: &str) -> Option<PathBuf> {
     search(folder, "")
         .0

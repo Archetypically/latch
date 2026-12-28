@@ -46,8 +46,8 @@ pub fn file_name(exe: &Path) -> &str {
     exe.file_name().and_then(|n| n.to_str()).unwrap_or_default()
 }
 
-/// Installed games by name, then running apps by file name. An app that is
-/// one of those games drops out.
+/// Installed games by name, then running apps by file name. An app that
+/// belongs to one of those games drops out.
 pub fn combine(mut games: Vec<FoundGame>, running: Vec<RunningApp>) -> Vec<Found> {
     let apps: Vec<RunningApp> = running
         .into_iter()
@@ -58,7 +58,7 @@ pub fn combine(mut games: Vec<FoundGame>, running: Vec<RunningApp>) -> Vec<Found
         })
         .collect();
     games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.store));
-    // One game bought in two stores, with one exe name, is one to Latch.
+    // One game from two stores, with one exe name, counts as one to Latch.
     games.dedup_by(|a, b| {
         a.name.eq_ignore_ascii_case(&b.name)
             && file_name(a.exe()).eq_ignore_ascii_case(file_name(b.exe()))
@@ -70,7 +70,7 @@ pub fn combine(mut games: Vec<FoundGame>, running: Vec<RunningApp>) -> Vec<Found
         .collect()
 }
 
-/// What fits `typed`, best first, by index; everything when it is blank.
+/// What fits `typed`, best first, by index; everything for a blank one.
 pub fn matches(found: &[Found], typed: &str) -> Vec<(Fit, usize)> {
     search::matches(&Query::new(typed_stem(typed)), found, |query, item| {
         // A loose match on a file name says little: people know the title.
@@ -85,7 +85,7 @@ pub fn matches(found: &[Found], typed: &str) -> Vec<(Fit, usize)> {
 }
 
 /// What someone typed or pasted, without its folder and `.exe`, also while
-/// they are still typing that ending.
+/// they still type that ending.
 pub fn typed_stem(typed: &str) -> &str {
     let typed = typed.trim().trim_matches('"');
     let name = if is_path(typed) {

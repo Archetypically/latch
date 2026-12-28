@@ -2,8 +2,8 @@
 //!
 //! The latest [`Snapshot`] and [`AppStatus`] live in the [`Live`] global.
 //! [`update_state`] replaces them, and every open view observes the global
-//! and re-renders. The public functions below are the contract `app.rs`
-//! calls; keep their signatures.
+//! and re-renders. `app.rs` calls the public functions below; keep their
+//! signatures.
 
 mod app_icon;
 mod controls;
@@ -82,16 +82,16 @@ impl Live {
 /// The last change between idle and engaged, so the mark can animate it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Throw {
-    /// Where the block is going.
+    /// Where the block heads.
     pub engaged: bool,
-    /// Bumped on every change; part of the animation's element id, so each
-    /// change plays once. A window records it when it opens and animates
+    /// Goes up on every change and forms part of the animation's element id, so
+    /// each change plays once. A window records it when it opens and animates
     /// only later changes.
     pub generation: u64,
     pub at: Option<Instant>,
-    /// Where the block was when this change began: 0 idle, 1 engaged. A
-    /// change that interrupts a drop starts from the block's spot, not from
-    /// the far end.
+    /// Where the block sat when this change began: 0 idle, 1 engaged. A change
+    /// that interrupts a drop starts from the block's spot, not from the far
+    /// end.
     pub from: f32,
 }
 
@@ -100,8 +100,8 @@ impl Throw {
         if self.engaged { 1. } else { 0. }
     }
 
-    /// The full drop's duration (DESIGN.md), shortened in proportion when
-    /// an interrupted drop has less distance left to cover.
+    /// The full drop's duration (DESIGN.md), shorter in proportion when an
+    /// interrupted drop has less distance left to cover.
     pub fn duration(&self) -> Duration {
         let full = if self.engaged {
             theme::motion::THROW
@@ -125,15 +125,15 @@ impl Throw {
         self.from + (self.target() - self.from) * eased
     }
 
-    /// The block is still moving at `now`.
+    /// True while the block still moves at `now`.
     pub fn moving(&self, now: Instant) -> bool {
         self.at
             .is_some_and(|at| now.saturating_duration_since(at) < self.duration())
     }
 }
 
-/// Open windows. Kept apart from [`Live`] so storing a handle does not
-/// re-render anything.
+/// Open windows. They stay apart from [`Live`] so that storing a handle
+/// re-renders nothing.
 #[derive(Default)]
 struct Windows {
     settings: Option<gpui::WindowHandle<settings::SettingsView>>,
@@ -142,12 +142,13 @@ struct Windows {
     /// that gap must not open a second window.
     settings_opening: bool,
     flyout_opening: bool,
-    /// When the flyout last closed itself. A tray click that arrives right
-    /// after is the click that closed it, not a request to reopen.
+    /// When the flyout last closed itself. A tray click right after closed it,
+    /// and does not ask to reopen it.
     flyout_closed: Option<Instant>,
-    /// The flyout closed because the tray icon was pressed (the cursor was
-    /// on it). The toggle that press sends on release closes nothing, so it
-    /// is swallowed, however long the press was.
+    /// A press on the tray icon closed the flyout (the cursor sat on the icon).
+    /// Its release sends a toggle that must not reopen the flyout, so
+    /// [`toggle_flyout`] swallows it, up to [`flyout::SWALLOW_FOR`] after the
+    /// press.
     swallow_toggle: Option<Instant>,
 }
 
@@ -209,7 +210,7 @@ pub fn game_seen(cx: &mut App, key: &str, path: &Path) {
     AppIcons::learn(cx, key, path);
 }
 
-/// Open the settings window, or bring it forward if open.
+/// Open the settings window, or bring the open one forward.
 pub fn open_settings(cx: &mut App) {
     if cx.global::<Windows>().settings_opening {
         return;
@@ -226,8 +227,8 @@ pub fn open_settings(cx: &mut App) {
     settings::open(cx);
 }
 
-/// Open settings at General, where game detection and the one-time event
-/// access note are.
+/// Open settings at General, which holds game detection and the one-time event
+/// access note.
 pub fn show_detection(cx: &mut App) {
     if let Some(handle) = cx.global::<Windows>().settings
         && handle
@@ -246,7 +247,7 @@ pub fn show_detection(cx: &mut App) {
     settings::open_at_general(cx);
 }
 
-/// Show the flyout by the tray icon, or close it if open. `anchor` is the
+/// Show the flyout by the tray icon, or close an open one. `anchor` holds the
 /// tray icon's rectangle in physical screen pixels (left, top, right, bottom).
 pub fn toggle_flyout(cx: &mut App, anchor: Option<(i32, i32, i32, i32)>) {
     let windows = cx.global_mut::<Windows>();

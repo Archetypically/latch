@@ -1,9 +1,9 @@
-//! Small controls shared by the settings window and the flyout: buttons, a
-//! switch, a segmented control, a dropdown, and the label-and-control row.
+//! Small controls the settings window and the flyout share: buttons, a switch,
+//! a segmented control, a dropdown, and the label-and-control row.
 //!
-//! Every control has hover, pressed, keyboard focus and disabled states.
-//! Focus is a 1 px ring in secondary text (DESIGN.md), drawn on a border
-//! that is transparent until the control has keyboard focus.
+//! Every control has hover, pressed, keyboard focus and disabled states. Focus
+//! draws a 1 px ring in secondary text (DESIGN.md) on a border that stays
+//! transparent until the control has keyboard focus.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -63,8 +63,8 @@ pub(super) fn icon_at(glyph: &'static str, scale: f32, cx: &App) -> Div {
         .child(glyph)
 }
 
-/// A button 32 px tall with only a label, for Cancel and Close. Add
-/// `.on_click` to it; a disabled button takes no clicks and no focus.
+/// A button 32 px tall with only a label, for Cancel and Close. Add `.on_click`
+/// to it; a disabled button takes no clicks and no focus.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -103,7 +103,7 @@ pub fn busy_button(
 ) -> Stateful<Div> {
     let sign = if busy { Sign::Busy } else { Sign::Glyph(glyph) };
     with_icon(id, swap_icon("icon", sign), label, tone, busy, theme)
-        // Its label says what is going on, so it stays easy to read.
+        // Its label says what goes on, so it stays easy to read.
         .when(busy, |d| d.text_color(theme.text_secondary))
 }
 
@@ -186,7 +186,8 @@ fn button_frame(
 }
 
 /// The switch the user last changed, the value it changed to, and when. A
-/// switch slides its knob only for a change its own click or drag caused.
+/// switch slides its knob only for a change its own click, key press or drag
+/// caused.
 struct SwitchIntent {
     id: ElementId,
     on: bool,
@@ -195,9 +196,9 @@ struct SwitchIntent {
 
 impl Global for SwitchIntent {}
 
-/// The switch under a held pointer: where the press began, where the knob
-/// is now (0 off, 1 on), and whether the pointer has moved enough to count
-/// as a drag rather than a tap.
+/// The switch under a held pointer: where the press began, where the knob sits
+/// now (0 off, 1 on), and whether the pointer has moved enough to count as a
+/// drag rather than a tap.
 struct SwitchDrag {
     id: ElementId,
     start_x: Pixels,
@@ -206,7 +207,7 @@ struct SwitchDrag {
     dragged: bool,
 }
 
-/// At most one switch is held at a time.
+/// The pointer holds at most one switch at a time.
 #[derive(Default)]
 struct HeldSwitch(Option<SwitchDrag>);
 
@@ -216,28 +217,28 @@ impl Global for HeldSwitch {}
 /// padding each side, less the 12 px knob.
 const KNOB_TRAVEL: f32 = 18.;
 const KNOB: f32 = 12.;
-/// How much wider the knob grows while pressed: the switch gives under the
-/// finger, the way a physical toggle does before it flips.
+/// How much wider a press makes the knob: the switch gives under the finger,
+/// the way a physical toggle does before it flips.
 const KNOB_STRETCH: f32 = 4.;
 /// How much the knob grows under the pointer, as Windows' own switch does.
 const KNOB_SWELL: f32 = 2.;
-/// Pointer travel, in px, below which a press and release is a tap.
+/// Pointer travel, in px, below which a press and release counts as a tap.
 const TAP_SLOP: f32 = 3.;
 
-/// Called with the switch's new value.
+/// Gets the switch's new value.
 pub type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 /// An on/off switch. The visible label sits beside it; `label` names it for
 /// screen readers. `on_toggle` gets the new value.
 ///
 /// Tap it, press Enter or Space on it, or drag the knob: while the pointer
-/// is down the knob follows it 1:1 (Emil's track phase), and on release it
+/// stays down the knob follows it 1:1 (Emil's track phase), and on release it
 /// settles on the nearer side with the spring. A press widens the knob a
 /// little, so the switch answers the press before it flips, and the pointer
-/// over it swells the knob by 2 px. The knob slides
-/// only for the switch's own change; a window opening, a config reload or
-/// another game's page draws the new state at once. Track and knob colors
-/// follow the knob, so the switch is one object in motion.
+/// over it swells the knob by 2 px. The knob slides only for the switch's own
+/// change; a window opening, a config reload or another game's page draws the
+/// new state at once. Track and knob colors follow the knob, so the switch
+/// moves as one object.
 #[allow(clippy::too_many_lines)] // one control: its drawing and its three ways in
 pub fn switch(
     id: impl Into<ElementId>,
@@ -254,7 +255,7 @@ pub fn switch(
     } else {
         (theme.text, theme.text_secondary)
     };
-    // Off, the track is the on color at zero alpha, so the fill fades in
+    // Off, the track takes the on color at zero alpha, so the fill fades in
     // place instead of passing through another color.
     let (track_off, track_on) = (on_ink.opacity(0.), on_ink);
     let (edge_off, edge_on) = (off_ink, on_ink);
@@ -264,7 +265,7 @@ pub fn switch(
         .try_global::<HeldSwitch>()
         .and_then(|held| held.0.as_ref())
         .filter(|drag| drag.id == id && !disabled);
-    // A change the user just made shows at once, even where the value comes
+    // A change the user makes shows at once, even where the value comes
     // back later (Start with Windows goes through the app): the knob heads
     // for the intended side instead of snapping back in between.
     let intent = cx
@@ -272,7 +273,7 @@ pub fn switch(
         .filter(|intent| intent.id == id && intent.at.elapsed() < motion::INTENT)
         .map(|intent| intent.on);
     let shown = intent.unwrap_or(on);
-    // Held: the knob is wherever the pointer put it, with no spring between
+    // Held: the knob sits wherever the pointer put it, with no spring between
     // (a spring would trail the finger). Released: it springs from there.
     let spring = match held {
         Some(drag) => SpringAnimation::new(motion::SWITCH)
@@ -381,9 +382,9 @@ pub fn switch(
             })));
             window.refresh();
         })
-        // Enter and Space. A pointer press settles on release, in
-        // `follow_pointer`; a tap so quick that the release came before that
-        // listener was drawn lands here instead.
+        // Enter and Space. `follow_pointer` settles a pointer press on release;
+        // a tap so quick that the release came before gpui drew that listener
+        // lands here instead.
         .on_click(move |event, window, cx| {
             if !event.is_keyboard() {
                 let held = cx.default_global::<HeldSwitch>();
@@ -401,7 +402,7 @@ pub fn switch(
         })
 }
 
-/// While a switch is held, follow the pointer anywhere in the window, and
+/// While the pointer holds a switch, follow it anywhere in the window, and
 /// settle the switch when the button comes up, inside the switch or not.
 fn follow_pointer(id: ElementId, on: bool, on_toggle: OnToggle) -> impl IntoElement {
     gpui::canvas(
@@ -413,8 +414,8 @@ fn follow_pointer(id: ElementId, on: bool, on_toggle: OnToggle) -> impl IntoElem
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                // The button came up where no release reached us (focus
-                // went to another window mid-press): settle as a release.
+                // The button came up where no release reached us (focus went to
+                // another window mid-press): settle as a release.
                 if event.pressed_button != Some(MouseButton::Left) {
                     settle(&move_id, on, &move_toggle, window, cx);
                     return;
@@ -440,8 +441,8 @@ fn follow_pointer(id: ElementId, on: bool, on_toggle: OnToggle) -> impl IntoElem
     .size_0()
 }
 
-/// The held switch is let go: a tap flips it, a drag lands on the nearer
-/// side, and a drag that ends where it began changes nothing.
+/// The pointer lets go of the switch: a tap flips it, a drag lands on the
+/// nearer side, and a drag that ends where it began changes nothing.
 fn settle(id: &ElementId, on: bool, on_toggle: &OnToggle, window: &mut Window, cx: &mut App) {
     let Some(drag) = cx.default_global::<HeldSwitch>().0.take() else {
         return;
@@ -483,11 +484,11 @@ impl Global for SegmentIntent {}
 
 /// One choice among a few short options, like Don't change / On / Off.
 ///
-/// The selection is one fill that slides to the clicked option on the
-/// switch's spring (Jakub: a tab indicator travels between tabs), so the
-/// eye follows the choice. Keys, a reload or another game's page move it at
-/// once. The first frame, before the segments have been measured, draws the
-/// fill under the selected option directly.
+/// The selection draws one fill that slides to the clicked option on the
+/// switch's spring (Jakub: a tab indicator travels between tabs), so the eye
+/// follows the choice. Keys, a reload or another game's page move it at once.
+/// The first frame, before gpui has measured the segments, draws the fill under
+/// the selected option directly.
 #[allow(clippy::too_many_lines, clippy::cast_precision_loss)] // one control; a handful of options
 pub fn segmented(
     id: &'static str,
@@ -584,8 +585,8 @@ pub fn segmented(
             .border_color(gpui::transparent_black())
             .text_size(size::BODY)
             .whitespace_nowrap()
-            // Selection is fill and ink, not weight: a bolder label is
-            // wider, and the segments would shift as the choice moves.
+            // Fill and ink show the selection, not weight: a bolder label takes
+            // more width, and the segments would shift as the choice moves.
             .when(is_selected && !slides, |d| d.bg(theme.selected));
         if disabled {
             return segment.child(label);
@@ -649,7 +650,7 @@ pub fn segmented(
 }
 
 /// The closed state of a dropdown: the current choice and a chevron.
-#[allow(clippy::too_many_arguments)] // each is a distinct visual input; a struct would only rename them
+#[allow(clippy::too_many_arguments)] // each carries a distinct visual input; a struct would only rename them
 pub fn picker_trigger(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -851,7 +852,7 @@ pub fn row(
     row_with(label, description, disabled, control, theme)
 }
 
-/// [`row`] with a description that is an element, for one that changes.
+/// [`row`] with an element as its description, for one that changes.
 pub fn row_with(
     label: impl Into<SharedString>,
     description: Option<impl IntoElement>,

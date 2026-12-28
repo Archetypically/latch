@@ -59,8 +59,8 @@ fn run(_args: &[String]) -> ExitCode {
 #[cfg(windows)]
 fn attach_console() {
     use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
-    // SAFETY: AttachConsole has no preconditions; failure (no parent console,
-    // or stdout already redirected) is harmless and ignored.
+    // SAFETY: AttachConsole has no preconditions; a failure (no parent
+    // console, or stdout already redirected) does no harm, so ignore it.
     let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 

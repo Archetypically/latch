@@ -70,13 +70,13 @@ pub const OPEN: &str = "\u{E8A7}";
 /// The icon fonts, best first.
 pub const FAMILIES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 
-/// A GDI bitmap deleted on drop.
+/// A GDI bitmap that deletes itself on drop.
 pub struct OwnedBitmap(pub HBITMAP);
 
 impl Drop for OwnedBitmap {
     fn drop(&mut self) {
-        // SAFETY: we created this bitmap, and whatever used it has copied it
-        // or is gone.
+        // SAFETY: we created this bitmap, and whatever used it has copied it or
+        // no longer exists.
         let _ = unsafe { DeleteObject(self.0.into()) };
     }
 }
@@ -120,7 +120,7 @@ pub fn dib(size: u32) -> Option<(OwnedBitmap, *mut c_void)> {
     (!bits.is_null()).then_some((bitmap, bits))
 }
 
-/// A menu's ink: a color and how strongly it shows (255 is full).
+/// A menu's ink: a color and how strongly it shows (255 for full).
 #[derive(Debug, Clone, Copy)]
 pub struct Ink {
     pub rgb: [u8; 3],
@@ -138,8 +138,8 @@ pub struct Painter {
 }
 
 impl Painter {
-    /// `None` when neither icon font is installed: the menu then has no
-    /// icons, where a substitute font would draw empty boxes.
+    /// `None` when Windows has neither icon font: the menu then has no icons,
+    /// where a substitute font would draw empty boxes.
     pub fn new(cell: u32, em: u32) -> Option<Self> {
         // SAFETY: a memory DC with no preconditions.
         let dc = unsafe { CreateCompatibleDC(None) };
@@ -165,11 +165,11 @@ impl Painter {
         };
         let name = HSTRING::from(family);
         let mut face = [0_u16; 64];
-        // SAFETY: `name` outlives the call, the DC is ours, and the new font
-        // replaces the previous one in it before that one is deleted.
+        // SAFETY: `name` outlives the call, we own the DC, and the new font
+        // replaces the previous one in it before we delete that one.
         let len = unsafe {
             let font = CreateFontW(
-                // Negative: the em square, which is the glyph's whole cell.
+                // Negative: the em square, the glyph's whole cell.
                 -height,
                 0,
                 0,
@@ -212,9 +212,9 @@ impl Painter {
         let (bitmap, bits) = dib(self.cell)?;
         let inset = i32::try_from((self.cell - self.em) / 2).ok()?;
         let text: Vec<u16> = glyph.encode_utf16().collect();
-        // SAFETY: the DC, the font in it and the bitmap are ours. The bitmap
-        // leaves the DC before anything else uses it, and GdiFlush finishes
-        // the drawing before the pixels are read.
+        // SAFETY: we own the DC, the font in it and the bitmap. The bitmap
+        // leaves the DC before anything else uses it, and GdiFlush finishes the
+        // drawing before we read the pixels.
         let drawn = unsafe {
             let previous = SelectObject(self.dc, bitmap.0.into());
             SetBkMode(self.dc, TRANSPARENT);
@@ -238,7 +238,7 @@ impl Painter {
         };
         let [r, g, b] = ink.rgb;
         for pixel in pixels {
-            // White text on black: any channel is the coverage.
+            // White text on black: any channel gives the coverage.
             let alpha = scale(pixel[1], ink.alpha);
             *pixel = [scale(b, alpha), scale(g, alpha), scale(r, alpha), alpha];
         }
@@ -248,7 +248,7 @@ impl Painter {
 
 impl Drop for Painter {
     fn drop(&mut self) {
-        // SAFETY: both are ours. Deleting the DC first lets go of the font.
+        // SAFETY: we own both. Deleting the DC first lets go of the font.
         unsafe {
             let _ = DeleteDC(self.dc);
             if !self.font.is_invalid() {

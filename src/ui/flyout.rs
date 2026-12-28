@@ -22,18 +22,17 @@ use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::dimension::DimensionKind;
 use crate::core::state::{Command, DimensionStatus, Finished, IconState, Snapshot};
 
-/// A tray click this soon after the flyout closed itself is the click that
-/// closed it.
+/// A tray click this soon after the flyout closed itself caused that close.
 pub const REOPEN_GUARD: Duration = Duration::from_millis(300);
-/// How long a press on the tray icon that closed the flyout swallows the
-/// toggle its release sends.
+/// How long a press on the tray icon that closed the flyout swallows the toggle
+/// its release sends.
 pub const SWALLOW_FOR: Duration = Duration::from_secs(2);
 
 const PAD: Pixels = px(16.);
 
-/// The flyout's height for `snapshot`, worked out from the layout below so
-/// the first frame is already the right size; the window still fits its
-/// content on first paint, which corrects wrapped text.
+/// The flyout's height for `snapshot`, from the layout below, so the first
+/// frame already has the right size; the window still fits its content on first
+/// paint, which corrects wrapped text.
 fn estimated_height(snapshot: &Snapshot) -> Pixels {
     const HEADER: f32 = 36.; // title 20 + detail 16, beside a 24 px mark
     const HAIRLINE: f32 = 17.; // 1 px + 8 px above and below
@@ -58,8 +57,8 @@ fn estimated_height(snapshot: &Snapshot) -> Pixels {
 pub fn open(cx: &mut App, anchor: Option<Anchor>) {
     let height = estimated_height(&Live::get(cx).snapshot);
     // Opened with the pointer, the flyout rises out of the taskbar. From the
-    // keyboard (the cursor is not on the icon) it is simply there: Emil
-    // animates nothing a key press starts.
+    // keyboard (the cursor sits off the icon) it shows at once: Emil animates
+    // nothing a key press starts.
     let clicked = anchor.is_none_or(platform::cursor_in);
     let rise = if clicked && !cx.reduce_motion() {
         motion::ENTER_RISE
@@ -88,9 +87,9 @@ pub fn open(cx: &mut App, anchor: Option<Anchor>) {
     cx.global_mut::<Windows>().flyout_opening = true;
     let task = cx.open_window(options, move |window, cx| {
         platform::round_corners(window);
-        // The tray click gave this process the right to take the
-        // foreground; use it now, so the flyout is active and closes when
-        // it loses focus. gpui's activation below runs a tick later.
+        // The tray click gave this process the right to take the foreground;
+        // use it now, so the flyout becomes active and closes when it loses
+        // focus. gpui's activation below runs a tick later.
         platform::bring_to_front(window);
         window.activate_window();
         // Record the handle before anything can ask to close the flyout.
@@ -108,7 +107,7 @@ pub fn open(cx: &mut App, anchor: Option<Anchor>) {
     .detach();
 }
 
-/// Close the flyout if it is open.
+/// Close the flyout, if open.
 pub fn close(cx: &mut App) {
     let windows = cx.global_mut::<Windows>();
     let Some(handle) = windows.flyout.take() else {
@@ -118,20 +117,20 @@ pub fn close(cx: &mut App) {
     let _ = handle.update(cx, |_, window, _| window.remove_window());
 }
 
-/// An action that may change nothing the flyout shows, so it says when it
-/// has finished.
+/// An action that may change nothing the flyout shows, so it says when it has
+/// finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
     Reapply,
     Release,
 }
 
-/// Where the flyout's window is on its way up from the taskbar.
+/// Where the flyout's window sits on its way up from the taskbar.
 #[derive(Debug, Clone, Copy)]
 struct Rise {
     /// How far it started from its place, in logical px.
     from: f32,
-    /// When its first frame was drawn.
+    /// When it drew its first frame.
     began: Option<Instant>,
     /// Where the last frame left it.
     away: f32,
@@ -149,8 +148,8 @@ impl Rise {
 pub struct FlyoutView {
     focus: FocusHandle,
     anchor: Option<Anchor>,
-    /// The content size the window was last fitted to, shared with the
-    /// canvas that measures it.
+    /// The content size of the window's last fit, shared with the canvas that
+    /// measures it.
     fitted: Rc<Cell<Option<Size<Pixels>>>>,
     /// The throw generation when the flyout opened; the mark slides only
     /// for later changes.
@@ -159,9 +158,9 @@ pub struct FlyoutView {
     clicked: bool,
     /// The window's rise, shared with the canvas that moves it.
     rise: Rc<Cell<Rise>>,
-    /// The runtime's counts as last seen, to notice an action finishing.
+    /// The runtime's counts as last seen, to notice when an action finishes.
     finished: Finished,
-    /// The action that just finished, and a count so a second one restarts
+    /// The action that last finished, and a count so a second one restarts
     /// its check.
     done: Option<(Act, u64)>,
     _subscriptions: Vec<Subscription>,
@@ -191,7 +190,7 @@ impl FlyoutView {
                     if anchor.is_some_and(platform::cursor_in) {
                         cx.global_mut::<Windows>().swallow_toggle = Some(Instant::now());
                     }
-                    // A window cannot remove itself while it is updating.
+                    // A window cannot remove itself during its own update.
                     cx.defer(close);
                 }
             }),
@@ -213,9 +212,9 @@ impl FlyoutView {
         }
     }
 
-    /// Re-apply and Release all often leave every value as it was. When one
-    /// has run without an error, its icon turns into a check for a moment;
-    /// an error shows under its row instead.
+    /// Re-apply and Release all often leave every value the same. When one has
+    /// run without an error, its icon turns into a check for a moment; an error
+    /// shows under its row instead.
     fn note_finished(&mut self, cx: &mut Context<Self>) {
         let snapshot = &Live::get(cx).snapshot;
         let last = std::mem::replace(&mut self.finished, snapshot.finished);
@@ -429,13 +428,12 @@ impl FlyoutView {
     }
 
     /// The flyout's one entrance: the window itself rises 12 px out of the
-    /// taskbar's edge, backdrop and all, while its content fades in, 160 ms
-    /// on a strong ease-out, like the Windows 11 tray flyouts it sits
-    /// beside. The panel carries its rows, so nothing inside staggers.
-    /// Closing is instant: a dismissed popup should get out of the way. With
-    /// "Animation effects" off the window stays put and the content still
-    /// fades. gpui cannot animate a window, so the canvas in `render` moves
-    /// it, one step a frame.
+    /// taskbar's edge, backdrop and all, while its content fades in, 160 ms on
+    /// a strong ease-out, like the Windows 11 tray flyouts it sits beside. The
+    /// panel carries its rows, so nothing inside staggers. It closes at once: a
+    /// dismissed popup should get out of the way. With "Animation effects" off
+    /// the window stays put and the content still fades. gpui cannot animate a
+    /// window, so the canvas in `render` moves it, one step a frame.
     fn arrive(&self, content: gpui::Div) -> AnyElement {
         if self.clicked {
             content
@@ -586,7 +584,8 @@ impl Render for FlyoutView {
                                     if rising {
                                         window.request_animation_frame();
                                     }
-                                    // Less than a tenth of a px is no move.
+                                    // Less than a tenth of a px counts as no
+                                    // move.
                                     let moved =
                                         (away - at.away).abs() > 0.1 || (!rising && at.away > 0.);
                                     if fits && !moved {

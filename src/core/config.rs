@@ -1,7 +1,7 @@
 //! The config file: `%APPDATA%\Latch\config.toml`.
 //!
-//! Parsing and validation live here, platform-neutral. The file is the source
-//! of truth: the settings window writes it with [`save`], which edits the
+//! Parsing and validation live here, platform-neutral. The file holds the
+//! truth: the settings window writes it with [`save`], which edits the
 //! existing document in place so a user's comments survive.
 
 use std::fmt;
@@ -32,7 +32,8 @@ pub struct General {
     pub toasts: bool,
     /// Check GitHub Releases once a day.
     pub check_updates: bool,
-    /// How often to poll the process list, in milliseconds. Clamped to 1000..=2000.
+    /// How often to poll the process list, in milliseconds.
+    /// [`General::poll_interval`] clamps it to 1000..=2000.
     pub poll_ms: u64,
     /// How Latch notices games starting and ending.
     pub detection: DetectionMode,
@@ -51,7 +52,7 @@ pub enum DetectionMode {
 }
 
 impl DetectionMode {
-    /// The value written to the config file.
+    /// The value for the config file.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Events => "events",
@@ -78,11 +79,10 @@ impl General {
     }
 }
 
-/// What to restore when no configured game is running.
+/// What to restore when no configured game runs.
 ///
-/// A field left out means "put back whatever was there before the game
-/// started": each display's prior HDR state, the Sonar preset that was
-/// selected before engage.
+/// Leave a field out to put back what the PC had before the game started:
+/// each display's HDR state, the selected Sonar preset.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Desktop {
@@ -96,7 +96,7 @@ pub struct Desktop {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Game {
-    /// Executable file name, matched case-insensitively (`Overwatch.exe`).
+    /// Executable file name, in any case (`Overwatch.exe`).
     pub exe: String,
     /// Display name for the tray and toasts. Defaults to the exe stem.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,13 +108,13 @@ pub struct Game {
     /// Monitor friendly name. Default: every HDR-capable display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monitor: Option<String>,
-    /// Kill and relaunch the game once if HDR was off at launch.
+    /// Kill and relaunch the game once if it started with HDR off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compatibility_restart: bool,
 }
 
 impl Game {
-    /// A new game entry with nothing set but the executable.
+    /// A new game entry with only the executable.
     pub fn new(exe: impl Into<String>) -> Self {
         Self {
             exe: exe.into(),
@@ -126,7 +126,7 @@ impl Game {
         }
     }
 
-    /// The name shown to the user: `name`, else the exe without `.exe`.
+    /// The name to show the user: `name`, else the exe without `.exe`.
     pub fn display_name(&self) -> &str {
         if let Some(name) = self.name.as_deref().filter(|n| !n.trim().is_empty()) {
             return name;
@@ -134,7 +134,7 @@ impl Game {
         exe_stem(&self.exe)
     }
 
-    /// The exe name lowercased, the key processes are matched on.
+    /// The exe name lowercased: the key for matching processes.
     pub fn key(&self) -> String {
         self.exe.trim().to_lowercase()
     }
@@ -154,16 +154,16 @@ pub fn exe_stem(exe: &str) -> &str {
 /// A problem that makes a config unusable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    /// The config could not be read.
+    /// Could not read the config.
     Parse(String),
     /// The TOML did not parse or did not match the schema.
     Syntax {
         /// One line for the UI, like `line 3: expected a boolean`.
         summary: String,
-        /// The parser's full report, with the offending line quoted.
+        /// The parser's full report, which quotes the offending line.
         detail: String,
     },
-    /// It parsed, but a value is wrong.
+    /// It parsed, but holds wrong values.
     Invalid(Vec<String>),
 }
 
@@ -259,7 +259,7 @@ impl Config {
     }
 }
 
-/// The file written on first run.
+/// The file a first run writes.
 pub const DEFAULT_CONFIG: &str = r#"# Latch config. Changes apply on save.
 # A latch engages when a game starts and releases when it ends.
 
@@ -300,7 +300,7 @@ pub fn load_or_create(path: &Path) -> Result<Config, LoadError> {
     }
 }
 
-/// Why the config could not be loaded.
+/// Why the config did not load.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
     #[error("could not read the config: {0}")]
@@ -311,7 +311,7 @@ pub enum LoadError {
 }
 
 /// Write `config` to `path`, keeping the comments and layout of the file
-/// already there. Games are matched to existing `[[game]]` tables by exe.
+/// already there. Each game reuses the `[[game]]` table with its exe.
 pub fn save(path: &Path, config: &Config) -> Result<(), SaveError> {
     config.validate().map_err(SaveError::Invalid)?;
     let existing = match fs::read_to_string(path) {
@@ -360,7 +360,8 @@ pub fn render(existing: &str, config: &Config) -> Result<String, SaveError> {
     } else {
         general["poll_ms"] = value(poll_ms);
     }
-    // Written once chosen, so the file shows the choice; left out until then.
+    // Write the mode once the user picks one, so the file shows the choice;
+    // leave it out until then.
     if config.general.detection != DetectionMode::default() || general.contains_key("detection") {
         general["detection"] = value(config.general.detection.as_str());
     }
@@ -377,9 +378,9 @@ pub fn render(existing: &str, config: &Config) -> Result<String, SaveError> {
         Some(Item::ArrayOfTables(array)) => array.into_iter().collect::<Vec<_>>(),
         _ => Vec::new(),
     };
-    // Tables are written by position, not by their order in the array: hand
-    // the places games had to the games in their new order. More games than
-    // places share the last one, where they keep their order.
+    // toml_edit writes tables by position, not by their order in the array:
+    // hand the places games had to the games in their new order. More games
+    // than places share the last one, where they keep their order.
     let mut places: Vec<usize> = old.iter().filter_map(Table::position).collect();
     places.sort_unstable();
     let last = places.last().copied();
@@ -426,7 +427,8 @@ fn write_game(entry: &mut Table, game: &Game) {
     );
 }
 
-/// Set `key`, or remove it when it equals the default and is not already written.
+/// Set `key`, but keep a default out of a file that leaves it out. `None`
+/// removes the key.
 fn set_bool(table: &mut Table, key: &str, new: Option<bool>, default: bool) {
     match new {
         Some(v) if v != default || table.contains_key(key) => table[key] = value(v),

@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 /// `major.minor.patch`, with an optional pre-release tag that sorts before
-/// the release (`1.2.0-rc.1` < `1.2.0`). A leading `v` is accepted.
+/// the release (`1.2.0-rc.1` < `1.2.0`). Parsing accepts a leading `v`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub major: u64,
@@ -15,7 +15,7 @@ pub struct Version {
 }
 
 impl Version {
-    /// The version this binary was built as.
+    /// This binary's version.
     pub fn current() -> Self {
         env!("CARGO_PKG_VERSION")
             .parse()

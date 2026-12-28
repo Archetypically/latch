@@ -13,7 +13,7 @@ use windows::Win32::System::Threading::{
 
 use crate::core::runtime::ProcessControl;
 
-/// How long `kill` waits for the process to be gone.
+/// How long `kill` waits for the process to exit.
 const EXIT_WAIT_MS: u32 = 5_000;
 
 #[derive(Debug, Default)]
@@ -21,18 +21,18 @@ pub struct WinProcessControl;
 
 impl ProcessControl for WinProcessControl {
     fn kill(&mut self, pid: u32) -> Result<(), String> {
-        // SAFETY: plain call with a pid; a failure is returned as an error.
+        // SAFETY: plain call with a pid; this returns a failure as an error.
         let handle =
             match unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) } {
                 Ok(handle) => OwnedHandle(handle),
-                // No such process any more: it is already stopped.
+                // No such process any more: it already stopped.
                 Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(()),
                 Err(e) => return Err(format!("Could not stop the game: {}", e.message())),
             };
-        // SAFETY: the handle is valid and has PROCESS_TERMINATE access.
+        // SAFETY: a valid handle with PROCESS_TERMINATE access.
         unsafe { TerminateProcess(handle.0, 1) }
             .map_err(|e| format!("Could not stop the game: {}", e.message()))?;
-        // SAFETY: the handle is valid and has SYNCHRONIZE access.
+        // SAFETY: a valid handle with SYNCHRONIZE access.
         let waited = unsafe { WaitForSingleObject(handle.0, EXIT_WAIT_MS) };
         if waited == WAIT_OBJECT_0 {
             log::debug!("process {pid} stopped");
@@ -66,12 +66,13 @@ pub fn launch_detached<S: AsRef<OsStr>>(path: &Path, args: &[S]) -> Result<(), S
         .map_err(|e| format!("Could not start {}: {e}", path.display()))
 }
 
-/// Closes the handle when dropped.
+/// Closes the handle on drop.
 struct OwnedHandle(HANDLE);
 
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
-        // SAFETY: the handle came from OpenProcess and is closed exactly once.
+        // SAFETY: the handle came from OpenProcess, and only this drop closes
+        // it.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }

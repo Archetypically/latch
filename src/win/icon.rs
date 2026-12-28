@@ -1,13 +1,14 @@
-//! Latch's mark, drawn from SVG at the exact pixel size needed.
+//! Draws Latch's mark from SVG at the exact pixel size each caller needs.
 //!
-//! The mark is an L (the frame) and a square (the block) that seats in the
-//! L's crook. The block is the state: absent when idle, brass and seated when
-//! engaged, and in the attention color with its top-right corner notched out
-//! when something needs a look. The notch carries attention without color.
+//! The mark has two parts, an L (the frame) and a square (the block) that seats
+//! in the L's crook. The block shows the state: absent when idle, brass and
+//! seated when engaged, and in the attention color with its top-right corner
+//! notched out when something needs a look. The notch carries attention without
+//! color.
 //!
-//! The tray variants are laid out on a 16-unit grid and every edge is snapped
-//! to a whole pixel at the size being drawn, so the mark stays crisp at 16,
-//! 20, 24 and 32 px instead of being scaled from one master.
+//! The tray variants use a 16-unit grid, and every edge snaps to a whole pixel
+//! at the drawn size, so the mark stays crisp at 16, 20, 24 and 32 px instead
+//! of scaling from one master.
 
 use std::fmt::Write as _;
 
@@ -15,8 +16,8 @@ use resvg::{tiny_skia, usvg};
 
 use crate::core::state::IconState;
 
-/// The app icon: the engaged mark on a graphite squircle. Used for the
-/// window, the `.ico` and the website. Also saved as `assets/latch.svg`.
+/// The app icon: the engaged mark on a graphite squircle, from
+/// `assets/latch.svg`. For the window, the `.ico` and the website.
 pub const APP_ICON_SVG: &str = include_str!("../../assets/latch.svg");
 
 /// Colors for one taskbar theme, from `docs/DESIGN.md`.
@@ -27,9 +28,9 @@ struct Palette {
     attention: &'static str,
 }
 
-// The attention reds here are the mark's own (DESIGN.md "Color"): set apart
-// from brass in lightness, so a red-green color-blind eye can still tell the
-// two blocks apart at 16 px.
+// The mark has its own attention reds (DESIGN.md "Color"): their lightness sets
+// them apart from brass, so a red-green color-blind eye can still tell the two
+// blocks apart at 16 px.
 const DARK_TASKBAR: Palette = Palette {
     ink: "#ECECEA",
     brass: "#D4AD62",
@@ -42,7 +43,7 @@ const LIGHT_TASKBAR: Palette = Palette {
     attention: "#7A1A10",
 };
 
-/// The design grid the tray mark is drawn on.
+/// The design grid for the tray mark.
 const GRID: f32 = 16.0;
 
 /// RGBA pixels, `size` by `size`, straight alpha, for the tray in `state`.
@@ -65,8 +66,8 @@ pub fn render_app_icon(size: u32) -> Vec<u8> {
     }
 }
 
-/// The dark-taskbar tray variant on the 16 px grid, as saved in
-/// `assets/tray-*.svg` for the website.
+/// The dark-taskbar tray variant on the 16 px grid, for the website's
+/// `assets/tray-*.svg`.
 pub fn tray_svg_for_assets(state: IconState) -> String {
     tray_svg(state, 16, DARK_TASKBAR)
 }
@@ -80,7 +81,7 @@ struct Snap {
 
 impl Snap {
     fn new(px: u32) -> Self {
-        #[allow(clippy::cast_precision_loss)] // icon sizes are far below 2^24
+        #[allow(clippy::cast_precision_loss)] // icon sizes stay far below 2^24
         let px = px as f32;
         Self { scale: px / GRID }
     }
@@ -109,14 +110,14 @@ fn tray_svg(state: IconState, px: u32, palette: Palette) -> String {
     svg
 }
 
-/// The app icon redrawn for 32 px and below: no squircle, the tile filling
-/// the square with a faint rim so it holds on a dark taskbar, and the mark on
-/// whole pixels, so it stays sharp where scaling [`APP_ICON_SVG`] down would
-/// blur it. The mark is drawn smaller than the tray's so the tile shows
+/// The app icon redrawn for 32 px and below: no squircle, the tile filling the
+/// square with a faint rim so it holds on a dark taskbar, and the mark on whole
+/// pixels, so it stays sharp where scaling [`APP_ICON_SVG`] down would blur it.
+/// Above 16 px the mark takes less room than the tray's, so the tile shows
 /// around it.
 fn small_app_svg(px: u32) -> String {
     let mut svg = svg_open(px);
-    #[allow(clippy::cast_precision_loss)] // icon sizes are far below 2^24
+    #[allow(clippy::cast_precision_loss)] // icon sizes stay far below 2^24
     let size = px as f32;
     let r = (size / 4.0).round();
     let _ = write!(
@@ -125,9 +126,9 @@ fn small_app_svg(px: u32) -> String {
         w = size - 1.0,
         ri = r - 0.5,
     );
-    // Above 16 px the mark is drawn on a smaller grid inset by whole pixels,
-    // so the tile shows around it. At 16 px there is no room for that: the
-    // mark keeps its own 2 px margin.
+    // Above 16 px, draw the mark on a smaller grid inset by whole pixels, so
+    // the tile shows around it. 16 px leaves no room for that: the mark keeps
+    // its own 2 px margin.
     let inset = if px <= 16 { 0 } else { (px + 4) / 8 };
     let _ = write!(svg, r#"<g transform="translate({inset} {inset})">"#);
     push_mark(
@@ -153,14 +154,14 @@ enum Block {
     Notched(&'static str),
 }
 
-/// The attention notch's side, in grid units: 3 of the block's 7, so it is
-/// a clean 3 px step at 16 px rather than something rounding could hide.
+/// The attention notch's side, in grid units: 3 of the block's 7, for a clean 3
+/// px step at 16 px that rounding cannot hide.
 const NOTCH: f32 = 3.0;
 
-/// Draws the frame and, when there is one, the block in its crook.
+/// Draws the frame and, if given, the block in its crook.
 fn push_mark(svg: &mut String, s: Snap, block: Option<Block>, ink: &str) {
-    // Frame: one path, so the stem and the foot join cleanly. The outer
-    // corners are rounded; the inner corner, where the block seats, is not.
+    // Frame: one path, so the stem and the foot join cleanly. The outer corners
+    // curve; the inner corner, where the block seats, stays square.
     let (left, stem, right) = (s.at(2.0), s.at(6.0), s.at(14.0));
     let (top, foot, bottom) = (s.at(2.0), s.at(10.0), s.at(14.0));
     let r = s.radius();
@@ -189,7 +190,7 @@ fn push_mark(svg: &mut String, s: Snap, block: Option<Block>, ink: &str) {
                 r#"<rect x="{x}" y="{y}" width="{side}" height="{side}" rx="{r}" fill="{fill}"/>"#,
             );
         }
-        // The notch's edges are square, so the step stays crisp.
+        // The notch has square edges, so the step stays crisp.
         Block::Notched(fill) => {
             let notch = s.at(NOTCH).max(1.0);
             let _ = write!(
@@ -210,8 +211,8 @@ fn push_mark(svg: &mut String, s: Snap, block: Option<Block>, ink: &str) {
 }
 
 /// Draws `svg` scaled to `size` by `size` and returns straight-alpha RGBA.
-/// Falls back to a transparent image if the SVG cannot be drawn, which only
-/// a bug in this file could cause.
+/// Falls back to a transparent image if the SVG does not draw, which only a bug
+/// in this file could cause.
 fn rasterize(svg: &str, size: u32) -> Vec<u8> {
     let blank = || vec![0; (size as usize).pow(2) * 4];
     let tree = match usvg::Tree::from_str(svg, &usvg::Options::default()) {
@@ -224,7 +225,7 @@ fn rasterize(svg: &str, size: u32) -> Vec<u8> {
     let Some(mut pixmap) = tiny_skia::Pixmap::new(size, size) else {
         return blank();
     };
-    #[allow(clippy::cast_precision_loss)] // icon sizes are far below 2^24
+    #[allow(clippy::cast_precision_loss)] // icon sizes stay far below 2^24
     let target = size as f32;
     let view = tree.size();
     let transform = tiny_skia::Transform::from_scale(target / view.width(), target / view.height());

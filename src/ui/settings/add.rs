@@ -1,10 +1,10 @@
 //! Add a game: one search field over installed games and running apps.
 //!
-//! The field is a combo box. It keeps the focus while the arrow keys move a
-//! highlight in the list under it, Enter takes the highlighted row, and
-//! Escape closes the list. A game whose exe Latch can only guess asks which
-//! file runs it before anything is added, because a wrong name would never
-//! engage and never say so.
+//! The field works as a combo box. It keeps the focus while the arrow keys
+//! move a highlight in the list under it, Enter takes the highlighted row,
+//! and Escape closes the list. When Latch can only guess a game's exe, the
+//! list asks which file runs it before adding anything, because a wrong name
+//! would never engage and never say so.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -27,7 +27,7 @@ use crate::ui::theme::{Fonts, TITLEBAR, Theme, glyph, motion, size as type_size,
 
 /// A row holds a name over a file name, like the rail's.
 const ROW: f32 = 48.;
-/// The most rows shown at once. The half row says there are more.
+/// The most rows the list shows at once. The half row hints at more.
 const ROWS: f32 = 6.5;
 /// A game's files take the place of its row, so the second half of a double
 /// click, or a held Enter, would land on one unread. This long passes first.
@@ -44,10 +44,10 @@ enum Row {
     Typed(String),
 }
 
-/// The search's state: what is there to add, and the open list.
+/// The search's state: what someone could add, and the open list.
 #[derive(Default)]
 pub(super) struct Search {
-    /// Kept from the last visit until the new scan ends.
+    /// The last visit's finds stay until the new scan ends.
     finds: Option<Vec<Found>>,
     scanning: bool,
     typed: String,
@@ -56,7 +56,7 @@ pub(super) struct Search {
     /// The highlighted row. None until someone types a good match or moves, so
     /// a stray Enter adds nothing.
     at: Option<usize>,
-    /// The game whose exe is being chosen; the list then shows its files.
+    /// The game that needs an exe from the user; the list then shows its files.
     choosing: Option<FoundGame>,
     /// Counts steps the pointer took into a game's files (1) and back (-1), so
     /// each side of the step arrives once, from where it lies.
@@ -70,19 +70,19 @@ pub(super) struct Search {
 struct RowLook {
     icon: AnyElement,
     title: SharedString,
-    /// The title is a file name.
+    /// The title holds a file name.
     mono: bool,
     /// The second line, in the file names' face.
     detail: Option<SharedString>,
-    /// At the right edge: the store, or what is special about the row.
+    /// At the right edge: the store, or what sets the row apart.
     note: Option<SharedString>,
 }
 
 impl SettingsView {
     // State ---------------------------------------------------------------
 
-    /// Look again at what is installed and running, in the background. The
-    /// last finds stay up meanwhile.
+    /// Look again for installed games and running apps, in the background.
+    /// The last finds stay up meanwhile.
     pub(super) fn scan_games(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.search.scanning, true) {
             return;
@@ -99,11 +99,11 @@ impl SettingsView {
                     return cx.notify();
                 }
                 if this.search.choosing.is_some() {
-                    // The highlight is on that game's files.
+                    // The highlight sits on that game's files.
                     this.search.finds = Some(finds);
                     return;
                 }
-                // The list may be open with a row highlighted: stay on it.
+                // The open list may have a highlighted row: stay on it.
                 let old = this.search.finds.replace(finds);
                 let on = this.highlighted_in(old.as_deref()).cloned();
                 this.list_rows();
@@ -125,7 +125,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The field got the focus, or a click while its list was closed.
+    /// The field got the focus, or a click with its list closed.
     pub(super) fn open_search(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.search.open {
             return;
@@ -157,7 +157,7 @@ impl SettingsView {
         self.close_search(cx);
     }
 
-    /// Work out the rows for what is typed.
+    /// Work out the rows for the typed text.
     fn list_rows(&mut self) {
         if self.search.choosing.is_some() {
             return;
@@ -176,7 +176,7 @@ impl SettingsView {
             let found = fits
                 .iter()
                 .any(|&i| finds[i].exe().eq_ignore_ascii_case(exe));
-            // Someone who types a title is not naming a file, unless
+            // Someone who types a title does not mean a file name, unless
             // nothing else fits well.
             !found && (self.typed_a_file() || (only_loose && search.finds.is_some()))
         });
@@ -186,7 +186,7 @@ impl SettingsView {
             let at = if self.typed_a_file() { 0 } else { rows.len() };
             rows.insert(at, Row::Typed(exe));
         }
-        // A loose match may not be the game someone meant, so Enter alone
+        // A loose match may miss the game someone meant, so Enter alone
         // never adds one.
         let sure = !matches!(rows.first(), Some(Row::Found(_)) if only_loose);
         self.search.at = (!blank && sure && !rows.is_empty()).then_some(0);
@@ -214,7 +214,7 @@ impl SettingsView {
             .position(|row| matches!(row, &Row::Found(i) if same(i)))
     }
 
-    /// The file name in what is typed.
+    /// The file name in the typed text.
     fn typed_exe(&self) -> Option<String> {
         normalize_exe(&format!(
             "{}.exe",
@@ -515,8 +515,8 @@ impl SettingsView {
                         .on_click(cx.listener(|this, _, window, cx| this.browse(None, window, cx))),
                     ),
             )
-            // Under the open list there is nothing: the list lies in the
-            // page, not over it, so what came later would draw on top.
+            // Nothing goes under the open list: the list lies in the page,
+            // not over it, so anything after it would draw on top.
             .when(!self.search.open, |d| {
                 d.child(
                     div()
@@ -534,7 +534,7 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The open list under the field, or `None` while it is closed.
+    /// The open list under the field, or `None` while closed.
     fn render_search_list(
         &mut self,
         field: Option<Bounds<Pixels>>,
@@ -585,7 +585,7 @@ impl SettingsView {
         Some(self.hang(menu, false))
     }
 
-    /// What stands above the rows: a question, or why there are none.
+    /// What stands above the rows: a question, a problem, or why no find shows.
     fn search_heading(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let search = &self.search;
         if let Some(game) = &search.choosing {

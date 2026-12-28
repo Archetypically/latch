@@ -1,8 +1,8 @@
 //! The loop at Latch's center. It owns the dimensions, asks the [`Detector`]
-//! which games run, reloads the config, and engages or releases profiles. It runs on its own
-//! thread and talks to the rest of the app through a command channel in and
-//! a [`Sink`] out. Platform-neutral: the Windows pieces come in as trait
-//! objects.
+//! which games run, reloads the config, and engages or releases profiles. It
+//! runs on its own thread and talks to the rest of the app through a command
+//! channel in and a [`Sink`] out. Platform-neutral: the Windows pieces come in
+//! as trait objects.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -15,9 +15,9 @@ use crate::core::dimension::{Dimension, DimensionKind, DimensionState, Profile};
 use crate::core::state::{ActiveGame, Command, DimensionStatus, Finished, Notice, Snapshot};
 use crate::core::watcher::{Detector, RunningGame, winner};
 
-/// At most one compatibility restart per game in this window.
-/// How often a failed engage or release is tried again.
+/// How often to try a failed engage or release again.
 const RETRY_EVERY: Duration = Duration::from_mins(2);
+/// At most one compatibility restart per game in this window.
 const RESTART_GUARD: Duration = Duration::from_mins(10);
 /// How long a relaunched game has to show up before Latch releases.
 const RELAUNCH_GRACE: Duration = Duration::from_secs(45);
@@ -26,11 +26,11 @@ const REFRESH_EVERY: Duration = Duration::from_secs(30);
 
 /// Where the runtime's output goes.
 pub trait Sink: Send {
-    /// Called whenever the snapshot changes.
+    /// Runs whenever the snapshot changes.
     fn snapshot(&self, snapshot: &Snapshot);
-    /// Called once per engage or release, when toasts are on.
+    /// Runs at most once per engage or release, with toasts on.
     fn notice(&self, notice: Notice);
-    /// Called when a configured game starts, with its exe's full path.
+    /// Runs when a configured game starts, with its exe's full path.
     fn game_seen(&self, key: &str, path: &Path);
 }
 
@@ -109,7 +109,7 @@ pub struct Runtime {
     processes: Box<dyn ProcessControl>,
     sink: Box<dyn Sink>,
     detector: Box<dyn Detector>,
-    /// The game whose profile is engaged, and that profile.
+    /// The engaged game's key, and its profile.
     active: Option<(String, Profile)>,
     paused: bool,
     hold: Hold,
@@ -118,7 +118,7 @@ pub struct Runtime {
     config_dirty: bool,
     /// Pids seen before, so a compatibility restart only fires on first sight.
     seen: HashSet<u32>,
-    /// The running games' exes already reported to the sink.
+    /// The running games' exes the sink already knows.
     seen_at: HashMap<String, PathBuf>,
     first_poll: bool,
     restarted_at: HashMap<String, Instant>,
@@ -129,8 +129,8 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// `config` is the result of the first load; on error Latch starts with
-    /// an empty config and shows the error.
+    /// `config` holds the first load's result; on error Latch starts with an
+    /// empty config and shows the error.
     pub fn new(
         config_path: PathBuf,
         config: Result<Config, String>,
@@ -202,9 +202,9 @@ impl Runtime {
             }
             self.tick();
         }
-        // Always release: a dimension's release is a no-op for anything it
-        // did not engage, and a manual override may be holding HDR on even
-        // with no game active.
+        // Always release: a dimension's release changes nothing it did not
+        // engage, and a manual override may hold HDR on even with no game
+        // active.
         log::info!("shutting down: releasing to the desktop");
         self.release_all();
         // Dropping the runtime drops the detector, which stops its event
@@ -242,7 +242,7 @@ impl Runtime {
             }
             Command::ReleaseAll => {
                 self.release_all();
-                // With no game there is nothing left to hold off.
+                // With no game, nothing remains to hold off.
                 self.hold = if self.active.is_some() {
                     Hold::Released
                 } else {
@@ -366,10 +366,10 @@ impl Runtime {
     /// Release dimension `index` and record the outcome. With nothing
     /// engaged, a release only reads the state back (see
     /// [`crate::core::dimension::Dimension::release`]), so a failure there
-    /// means the setting can't be read right now, not that Latch failed to
-    /// undo anything. That is logged as a refresh logs it, and raises no
-    /// attention: without SteelSeries GG, Sonar's read fails, and the tray
-    /// turned red after any game, though none sets a Sonar preset.
+    /// means Latch can't read the setting right now, not that it failed to
+    /// undo anything. Log that as a refresh does, and raise no attention:
+    /// without SteelSeries GG, Sonar's read fails, and the tray would turn
+    /// red after any game, even with no Sonar preset in the config.
     fn release(
         &mut self,
         index: usize,
@@ -406,9 +406,9 @@ impl Runtime {
                 continue;
             }
             if failed {
-                // The last engage or release failed (say, GG was not running):
-                // try again, so the profile applies once the cause is gone. The
-                // attention icon stays until it succeeds.
+                // The last engage or release failed (say, GG did not run):
+                // try again, so the profile applies once the cause goes away.
+                // The attention icon stays until it succeeds.
                 match &profile {
                     Some(p) if p.sets(kind) => {
                         let result = self.dimensions[index].engage(p);
@@ -461,10 +461,10 @@ impl Runtime {
         }
     }
 
-    /// Tell the sink where the running games' exes are.
+    /// Tell the sink the running games' exe paths.
     fn report_paths(&mut self, running: &[RunningGame]) {
-        // A game that ended is reported again at its next start: settings may
-        // have forgotten its path since.
+        // Drop games that ended, to report them again at their next start:
+        // settings may have forgotten their paths since.
         self.seen_at
             .retain(|key, _| running.iter().any(|game| game.key == *key));
         // Oldest first, so of two copies running at once the newest counts.
@@ -480,12 +480,13 @@ impl Runtime {
         }
     }
 
-    /// Kill a just-started game, turn HDR on, and launch it again, when its
-    /// config opts in and HDR was off. At most once per game per 10 minutes.
+    /// Kill a newly started game, turn HDR on, and launch it again, when its
+    /// config opts in and it started with HDR off. At most once per game per
+    /// 10 minutes.
     fn compatibility_restart(&mut self, running: &[RunningGame]) {
         let first_poll = std::mem::take(&mut self.first_poll);
-        // A game seen by event shows up within a fraction of a second; by
-        // polling, up to an interval late. The detector says how late.
+        // Events show a game within a fraction of a second; polling, up to an
+        // interval late. The detector says how late.
         let fresh_secs = self
             .detector
             .fresh_window(self.config.good.general.poll_interval())
@@ -497,8 +498,8 @@ impl Runtime {
             if !self.seen.insert(game.pid) || first_poll || self.paused {
                 continue;
             }
-            // Only a game that just started; one seen late (added to the
-            // config while running) may have been played for hours.
+            // Only a newly started game; one seen late (added to the config
+            // while running) may have hours of play behind it.
             if now.saturating_sub(game.started) > fresh_secs {
                 continue;
             }

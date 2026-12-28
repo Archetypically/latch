@@ -1,6 +1,6 @@
 # Latch's entry point (https://taskfile.dev). `task` lists the tasks.
 #
-# Every task is safe to run again. Latch builds and runs on Windows only;
+# You can run every task again safely. Latch builds and runs on Windows only;
 # elsewhere the Rust tasks type-check and lint the Windows code against the
 # Windows target without linking, and `test` runs the platform-neutral core.
 

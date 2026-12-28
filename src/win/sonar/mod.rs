@@ -37,8 +37,8 @@ pub struct Sonar {
     client: Client,
     /// Game preset id → name, from the last `/configs` fetch.
     names: HashMap<String, String>,
-    /// Selected ids missing from `names` that already triggered a refetch,
-    /// so a preset GG never lists is not refetched on every poll.
+    /// Selected ids missing from `names` that already triggered a refetch, so a
+    /// preset GG never lists does not trigger one on every poll.
     refetched: HashSet<String>,
     /// What the Game channel held before the first engage since a release.
     prior: Option<Preset>,
@@ -98,9 +98,9 @@ impl Sonar {
         )))
     }
 
-    /// The Game channel's current preset, named from the cache when the
-    /// answer carries no name. An id the cache does not know refetches the
-    /// cache once (a preset created since the last fetch), then never again.
+    /// The Game channel's current preset, with its name from the cache when the
+    /// answer carries none. An id the cache does not know refetches the cache
+    /// once (for a preset created since the last fetch), then never again.
     fn selected(&mut self) -> Result<Preset, DimensionError> {
         let selected = self.client.selected_game()?;
         if let Some(name) = selected.name {
@@ -125,7 +125,7 @@ impl Sonar {
         })
     }
 
-    /// Select `target` unless it already is, then verify by reading back.
+    /// Select `target` unless GG already uses it, then verify by reading back.
     fn switch_to(&mut self, target: &Preset, current: &Preset) -> Result<(), DimensionError> {
         if current.id == target.id {
             log::debug!("Sonar: GG already uses {:?}", target.name);
@@ -192,7 +192,7 @@ impl Dimension for Sonar {
         };
         let current = self.selected()?;
         self.switch_to(&target, &current)?;
-        // Forgotten only once restored, so a failed release can be retried.
+        // Forget only after a restore, so a failed release can run again.
         self.prior = None;
         Ok(DimensionState::new(target.name))
     }

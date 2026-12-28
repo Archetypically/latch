@@ -1,31 +1,31 @@
 //! Self-update from GitHub Releases. See SPEC.md, Self-update and releases.
 //!
-//! The hand-off between the running (old) process and the new binary:
+//! How the running (old) process hands off to the new binary:
 //!
 //! 1. Old: download `latch.exe` to `%LOCALAPPDATA%\Latch\update`, run it with
 //!    `--version` to prove it starts, write `pending.json`, rename the running
 //!    exe to `latch.old.exe` (Windows allows renaming a running exe) and move
 //!    the new file into its place.
-//! 2. Old: start the new exe with [`RESTARTED_FLAG`] and wait up to 30 s for
-//!    a `launched-<version>` marker. The new process writes that marker in
+//! 2. Old: start the new exe with [`RESTARTED_FLAG`] and wait up to 30 s for a
+//!    `launched-<version>` marker. The new process writes that marker in
 //!    [`on_startup`], which runs *before* it blocks on the single-instance
 //!    mutex the old process still holds. So the old process never waits on
-//!    something that is waiting on it.
-//! 3. Marker seen: the old process returns true and quits, which releases
-//!    the mutex; the new one takes it and starts. No marker, or the new
-//!    process exited: the old one kills it, moves `latch.old.exe` back, and
-//!    keeps running.
+//!    something that waits on it.
+//! 3. Marker seen: the old process returns [`Outcome::Restart`] and quits,
+//!    which releases the mutex; the new one takes it and starts. No marker, or
+//!    the new process exited: the old one kills it, moves `latch.old.exe` back,
+//!    and keeps running.
 //! 4. New: [`mark_started`] (tray up) deletes `pending.json` and
-//!    `latch.old.exe`. That is the "started successfully once" point.
-//!    The new process waits up to [`RESTARTED_WAIT`] for the mutex, because
-//!    the old one releases every dimension before it exits, which can be slow.
+//!    `latch.old.exe`. That marks the "started successfully once" point. The
+//!    new process waits up to [`RESTARTED_WAIT`] for the mutex, because the old
+//!    one releases every dimension before it exits, which can take a while.
 //! 5. If the new version dies after its marker but before [`mark_started`],
 //!    `pending.json` stays behind. The old process has already exited, so
-//!    nothing rolls back right away; Latch is simply not running until the
-//!    next launch. The next launch of the new version (say,
-//!    at logon) sees a stale pending update it never finished, puts the old
-//!    binary back, starts it, and exits. Either way the failed version is
-//!    remembered and not installed again.
+//!    nothing rolls back right away, and Latch does not run until the next
+//!    launch. The next launch of the new version (say, at logon) sees a stale
+//!    pending update it never finished, puts the old binary back, starts it,
+//!    and exits. Either way Latch remembers the failed version and does not
+//!    install it again.
 
 use std::fs;
 use std::io::Read;
@@ -44,34 +44,34 @@ use crate::core::state::UpdateStatus;
 use crate::core::version::Version;
 use crate::win::paths;
 
-/// Passed to the new binary after a swap, so it waits for the old one to exit.
+/// Tells the new binary, after a swap, to wait for the old one to exit.
 pub const RESTARTED_FLAG: &str = "--restarted-after-update";
-/// How long a just-updated process waits for the old one to free the
-/// instance mutex. Generous: giving up here means the next launch rolls back
-/// a good update.
+/// How long a process waits, after an update, for the old one to free the
+/// instance mutex. Generous: giving up here means the next launch rolls back a
+/// good update.
 pub const RESTARTED_WAIT: Duration = Duration::from_mins(3);
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/Archetypically/latch/releases/latest";
 const ASSET_NAME: &str = "latch.exe";
-/// The release binary is a few MB; anything this large is not ours.
+/// The release binary takes a few MB; anything this large did not come from us.
 const MAX_DOWNLOAD: u64 = 50 * 1024 * 1024;
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(10);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
-/// A pending update older than this, met by a launch of the new version
-/// without [`RESTARTED_FLAG`], means the first start never finished.
+/// A launch of the new version without [`RESTARTED_FLAG`] that finds a pending
+/// update older than this means the first start never finished.
 const STALE_PENDING: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(100);
 
 use crate::core::setup::{FAILED_EXE, OLD_EXE};
 
-/// What `pending.json` records while an update is between swap and first start.
+/// What `pending.json` records from the swap until the first start.
 #[derive(Debug, Serialize, Deserialize)]
 struct Pending {
     from: String,
     to: String,
-    /// Where Latch lives; the new binary is here after the swap.
+    /// Where Latch lives; the swap puts the new binary here.
     exe_path: PathBuf,
-    /// The previous binary, kept until the new one has started once.
+    /// The previous binary, which stays until the new one has started once.
     old_path: PathBuf,
     /// Seconds since the Unix epoch.
     started_at: u64,
@@ -115,8 +115,8 @@ pub fn on_startup(args: &[String]) -> bool {
     };
 
     if pending.to != current {
-        // The old version is running again: it stopped mid-update, or the
-        // record is from some other build. Nothing to finish.
+        // The old version runs again: it stopped mid-update, or the record came
+        // from some other build. Nothing to finish.
         log::info!(
             "update: clearing an unfinished update from {} to {}",
             pending.from,
@@ -128,8 +128,8 @@ pub fn on_startup(args: &[String]) -> bool {
     }
 
     if restarted {
-        // Tell the waiting old process we are alive. It quits on seeing this,
-        // which frees the instance mutex we are about to wait for.
+        // Tell the waiting old process that we live. It quits on seeing this,
+        // which frees the instance mutex we wait for next.
         match fs::write(launched_marker(&current), b"") {
             Ok(()) => log::info!("update: {current} launched; waiting for the old version to exit"),
             Err(e) => log::warn!("update: could not write the launch marker: {e}"),
@@ -138,7 +138,7 @@ pub fn on_startup(args: &[String]) -> bool {
     }
 
     if pending.age() < STALE_PENDING {
-        // A first start may still be under way; let the instance mutex decide.
+        // A first start may still run; let the instance mutex decide.
         return true;
     }
 
@@ -164,7 +164,8 @@ pub fn on_startup(args: &[String]) -> bool {
     }
 }
 
-/// Call once the tray is up: tells a waiting previous version that this one started.
+/// Call once the tray shows: finishes the update by deleting `pending.json` and
+/// the previous binary.
 pub fn mark_started() {
     let current = Version::current().to_string();
     let Some(pending) = read_pending() else {
@@ -197,7 +198,7 @@ pub fn mark_started() {
 /// How a [`check_and_install`] ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// The new version is running: exit now.
+    /// The new version runs: exit now.
     Restart,
     /// A newer version exists but `may_install` said no: try again later.
     Deferred,
@@ -207,9 +208,9 @@ pub enum Outcome {
 
 /// Check for a newer release and, if one exists, download, verify, swap and
 /// restart. Blocking; call from a background thread. `report` receives each
-/// status change. `may_install` is asked before the download and again right
-/// before the swap (a game may have started meanwhile); when it says no, the
-/// install waits and the result is [`Outcome::Deferred`].
+/// status change. Asks `may_install` before the download and again right before
+/// the swap (a game may have started meanwhile); when it says no, the install
+/// waits and this returns [`Outcome::Deferred`].
 pub fn check_and_install(report: &dyn Fn(UpdateStatus), may_install: &dyn Fn() -> bool) -> Outcome {
     report(UpdateStatus::Checking);
     log::info!("update: checking GitHub for a newer release");
@@ -308,7 +309,7 @@ fn latest_release(agent: &ureq::Agent) -> Result<Release, String> {
         })
 }
 
-/// The release's version, if it is a published, final release newer than ours.
+/// The release's version, for a published, final release newer than ours.
 fn newer_version(release: &Release, current: &Version) -> Option<Version> {
     if release.draft || release.prerelease {
         return None;
@@ -431,7 +432,7 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
     write_pending(&pending)?;
     let _ = fs::remove_file(launched_marker(to));
 
-    // Up to here the running binary is untouched.
+    // Nothing above touches the running binary.
     if let Err(e) = fs::rename(&exe_path, &old_path) {
         clear_pending(&pending);
         return Err(format!("Could not set the current latch.exe aside: {e}"));
@@ -444,7 +445,7 @@ fn swap_and_restart(staged: &Path, from: &str, to: &str) -> Result<(), String> {
     if let Err(e) = move_file(staged, &exe_path) {
         clear_pending(&pending);
         if let Err(back) = retry(|| fs::rename(&old_path, &exe_path)) {
-            // Both moves failed: there is no latch.exe any more, only the old copy.
+            // Both moves failed: no latch.exe remains, only the old copy.
             log::error!(
                 "update: could not put {} back at {}: {back}",
                 old_path.display(),
@@ -535,8 +536,9 @@ fn wait_for_launch(child: &mut Child, version: &str) -> bool {
     marker.exists()
 }
 
-/// Put the previous binary back at `exe_path`. The failed one is renamed
-/// aside first (renaming works even if it is still locked) and deleted later.
+/// Put the previous binary back at `exe_path`. Renames the failed one aside
+/// first (renaming works even while something locks it), then deletes it, now
+/// or on a later start.
 fn restore_old(pending: &Pending) -> Result<(), String> {
     if !pending.old_path.exists() {
         return Err(format!("could not find {}", pending.old_path.display()));
@@ -554,7 +556,7 @@ fn restore_old(pending: &Pending) -> Result<(), String> {
     Ok(())
 }
 
-/// A just-killed process can hold its file for a moment.
+/// A process can hold its file for a moment after a kill.
 fn retry(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let mut last = Ok(());
     for _ in 0..10 {
@@ -567,7 +569,7 @@ fn retry(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     last
 }
 
-/// Rename, or copy and delete when the two paths are on different volumes.
+/// Rename, or copy and delete when that fails, as it does across volumes.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
@@ -577,8 +579,8 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Delete `latch.old.exe` and `latch.failed.exe` left next to the exe when
-/// they could not be removed earlier.
+/// Delete `latch.old.exe` and `latch.failed.exe` next to the exe when Latch
+/// could not remove them earlier.
 fn remove_leftover_binaries() {
     let Ok(exe) = std::env::current_exe() else {
         return;

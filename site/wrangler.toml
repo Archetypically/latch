@@ -1,5 +1,5 @@
-# Cloudflare Pages project for latch.evanlee.engineer. public/ is uploaded
-# as-is: there is no build step. See README.md for deploying.
+# Cloudflare Pages project for latch.evanlee.engineer. It uploads public/ as it
+# stands, with no build step. README.md covers deploying.
 name = "latch"
 pages_build_output_dir = "public"
 compatibility_date = "2026-12-01"

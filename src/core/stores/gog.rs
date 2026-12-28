@@ -1,6 +1,6 @@
 //! GOG: the registry has each game's folder, and `goggame-<id>.info` in it
-//! lists what Galaxy can start. The game's own entry there says which exe is
-//! the game and which is a launcher.
+//! lists what Galaxy can start. Each entry there says whether it starts the
+//! game or a launcher.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,8 +24,7 @@ struct PlayTask {
     path: String,
 }
 
-/// The game GOG installed as `id` in `folder`. `exe` is the one its registry
-/// key names.
+/// The game GOG installed as `id` in `folder`. Its registry key names `exe`.
 pub fn game(id: &str, name: &str, folder: &Path, exe: Option<&Path>) -> Option<FoundGame> {
     if !folder.is_absolute() {
         skip(Store::Gog, name, "its record has no full folder path");

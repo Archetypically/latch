@@ -1,6 +1,6 @@
-//! Finding configured games. [`Detector`] is what the runtime asks; the
+//! Finding configured games. The runtime asks a [`Detector`]; the
 //! [`Watcher`] here reads the process list (polling mode, and the one-off
-//! resync scans of event mode). The event-driven detector is Windows-only and
+//! resync scans of event mode). The event-driven detector needs Windows and
 //! lives in `win::events`. See SPEC.md, "Game detection".
 
 use std::collections::HashSet;
@@ -38,24 +38,25 @@ pub struct RunningApp {
     pub path: Option<PathBuf>,
 }
 
-/// How the runtime finds running games, whichever way it is done.
+/// How the runtime finds running games, by events or by polling.
 pub trait Detector: Send {
-    /// Every running process whose exe name is in `keys` (lowercased),
-    /// oldest first.
+    /// Every running process whose exe name `keys` (lowercased) holds, oldest
+    /// first.
     fn running(&mut self, keys: &HashSet<String>) -> Vec<RunningGame>;
-    /// Follow the config's choice. Called with every good config, so it must
-    /// do nothing when the mode is unchanged.
+    /// Follow the config's choice. Runs with every good config, so it must do
+    /// nothing when the mode stays the same.
     fn set_mode(&mut self, mode: DetectionMode);
     /// Check event access again (after the grant ran).
     fn recheck(&mut self) {}
-    /// How detection is running right now.
+    /// How detection runs right now.
     fn status(&self) -> Detection;
-    /// The oldest a game can be when first seen and still count as just
-    /// started, for the compatibility restart. `poll` is the poll interval.
+    /// The greatest age at which a game seen for the first time still counts
+    /// as newly started, for the compatibility restart. `poll` gives the poll
+    /// interval.
     fn fresh_window(&self, poll: Duration) -> Duration;
 }
 
-/// Polling only: reads the process list every time it is asked.
+/// Polling only: reads the process list on every call.
 #[derive(Default)]
 pub struct PollingDetector(pub Watcher);
 
@@ -115,7 +116,8 @@ impl Watcher {
             .refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
     }
 
-    /// Every running process whose exe name is in `keys` (lowercased).
+    /// Every running process whose exe name `keys` (lowercased) holds, oldest
+    /// first.
     pub fn poll(&mut self, keys: &HashSet<String>) -> Vec<RunningGame> {
         self.refresh_names();
         // Match names first; only matched processes get the costlier exe
@@ -158,8 +160,8 @@ impl Watcher {
         found
     }
 
-    /// Path, arguments and start time of one process, or `None` if it is gone
-    /// or Windows would not say.
+    /// Path, arguments and start time of one process, or `None` if it ended or
+    /// Windows would not say.
     pub fn details(&mut self, pid: u32) -> Option<Details> {
         let pid = Pid::from_u32(pid);
         self.system.refresh_processes_specifics(
@@ -176,8 +178,8 @@ impl Watcher {
         })
     }
 
-    /// Every running process with a file name, deduplicated by name and
-    /// sorted by it. `path_of` finds a pid's exe.
+    /// The running `.exe` files, one per name and sorted by it. `path_of`
+    /// finds a pid's exe.
     pub fn running_apps(&mut self, path_of: impl Fn(u32) -> Option<PathBuf>) -> Vec<RunningApp> {
         self.refresh_names();
         let mut apps: Vec<RunningApp> = self
@@ -191,7 +193,7 @@ impl Watcher {
                 path: path_of(pid),
             })
             .collect();
-        // Of two with one name, keep one whose path is known.
+        // Of two with one name, keep one with a known path.
         apps.sort_by_cached_key(|app| (app.exe.to_lowercase(), app.path.is_none()));
         apps.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
         apps

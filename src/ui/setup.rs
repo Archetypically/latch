@@ -1,14 +1,15 @@
-//! The setup and uninstall windows: Latch's own install flow, drawn in its
-//! own language rather than a stock installer's dialogs.
+//! The setup and uninstall windows: Latch's own install flow, in its own
+//! visual language rather than a stock installer's dialogs.
 //!
 //! Setup offers two ways in on its first page, Install (recommended) and
 //! Run without installing (portable), then one page of options, then the
 //! install itself, and ends with the mark's throw: the block drops into the
-//! L's crook as Latch is in place. A newer exe opened by hand gets one page
-//! instead, which upgrades the installed copy. Uninstall mirrors setup and ends with the
-//! block lifting back out. These windows run in their own short-lived gpui app,
-//! before the tray exists; what happens after they close (starting the
-//! installed copy, deleting this exe) runs once gpui has returned.
+//! L's crook to show Latch in place. When someone opens a newer exe by hand,
+//! setup shows one page instead, which upgrades the installed copy. Uninstall
+//! mirrors setup and ends with the block lifting back out. These windows run
+//! in their own short-lived gpui app, before the tray exists; what happens
+//! after they close (starting the installed copy, deleting this exe) runs once
+//! gpui has returned.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,7 +33,7 @@ use crate::win::event_access::{self, Outcome};
 use crate::win::instance::{self, InstanceGuard};
 use crate::win::setup::{self as win_setup, InstallChoices, Step};
 
-/// What the window is for.
+/// The window's job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Install,
@@ -72,10 +73,10 @@ enum Then {
 }
 
 /// Show the setup or uninstall window and return when it closes. `asked`:
-/// setup was opened on purpose (`--setup`, or a newer exe), not offered on a
-/// first start, so it opens even while another Latch runs.
+/// someone opened setup on purpose (`--setup`, or a newer exe), rather than a
+/// first start offering it, so it opens even while another Latch runs.
 pub fn run(mode: Mode, asked: bool) -> ExitCode {
-    // Setup holds the single-instance mutex while it is open: a second
+    // Setup holds the single-instance mutex while its window shows: a second
     // double-click opens nothing, and the copy setup starts waits for it.
     let guard = instance::acquire(Duration::ZERO);
     if guard.is_none() && mode == Mode::Install && !asked {
@@ -180,7 +181,7 @@ struct SetupView {
     mode: Mode,
     mica: bool,
     page: Page,
-    /// Bumped on every page change, so each page's arrival plays once.
+    /// Goes up on every page change, so each page's arrival plays once.
     generation: u64,
     /// The page came by going back.
     back: bool,
@@ -192,7 +193,7 @@ struct SetupView {
     access_granted: bool,
     step: Option<Step>,
     error: Option<String>,
-    /// Uninstall was started from a copy that is not the installed one, so
+    /// Someone started uninstall from a copy other than the installed one, so
     /// it must not act: it would quit the running Latch and remove nothing.
     refused: bool,
     installed: Option<PathBuf>,
@@ -215,7 +216,7 @@ impl SetupView {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        // Nothing closes the window while files are being moved. Closing the
+        // Nothing closes the window while setup moves files. Closing the
         // install's last page starts Latch in the tray, as Close does.
         let view = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
@@ -447,7 +448,7 @@ impl SetupView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Enter on a focused control clicks it; these are the window-wide keys.
+        // Enter on a focused control clicks it; the keys below work window-wide.
         if window.focused(cx).is_some_and(|f| f != self.focus) {
             if event.keystroke.key == "escape" {
                 window.focus(&self.focus, cx);
@@ -496,7 +497,7 @@ fn uninstall(
 }
 
 /// A picked folder gets a `Latch` folder inside it, as installers do,
-/// unless it is already one.
+/// unless it already has that name.
 fn install_dir_in(picked: &Path) -> String {
     let named_latch = picked
         .file_name()

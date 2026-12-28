@@ -1,9 +1,9 @@
-//! Games' and running apps' own icons, read from their exes.
+//! The icons in games' and running apps' own exes.
 //!
-//! [`AppIcons`] is a global apart from [`super::Live`]: it knows where each
-//! game's exe is and keeps every icon read so far. A view asks for an icon
-//! while it renders. The first ask reads the exe on a background thread, and
-//! the view, which observes the global, draws again when the icon is there.
+//! [`AppIcons`], a global apart from [`super::Live`], knows where each game's
+//! exe sits and keeps every icon read so far. A view asks for an icon while it
+//! renders. The first ask reads the exe on a background thread, and the view,
+//! which observes the global, draws again when the icon arrives.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ use crate::win::exe_icon;
 /// One app's icon, as far as Latch has it.
 #[derive(Debug, Clone)]
 pub enum AppIcon {
-    /// Being read. Its place stays empty, so nothing flashes or moves.
+    /// Still reading. Its place stays empty, so nothing flashes or moves.
     Loading,
     Ready(Arc<RenderImage>, Faint),
     /// No path yet, no icon in the exe, or Windows won't let Latch read it.
@@ -42,11 +42,11 @@ pub struct Faint {
 
 /// How far a faint icon's tile reaches past it.
 const TILE_MARGIN: Pixels = px(2.);
-/// An icon is faint when less than this share of it stands out.
+/// An icon counts as faint when less than this share of it stands out.
 const LEGIBLE_SHARE: f32 = 0.1;
-/// What standing out takes. Well under the 3 WCAG asks of graphics: a flat
-/// orange or green icon is only 2 to 2.6 on the light background, reads fine,
-/// and gains nothing from a tile.
+/// The contrast that counts as standing out. Well under the 3 WCAG asks of
+/// graphics: a flat orange or green icon reaches only 2 to 2.6 on the light
+/// background, reads fine, and gains nothing from a tile.
 const LEGIBLE_CONTRAST: f32 = 1.5;
 
 impl Faint {
@@ -108,8 +108,8 @@ impl AppIcons {
         }
     }
 
-    /// Remember where a game's exe is. An icon that was missing there is
-    /// looked for again: the drive may be back.
+    /// Remember where a game's exe sits. The next ask looks again for an icon
+    /// missing there: the drive may have come back.
     pub fn learn(cx: &mut App, key: &str, path: &Path) {
         let icons = cx.global_mut::<Self>();
         icons.paths.learn(key, path);
@@ -180,14 +180,14 @@ impl AppIcon {
     }
 
     /// The icon in the cell every icon gets, or `fallback` from Windows' own
-    /// icon font when there is none.
+    /// icon font when the app has none.
     pub fn or_glyph(&self, fallback: &'static str, theme: &Theme, cx: &App) -> AnyElement {
         self.element(theme)
             .unwrap_or_else(|| controls::icon(fallback, cx).into_any_element())
     }
 
-    /// The icon in the cell every icon gets; `None` when it is missing. One
-    /// that would vanish on this theme sits on a small tile.
+    /// The icon in the cell every icon gets, or `None` for a missing one. An
+    /// icon that would vanish on this theme sits on a small tile.
     pub fn element(&self, theme: &Theme) -> Option<AnyElement> {
         // 1 px down, as `controls::icon` sits, to center on the capitals.
         let cell = div()

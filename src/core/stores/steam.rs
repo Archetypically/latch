@@ -1,12 +1,12 @@
 //! Steam: `libraryfolders.vdf` lists the library folders, an
 //! `appmanifest_<id>.acf` in each names every installed app and its folder,
-//! and Steam's own copy of the store's data, `appcache`, says what each app
-//! is and which exe Steam starts.
+//! and Steam's own copy of the store's data, `appcache`, gives each app's
+//! kind and the exe Steam starts.
 //!
-//! The last one is binary and changes with the client. `SteamDatabase`'s
-//! `SteamAppInfo` documents it; Latch reads versions 40 and 41 (one
-//! `appinfo.vdf`) and 42 (256 files in `appinfo\`, since November 2026).
-//! From any other version Latch still has the folder, and guesses there.
+//! The last one holds binary data and changes with the client.
+//! `SteamDatabase`'s `SteamAppInfo` documents it; Latch reads versions 40 and
+//! 41 (one `appinfo.vdf`) and 42 (256 files in `appinfo\`, since November
+//! 2026). From any other version Latch still has the folder, and guesses there.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -86,14 +86,14 @@ fn libraries(root: &Path) -> Vec<PathBuf> {
         .and_then(|text| parse_text(&text));
     if let Some(folders) = listed.as_ref().and_then(|v| v.get("libraryfolders")) {
         for (_, library) in folders.entries() {
-            // `"1" { "path" "D:\\SteamLibrary" }`, or before 2021 just the path.
+            // `"1" { "path" "D:\\SteamLibrary" }`, or before 2021 only the path.
             let path = library.get("path").unwrap_or(library).text();
             found.extend(path.map(PathBuf::from).filter(|path| path.is_absolute()));
         }
     }
     let mut seen = Vec::new();
     found.retain(|path| {
-        // Steam's own folder is listed too, in another case or slash.
+        // The file lists Steam's own folder too, in another case or slash.
         let key = path
             .to_string_lossy()
             .replace('/', "\\")
@@ -129,7 +129,7 @@ fn installed(library: &Path) -> Vec<App> {
             };
             let text = |key| state.get(key).and_then(Value::text);
             // Bit 4 says installed; an update sets others beside it. Without
-            // it Steam is still fetching the game for the first time.
+            // it Steam still fetches the game for the first time.
             let flags: u32 = text("StateFlags").and_then(|f| f.parse().ok()).unwrap_or(4);
             if flags & 4 == 0 {
                 let name = text("name").unwrap_or_default();
@@ -146,8 +146,8 @@ fn installed(library: &Path) -> Vec<App> {
         .collect()
 }
 
-/// Keys and values in order. The keys are shared, because a file repeats the
-/// same few thousands of times.
+/// Keys and values in order. Entries share their keys, because a file repeats
+/// the same few thousands of times.
 type Entries = Vec<(Rc<str>, Value)>;
 
 /// A value in Valve's `KeyValues` format.
@@ -346,7 +346,7 @@ fn read_one(path: &Path, ids: &[u32]) -> Option<HashMap<u32, Info>> {
         }
     };
     let mut found = HashMap::new();
-    // What an entry cut short leaves behind is still good.
+    // An entry cut short leaves the ones before it good.
     while found.len() < ids.len() {
         let Some(id) = four(&mut file).filter(|&id| id != 0) else {
             break;
@@ -424,7 +424,7 @@ fn strings(bytes: &[u8]) -> Vec<Rc<str>> {
         .collect()
 }
 
-/// Binary `KeyValues`. With `keys`, each key is a number into that list.
+/// Binary `KeyValues`. With `keys`, each key gives a number into that list.
 fn parse_binary(bytes: &[u8], keys: Option<&[Rc<str>]>) -> Option<Value> {
     fn text(bytes: &[u8], at: &mut usize) -> Option<String> {
         let rest = bytes.get(*at..)?;
@@ -441,7 +441,7 @@ fn parse_binary(bytes: &[u8], keys: Option<&[Rc<str>]>) -> Option<Value> {
         let mut entries = Vec::new();
         loop {
             let Some(&kind) = bytes.get(*at) else {
-                // The outermost table may simply end.
+                // The outermost table may end with the data.
                 return (depth == 0).then_some(Value::Table(entries));
             };
             *at += 1;

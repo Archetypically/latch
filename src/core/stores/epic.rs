@@ -23,11 +23,11 @@ struct Install {
     /// Relative to the folder. Add-ons have none.
     exe: String,
     /// It names another install as the one it belongs to. Fortnite does so
-    /// too, once its editor is there, so this alone makes no add-on.
+    /// too, once someone installs its editor, so this alone makes no add-on.
     belongs: bool,
     /// Epic still downloads it for the first time.
     unfinished: bool,
-    /// The store's words for what it is, empty if unknown.
+    /// The store's own labels for its kind, empty if unknown.
     categories: Vec<String>,
 }
 
@@ -97,8 +97,8 @@ fn reason_to_skip(install: &Install) -> Option<&'static str> {
     }
 }
 
-/// The new launcher's installs. Each line of `installations.jsonl` is one JSON
-/// object, read loosely: a field of another kind counts as missing.
+/// The new launcher's installs. Each line of `installations.jsonl` holds one
+/// JSON object. Read it loosely: a field of another kind counts as missing.
 fn journal(data: &Path) -> Vec<Install> {
     fn text<'a>(line: &'a Value, key: &str) -> &'a str {
         line.get(key).and_then(Value::as_str).unwrap_or_default()

@@ -1,12 +1,11 @@
-//! Latch's motion on gpui (DESIGN.md "Motion"): the pieces every window
-//! animates with.
+//! Motion on gpui (DESIGN.md "Motion"): the pieces every window animates with.
 //!
-//! gpui 0.3 has one-shot animations and springs, but no hover transitions,
-//! no transforms on divs, and a reduced-motion switch that drops a whole
+//! gpui 0.3 has one-shot animations and springs, but no hover transitions, no
+//! transforms on divs, and a reduced-motion switch that drops a whole
 //! animation, fades included. This module fills those gaps:
 //!
-//! - [`Feel`] eases a control's hover and pressed fills, and sinks the fill
-//!   by a pixel under the pointer, where the web would scale the control.
+//! - [`Feel`] eases a control's hover and pressed fills, and sinks the fill by
+//!   a pixel under the pointer, where the web would scale the control.
 //! - [`Arrive`] brings an element in once: a fade and a few px of travel.
 //! - [`Swap`] does the same for content that changes in place, only when it
 //!   changes.
@@ -30,8 +29,8 @@ use gpui::{
 use super::controls;
 use super::theme::{Theme, enter_curve, motion, size, space};
 
-/// A spring heading for `target`: it moves when `moves` is set, and is
-/// simply there otherwise (a key press, a reload, another page).
+/// A spring heading for `target`: it moves when `moves` says so, and otherwise
+/// takes its place at once (a key press, a reload, another page).
 pub fn glide<T: SpringTarget>(target: T, moves: bool) -> SpringAnimation<T> {
     SpringAnimation::new(motion::GLIDE)
         .to(target)
@@ -52,8 +51,8 @@ pub fn fresh(at: Instant) -> bool {
 
 // Hover and press ----------------------------------------------------------
 
-/// What a control's fill looks like at rest, under the pointer and pressed.
-/// The outline, if any, is drawn with the fill so the two sink together.
+/// A control's fill at rest, under the pointer and pressed. The outline, if
+/// any, draws with the fill so the two sink together.
 #[derive(Debug, Clone, Copy)]
 pub struct Look {
     pub rest: Hsla,
@@ -115,15 +114,14 @@ fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 }
 
 /// The fill behind a control that answers the pointer. Make it the control's
-/// first child, and give the control a 1 px border (its focus ring): the
-/// fill covers the control border to border.
+/// first child, and give the control a 1 px border (its focus ring): the fill
+/// covers the control border to border.
 ///
 /// The pointer coming in shows fast and leaving fades a little slower, both
-/// within the 150 ms Jakub allows a hover, on color alone. Pressing darkens
-/// the fill and sinks it 1 px on every side, which on a button is what
-/// Emil's `scale(0.97)` comes to; the label can't shrink with it in gpui.
-/// Dragging off a pressed control lifts it again, since letting go there
-/// does nothing.
+/// within the 150 ms Jakub allows a hover, on color alone. Pressing darkens the
+/// fill and sinks it 1 px on every side, which on a button comes to Emil's
+/// `scale(0.97)`; the label can't shrink with it in gpui. Dragging off a
+/// pressed control lifts it again, since letting go there does nothing.
 pub fn feel(look: Look) -> Feel {
     Feel {
         look,
@@ -140,8 +138,8 @@ pub struct Feel {
 }
 
 impl Feel {
-    /// Write how far the hover is, 0 to 1, on every paint, for a part of the
-    /// control that paints after the fill.
+    /// Write how far the hover has come, 0 to 1, on every paint, for a part of
+    /// the control that paints after the fill.
     #[must_use]
     pub fn tell(mut self, hover: Rc<Cell<f32>>) -> Self {
         self.tell = Some(hover);
@@ -157,7 +155,7 @@ impl Feel {
 }
 
 struct FeelState {
-    /// How far the hover and the press are, 0 to 1.
+    /// How far the hover and the press have come, 0 to 1.
     hover: Cell<f32>,
     press: Cell<f32>,
     /// What the last frame saw, so a pointer move asks for a frame only when
@@ -343,7 +341,7 @@ pub struct Arrival {
     pub over: Duration,
     pub after: Duration,
     pub from: (f32, f32),
-    /// How visible it is on its first frame.
+    /// Its opacity on the first frame.
     pub dim: f32,
 }
 
@@ -377,8 +375,8 @@ impl Arrival {
         self
     }
 
-    /// `element` as it is `elapsed` into its arrival, and whether it has
-    /// further to go.
+    /// `element` at `elapsed` into its arrival, and whether it has further to
+    /// go.
     fn apply<E: Styled>(self, element: E, elapsed: Duration, cx: &App) -> (E, bool) {
         let t = elapsed.saturating_sub(self.after).as_secs_f32() / self.over.as_secs_f32();
         let eased = enter_curve()(t);
@@ -402,13 +400,13 @@ pub struct Arrive<E> {
     element: Option<E>,
 }
 
-/// Content that changes in place: it arrives again whenever `key` changes,
-/// and is simply there the first time it shows.
+/// Content that changes in place: it arrives again whenever `key` changes, and
+/// shows at once the first time.
 pub struct Swap<E> {
     id: ElementId,
     key: SharedString,
-    /// Only a change the pointer made moves; one from the keyboard is there
-    /// at once.
+    /// Only a change the pointer made moves; one from the keyboard shows at
+    /// once.
     pointer: bool,
     arrival: Arrival,
     element: Option<E>,
@@ -434,8 +432,8 @@ pub trait MotionExt: Styled + IntoElement + Sized {
         }
     }
 
-    /// [`Self::swap`] for a control's own words, where a key press may be
-    /// what changed them.
+    /// [`Self::swap`] for a control's own words, which a key press may have
+    /// changed.
     fn swap_on_click(self, id: impl Into<ElementId>, key: impl Into<SharedString>) -> Swap<Self> {
         Swap {
             pointer: true,
@@ -446,8 +444,8 @@ pub trait MotionExt: Styled + IntoElement + Sized {
 
 impl<E: Styled + IntoElement> MotionExt for E {}
 
-/// Both wrappers are only their element, restyled, so layout never sees
-/// them.
+/// Each wrapper lays out and paints only its own element, restyled, so layout
+/// never sees the wrapper.
 macro_rules! wrapper {
     ($name:ident, $element:ident) => {
         impl<$element: Styled + IntoElement + 'static> Element for $name<$element> {
@@ -566,9 +564,9 @@ impl<E: Styled + IntoElement + 'static> Swap<E> {
     }
 }
 
-/// Says no: a short sideways shake that dies out, for an error that is
-/// already on screen when the same thing is tried again. With "Animation
-/// effects" off the message blinks in again instead.
+/// Says no: a short sideways shake that dies out, for an error already on
+/// screen when someone tries the same thing again. With "Animation effects" off
+/// the message fades in again instead.
 pub fn shake<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>) -> Shake<E> {
     Shake {
         id: id.into(),
@@ -624,7 +622,7 @@ impl<E: Styled + IntoElement + 'static> Shake<E> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sign {
     Glyph(&'static str),
-    /// A turning ring: Latch or Windows is working on it.
+    /// A turning ring: Latch or Windows still works on it.
     Busy,
 }
 

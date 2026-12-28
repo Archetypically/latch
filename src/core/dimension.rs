@@ -1,12 +1,12 @@
-//! A dimension is one setting Latch engages for a game and releases after.
+//! A dimension: one setting Latch engages for a game and releases after.
 //!
 //! Adding a dimension means one module that implements [`Dimension`] and one
 //! optional field on [`crate::core::config::Game`] and
-//! [`crate::core::config::Desktop`], read through [`Profile`].
+//! [`crate::core::config::Desktop`], which [`Profile`] carries.
 
 use std::fmt;
 
-/// Which dimension. Order here is the order rows appear in the tray and UI.
+/// Which dimension. The tray and UI show their rows in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DimensionKind {
     Hdr,
@@ -43,18 +43,18 @@ impl DimensionKind {
     }
 }
 
-/// The settings one dimension should hold right now: either a game's
+/// The settings the dimensions should hold right now: either a game's
 /// (on engage) or the desktop's (on release).
 ///
 /// `None` in a field means "this profile does not touch it". For the desktop
-/// profile that means "restore what was there before the game started".
+/// profile that means "restore the state from before the game started".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
     /// "Overwatch", or "Desktop".
     pub name: String,
     pub hdr: Option<bool>,
     pub sonar_preset: Option<String>,
-    /// Monitor friendly name; `None` is every HDR-capable display.
+    /// Monitor friendly name; `None` means every HDR-capable display.
     pub monitor: Option<String>,
 }
 
@@ -125,7 +125,7 @@ impl DimensionState {
 /// A dimension could not do its job. Never fatal: the others keep working.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DimensionError {
-    /// One plain sentence for the tray: "SteelSeries GG is not running."
+    /// One plain sentence for the tray: "SteelSeries GG has not started."
     pub message: String,
 }
 
@@ -147,14 +147,14 @@ impl std::error::Error for DimensionError {}
 
 /// One setting Latch can engage and release.
 ///
-/// Every call is idempotent and verified: implementations set the value,
-/// read it back, and return what they read. They log their own detail at
-/// `debug`; the runtime logs the outcome at `info`/`warn`.
+/// Calls stay idempotent and verify themselves: implementations set the
+/// value, read it back, and return what they read. They log their own detail
+/// at `debug`; the runtime logs the outcome at `info`/`warn`.
 pub trait Dimension: Send {
     fn kind(&self) -> DimensionKind;
 
     /// Apply the profile's setting for this dimension. The runtime only calls
-    /// this when [`Profile::sets`] is true for this dimension.
+    /// this when [`Profile::sets`] returns true for this dimension.
     ///
     /// The first engage after a release remembers the prior state, so that
     /// [`Dimension::release`] can restore it. Engaging one game after another
@@ -165,9 +165,9 @@ pub trait Dimension: Send {
     /// profile's explicit value, or to the remembered prior state where it
     /// sets none (SPEC: "Game exits → set the one back to the desktop
     /// defaults"). Forgets the prior state only once that succeeds, so a
-    /// failed release can be retried.
+    /// failed release can run again.
     ///
-    /// When nothing is engaged (no prior state remembered), release changes
+    /// With nothing engaged (no remembered prior state), release changes
     /// nothing, whatever the desktop profile says, and only reads and returns
     /// the current state. The runtime calls release for every dimension a
     /// game does not set, and on shutdown and Release all, so this keeps a
@@ -177,14 +177,14 @@ pub trait Dimension: Send {
     /// Read the state without changing anything.
     fn current_state(&mut self) -> Result<DimensionState, DimensionError>;
 
-    /// True while a prior state is remembered: an engage is in effect (or
-    /// half in effect), so [`Dimension::release`] has something to undo.
+    /// True while the dimension remembers a prior state: an engage holds (or
+    /// half holds), so [`Dimension::release`] has something to undo.
     /// When false, release only reads the state.
     fn holds_engage(&self) -> bool;
 
-    /// True when the game must be relaunched for `profile` to take effect,
-    /// because the game only reads this setting at startup. Only HDR says
-    /// yes, and only when the profile wants HDR on and it is off now.
+    /// True when `profile` takes effect only after a relaunch, because the
+    /// game only reads this setting at startup. Only HDR says yes, and only
+    /// when the profile wants HDR on and a display has it off now.
     fn needs_relaunch(&mut self, _profile: &Profile) -> bool {
         false
     }

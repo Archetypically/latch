@@ -42,7 +42,7 @@ use crate::win::{file_dialog, paths, setup as win_setup};
 
 /// How long "Click again" waits for the second click on Remove.
 const CONFIRM_FOR: Duration = motion::ms(4000);
-/// The most rows a dropdown shows at once. The half row says there are more.
+/// The most rows a dropdown shows at once. The half row hints at more.
 const PICKER_ROWS: f32 = 7.5;
 /// An open dropdown stays this far from the window's edge.
 const PICKER_EDGE: Pixels = px(8.);
@@ -53,8 +53,8 @@ const FIELD_WIDTH: f32 = 248.;
 /// Width of a caption button (minimize, maximize, close), as Windows draws them.
 const CAPTION_WIDTH: f32 = 46.;
 /// How long "Saved" shows in the status bar after a change: it fades in
-/// fast, holds, and fades out slowly, so it confirms without asking to be
-/// read (Emil: exits may be slower when nothing waits on them).
+/// fast, holds, and fades out slowly, so it confirms without demanding a
+/// read (Emil: exits may run slower when nothing waits on them).
 const SAVED_FOR: Duration = motion::ms(2200);
 /// A dragged game this close to the end of the games list scrolls it, at up
 /// to [`PULL_MAX`] every [`PULL_EVERY`]: about ten rows a second.
@@ -65,7 +65,8 @@ const PULL_EVERY: Duration = Duration::from_millis(16);
 const RAIL_FOOT: Pixels = px(12.);
 /// The status bar with one line of text.
 const STATUS_BAR: Pixels = px(37.);
-/// How far beside the rail a dragged game can wander and still be over it.
+/// How far beside the rail a dragged game can wander and still count as over
+/// it.
 const DRAG_SLACK: f32 = 48.;
 
 /// The rail's measures, in logical px. Rows glide to where these put them, so
@@ -79,7 +80,7 @@ struct Rail {
     /// A row with a note.
     noted: f32,
     divider: f32,
-    /// Above the first row when there are no games to head.
+    /// Above the first row when the rail lists no games.
     pad: f32,
 }
 
@@ -104,7 +105,7 @@ impl Rail {
         }
     }
 
-    /// How tall `game`'s row is.
+    /// The height of `game`'s row.
     fn game(self, game: &Game) -> f32 {
         if game.display_name().eq_ignore_ascii_case(&game.exe) {
             self.row
@@ -207,7 +208,7 @@ impl Picker {
     }
 }
 
-/// A slow list fetched on a background thread.
+/// A slow list that a background thread fetches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Load<T> {
     Loading,
@@ -215,7 +216,7 @@ enum Load<T> {
     Failed(String),
 }
 
-/// Where a problem is shown.
+/// Where a problem shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Field {
     Name,
@@ -231,7 +232,7 @@ enum Field {
 struct Problem {
     field: Field,
     message: String,
-    /// How many times it was already on screen when it happened again.
+    /// How many times it happened again while already on screen.
     again: u32,
     at: Instant,
 }
@@ -239,7 +240,7 @@ struct Problem {
 pub struct SettingsView {
     path: PathBuf,
     config: Result<Config, String>,
-    /// The file's text as last read or written, to notice outside edits.
+    /// The file's text after our last read or write, to notice outside edits.
     disk_text: Option<String>,
     page: Page,
     /// The page's scroll position.
@@ -253,8 +254,8 @@ pub struct SettingsView {
     /// Whether the games overflow their list. The handle keeps its last limits
     /// once they fit again.
     games_overflow: Cell<bool>,
-    /// Scrolls the games list while a dragged game is held near its top or
-    /// bottom, by this much a frame.
+    /// Scrolls the games list while the pointer holds a dragged game near its
+    /// top or bottom, by this much a frame.
     drag_pull: Pixels,
     drag_pull_task: Option<Task<()>>,
     name_input: Entity<TextInput>,
@@ -281,8 +282,8 @@ pub struct SettingsView {
     trigger_bounds: [Rc<Cell<Bounds<Pixels>>>; 3],
     /// Counts dropdown openings, so each one fades in once.
     picker_generation: u64,
-    /// The open dropdown came from the pointer; one opened from the keyboard
-    /// shows at once, since keys repeat and the fade would only slow them.
+    /// The pointer opened the dropdown; one from the keyboard shows at once,
+    /// since keys repeat and the fade would only slow them.
     picker_fade: bool,
     /// The throw generation when the window opened; the status mark slides
     /// only for later changes.
@@ -292,45 +293,45 @@ pub struct SettingsView {
     confirm_remove: Option<(String, Instant)>,
     /// Counts Remove confirmations, so each one's countdown plays once.
     confirm_generation: u64,
-    /// The file window that Browse opened is up.
+    /// Browse's file window still shows.
     browsing: bool,
     /// Files dragged over the window: what a drop would do.
     file_drag: Option<FileDrag>,
-    /// When the last change was saved, for "Saved" in the status bar, and
-    /// a count so each one fades in once.
+    /// The time of the last save, for "Saved" in the status bar, and a count
+    /// so each one fades in once.
     saved: Option<(Instant, u64)>,
-    /// A game just added to the rail and when, with a count, so its row slides
-    /// in once.
+    /// The game that last joined the rail and when, with a count, so its row
+    /// slides in once.
     arrived: Option<(String, Instant, u64)>,
-    /// Counts pages chosen with the pointer, so each arrives once, and the
-    /// side the last one came from: -1 from above in the rail, 1 from below.
+    /// Counts pages the pointer chose, so each arrives once, and the side the
+    /// last one came from: -1 from above in the rail, 1 from below.
     turn: (u64, f32),
     /// When the pointer last changed the rail: its selection and rows then
     /// glide to their places. A key press or a reload moves them at once.
     glides: Option<Instant>,
-    /// How tall the rail's inside was in the last frame.
+    /// The height of the rail's inside in the last frame.
     rail_height: Rc<Cell<Option<Pixels>>>,
-    /// The game being dragged in the rail.
+    /// The game someone drags in the rail.
     drag: Option<RailDrag>,
-    /// The game just let go of, on its way from the pointer to its row, and
-    /// a count so each one settles once.
+    /// The dropped game, on its way from the pointer to its row, and a count
+    /// so each one settles once.
     settling: Option<Settling>,
     settle_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Files dragged over the settings window, sorted by what a drop does.
+/// Files dragged over the settings window, by what a drop does.
 #[derive(Debug, Clone)]
 struct FileDrag {
     /// Exe names not in the list yet: a drop adds them.
     new: Vec<String>,
     /// Exe names already listed: a drop shows them.
     listed: Vec<String>,
-    /// Files that are neither an .exe nor a shortcut to one.
+    /// Files other than an .exe or a shortcut to one.
     skipped: usize,
 }
 
-/// A game being dragged in the rail.
+/// The game someone drags in the rail.
 #[derive(Debug, Clone)]
 struct GameDrag {
     key: String,
@@ -344,11 +345,11 @@ struct RailDrag {
     key: String,
     /// Where in the row the pointer took hold.
     grip: gpui::Point<gpui::Pixels>,
-    /// The pointer, as last seen.
+    /// The pointer's last position.
     at: gpui::Point<gpui::Pixels>,
     /// The list in the window, as of the last move.
     list: Bounds<gpui::Pixels>,
-    /// Its place in the list if let go now.
+    /// Its place in the list after a drop now.
     to: usize,
     rail: Rail,
 }
@@ -359,11 +360,11 @@ struct Settling {
     key: String,
     at: Instant,
     generation: u64,
-    /// How far from its place it was let go, in logical px.
+    /// How far from its place it dropped, in logical px.
     from: (f32, f32),
 }
 
-/// What follows the pointer while a game is dragged: the row, lifted.
+/// What follows the pointer while someone drags a game: the row, lifted.
 struct GameDragView {
     name: SharedString,
     icon: AppIcon,
@@ -413,9 +414,9 @@ fn sentence(text: &str) -> String {
     out
 }
 
-/// The config file's error as shown in the UI. The runtime publishes the
-/// error's one-line summary (`line 3: expected a boolean`); the full parser
-/// report goes to the log.
+/// The config file's error, for the UI. The runtime publishes the error's
+/// one-line summary (`line 3: expected a boolean`); the full parser report
+/// goes to the log.
 pub(super) fn config_error_line(error: &str) -> String {
     format!("Config file error: {}", error.trim())
 }
@@ -427,7 +428,7 @@ fn non_empty(text: &str) -> Option<String> {
 }
 
 /// Turn what someone typed into an exe name: drop quotes and any folder,
-/// and add `.exe` when there is no extension.
+/// and add `.exe` when it has no extension.
 fn normalize_exe(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_matches('"').trim();
     let name = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed).trim();
@@ -441,7 +442,7 @@ fn normalize_exe(raw: &str) -> Result<String, String> {
     }
 }
 
-/// Where `exe` is, if `raw`, what someone typed for it, is a full path.
+/// The path to `exe`, if someone typed a full path (`raw`) for it.
 fn typed_path(raw: &str, exe: &str) -> Option<PathBuf> {
     let path = Path::new(raw.trim().trim_matches('"').trim());
     path.is_absolute().then(|| path.with_file_name(exe))
@@ -608,14 +609,14 @@ impl SettingsView {
         let root_focus = cx.focus_handle();
         window.focus(&root_focus, cx);
         let rail_focus = cx.focus_handle().tab_stop(true);
-        // Its ring is on the selected row, which may be scrolled away.
+        // The selected row shows the focus ring, and may sit out of view.
         subscriptions.push(cx.on_focus(&rail_focus, window, |this, _, cx| {
             this.reveal_game();
             cx.notify();
         }));
         let search_focus = add_input.focus_handle(cx);
-        // gpui sends focus events while it draws, and drops a redraw asked
-        // for then, so the list opens and closes just after.
+        // gpui sends focus events while it draws, and drops any redraw request
+        // from then, so the list opens and closes right after.
         let focus = search_focus.clone();
         subscriptions.push(cx.on_focus(&search_focus, window, move |_, window, cx| {
             let focus = focus.clone();
@@ -915,8 +916,8 @@ impl SettingsView {
         .detach();
     }
 
-    /// Put the config's values into the text fields, except one being
-    /// edited right now.
+    /// Put the config's values into the text fields, except one that holds
+    /// an unsaved edit.
     fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (name, exe, preset) = self.selected_game().map_or_else(Default::default, |g| {
             (
@@ -1001,7 +1002,7 @@ impl SettingsView {
     }
 
     /// Add the game that runs as `exe`, a file name the list does not have,
-    /// and show its page. `path` is where it is, if known.
+    /// and show its page. `path` locates the file, if known.
     fn add_game(
         &mut self,
         exe: &str,
@@ -1023,7 +1024,7 @@ impl SettingsView {
             }
             self.select(Page::Game(key), window, cx);
         } else {
-            // The problem shows where the list is.
+            // The problem shows in the list's place.
             self.close_search(cx);
         }
     }
@@ -1037,7 +1038,7 @@ impl SettingsView {
     }
 
     /// The exes in dragged files, by name: an `.exe`, or the exe a shortcut
-    /// opens. The second number counts files that were neither.
+    /// opens. The second number counts the other files.
     fn games_in(paths: &[PathBuf]) -> (Vec<(String, PathBuf)>, usize) {
         let mut exes: Vec<(String, PathBuf)> = Vec::new();
         let mut other = 0;
@@ -1128,7 +1129,7 @@ impl SettingsView {
         }) {
             self.glide_if_pointer(window);
             self.select(Page::Game(key.to_owned()), window, cx);
-            // The page may not have changed, but the row has moved.
+            // The page may stay the same, but the row moved.
             self.reveal_game();
         }
     }
@@ -1335,9 +1336,9 @@ impl SettingsView {
         }
     }
 
-    /// Save what is typed but not yet committed, for the page shown now.
-    /// A field commits on blur, but blur arrives after a rail click has
-    /// already changed the page, which would save the text to the wrong game.
+    /// Save text that someone typed but no field committed, for the page on
+    /// screen. A field commits on blur, but blur arrives after a rail click
+    /// changes the page, which would save the text to the wrong game.
     fn save_pending_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let take = |input: &Entity<TextInput>, cx: &mut Context<Self>| {
             input.update(cx, |input, _| input.take_edit())
@@ -1357,7 +1358,7 @@ impl SettingsView {
         }
     }
 
-    /// Bring General forward (the one-time event access note is there).
+    /// Bring General forward (it holds the one-time event access note).
     pub(super) fn show_general(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select(Page::General, window, cx);
     }
@@ -1391,8 +1392,8 @@ impl SettingsView {
         if page == Page::Add {
             self.scan_games(cx);
         }
-        // Chosen with the pointer, the page comes from its side of the rail.
-        // Arrow keys step through pages quickly, so there it is just there.
+        // When the pointer chose it, the page comes from its side of the
+        // rail. Arrow keys step through pages quickly, so theirs show at once.
         self.glide_if_pointer(window);
         if self.glides.is_some() {
             let pages = self.rail_pages();
@@ -1400,7 +1401,7 @@ impl SettingsView {
             let from = match (index(&self.page), index(&page)) {
                 (Some(old), Some(new)) if new < old => -1.,
                 (Some(_), Some(_)) => 1.,
-                // The page on screen was removed: this one takes its place.
+                // The page on screen lost its game: this one takes its place.
                 _ => 0.,
             };
             self.turn = (self.turn.0.wrapping_add(1), from);
@@ -1502,8 +1503,8 @@ impl SettingsView {
                 gpui::transparent_black()
             })
             .cursor_pointer()
-            // The selection is drawn once, behind the rows, and glides from
-            // one to the next (see `render_rail`).
+            // One selection fill sits behind all the rows and glides from one
+            // to the next (see `render_rail`).
             .child(feel(Look::fill(
                 gpui::transparent_black(),
                 if selected {
@@ -1559,8 +1560,8 @@ impl SettingsView {
             }))
     }
 
-    /// `element` appears because a game just engaged: it fades in as the
-    /// block lands. Shown for any other reason, it is simply there.
+    /// When a game engages, `element` fades in as the block lands. For any
+    /// other reason, it shows at once.
     fn with_throw(&self, element: Div, id: &'static str, cx: &App) -> AnyElement {
         let throw = Live::get(cx).throw;
         let fresh = throw.generation != self.opened_throw
@@ -1576,8 +1577,8 @@ impl SettingsView {
     }
 
     /// Put a rail row at `top`, its place in px from the rail's first row.
-    /// When its place changes (a game added, removed or dragged past it) it
-    /// glides there from where it is.
+    /// When its place changes (someone adds, removes or drags a game past it)
+    /// it glides there from its current spot.
     fn place(row: impl IntoElement, key: String, top: f32, moves: bool) -> impl IntoElement {
         div().flex_shrink_0().child(row).with_spring(
             ElementId::Name(key.into()),
@@ -1590,10 +1591,10 @@ impl SettingsView {
     /// between tabs). It carries the eye from the old page to the new one.
     ///
     /// `top` counts as if every game showed. While `hidden` px of the games do
-    /// not, they scroll and the pages under them do not, so the fill is
-    /// painted where its row is right now, and a game scrolled out of the list
-    /// takes its fill with it. `games` holds where the last game's row and the
-    /// first page after the games start, if there are games.
+    /// not, they scroll and the pages under them do not, so the fill follows
+    /// its row's current spot, and a game that scrolls out of the list takes
+    /// its fill with it. `games` holds where the last game's row and the first
+    /// page after the games start, if the list has games.
     fn selection(
         &self,
         (top, height): (f32, f32),
@@ -1646,8 +1647,8 @@ impl SettingsView {
         )
     }
 
-    /// Notes how tall the rail's inside is, for the next frame, and catches
-    /// the release of a dragged game wherever the pointer is by then.
+    /// Notes the height of the rail's inside, for the next frame, and catches
+    /// the release of a dragged game wherever the pointer went.
     fn watch_rail(&self, cx: &Context<Self>) -> impl IntoElement {
         let seen = self.rail_height.clone();
         let view = cx.weak_entity();
@@ -1691,8 +1692,8 @@ impl SettingsView {
                 .text_color(theme.text_secondary)
                 .child(text)
         };
-        // While a game is dragged the rows stand as they would if it were
-        // let go now.
+        // While someone drags a game the rows stand as they would after a
+        // drop now.
         let drag = self.drag.as_ref().filter(|_| cx.has_active_drag());
         let mut games: Vec<&Game> = self.games().iter().collect();
         if let Some(drag) = drag
@@ -1733,7 +1734,7 @@ impl SettingsView {
             top += height + rail.gap;
         }
         let any_games = !rows.is_empty();
-        // What does not fit is hidden, and the games then scroll.
+        // The rail hides what does not fit, and the games then scroll.
         let below = 4. * (rail.row + rail.gap) + rail.divider;
         let room = self
             .rail_height
@@ -1937,7 +1938,7 @@ impl SettingsView {
             .as_ref()
             .filter(|(k, at, _)| *k == key && fresh(*at))
         {
-            // Just added: it fades in and slides a few px from the left, so
+            // A new game's row fades in and slides a few px from the left, so
             // the eye finds it.
             let arrival = Arrival::new(motion::ROW).from(-motion::ROW_TRAVEL, 0.);
             row.arrive(("arrived", *generation), arrival)
@@ -2227,7 +2228,7 @@ impl SettingsView {
             .child(controls::secondary(text, theme).min_w_0().truncate())
     }
 
-    /// Hang an open list on its field, as wide and just under it, or just
+    /// Hang an open list on its field, as wide and right under it, or right
     /// `above`. The list keeps the wheel, also at its ends, so the page behind
     /// stays still.
     fn hang(&self, list: gpui::Stateful<Div>, above: bool) -> AnyElement {
@@ -2251,9 +2252,9 @@ impl SettingsView {
 
     /// The open dropdown, arriving over 120 ms when the pointer opened it:
     /// it fades in while settling 4 px away from its field, so it reads as
-    /// coming out of it (gpui cannot scale a div, which is how Emil anchors a
-    /// popover to its trigger). Ease-out, so it moves on the first frame.
-    /// Closing is instant: the user has already moved on.
+    /// coming out of it (Emil anchors a popover to its trigger by scaling it,
+    /// but gpui cannot scale a div). Ease-out, so it moves on the first frame.
+    /// It closes at once: the user has already moved on.
     fn fade_in(&self, menu: gpui::Stateful<Div>, above: bool) -> AnyElement {
         if !self.picker_fade {
             return menu.into_any_element();
@@ -2270,8 +2271,8 @@ impl SettingsView {
         .into_any_element()
     }
 
-    /// Escape anywhere in the window lets go of a dragged game where it
-    /// was, or takes back a pending Remove.
+    /// Escape anywhere in the window puts a dragged game back in its old
+    /// place, or takes back a pending Remove.
     fn on_root_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key != "escape" {
             return;
@@ -2285,8 +2286,8 @@ impl SettingsView {
 
     // Pages ---------------------------------------------------------------
 
-    /// The problem at `field`, if any. It drops in from the control it is
-    /// about; the same problem again shakes, since nothing else would change.
+    /// The problem at `field`, if any. It drops in from its control; the same
+    /// problem again shakes, since nothing else would change.
     fn problem_at(&self, field: Field, theme: &Theme) -> Option<AnyElement> {
         let problem = self.problem.as_ref().filter(|p| p.field == field)?;
         let message = controls::attention(problem.message.clone(), theme);
@@ -2346,7 +2347,7 @@ impl SettingsView {
     }
 
     /// A preset field: a dropdown while GG answers, a text field when it
-    /// doesn't, so a name can still be typed.
+    /// doesn't, so someone can still type a name.
     fn preset_control(
         &self,
         picker: Picker,
@@ -2675,7 +2676,7 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// Game detection: the event-driven or polling choice, what is running,
+    /// Game detection: the event-driven or polling choice, which one runs,
     /// the one-time event access note, and the way to remove that access.
     fn render_detection(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Ok(config) = &self.config else {
@@ -2744,7 +2745,7 @@ impl SettingsView {
     }
 
     /// The way to take event access back, and how the last step went when
-    /// no access note is showing it.
+    /// no access note shows it.
     fn render_access_removal(
         granted: bool,
         grant: &GrantStatus,
@@ -2798,7 +2799,7 @@ impl SettingsView {
         rows
     }
 
-    /// The admin ask, in words: what it is for and what happens without it.
+    /// The admin ask, in words: its purpose and what happens without it.
     /// `granted`: the step ran before, yet Windows still refuses.
     fn render_access_note(
         granted: bool,
@@ -2901,7 +2902,7 @@ impl SettingsView {
             Page::General => self.render_general(theme, cx),
             Page::About => self.render_about(theme, cx),
         };
-        // A page chosen with the pointer comes in from its side of the rail.
+        // When the pointer chose the page, it comes from its side of the rail.
         let (turn, side) = self.turn;
         if turn == 0 {
             return page;
@@ -3111,7 +3112,7 @@ impl SettingsView {
         .into_any_element()
     }
 
-    /// Over the window while files are dragged onto it: what a drop adds.
+    /// Over the window while someone drags files onto it: what a drop adds.
     fn render_drop(drag: &FileDrag, theme: &Theme) -> impl IntoElement {
         let (title, detail): (SharedString, Option<SharedString>) =
             match (drag.new.as_slice(), drag.listed.as_slice()) {

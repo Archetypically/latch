@@ -5,28 +5,28 @@
 //! folder yet, no portable marker beside it) opens a setup window that
 //! copies the exe to `%LOCALAPPDATA%\Programs\Latch`, adds a Start menu
 //! shortcut and an entry in Settings > Apps, and starts the installed copy.
-//! "Run without installing" writes the portable marker and runs where it
-//! is. Updates swap the exe in place wherever it runs, so both keep working.
+//! "Run without installing" writes the portable marker and runs in place.
+//! Updates swap the exe in place wherever it runs, so both keep working.
 //! Opening a newer exe by hand offers to upgrade the installed copy.
 
 use std::fmt::Write as _;
 
 use crate::core::version::Version;
 
-/// A file beside the exe that keeps it portable: setup is never offered.
+/// A file beside the exe that keeps it portable: it never offers setup.
 /// The portable zip ships one; "Run without installing" writes one.
 pub const PORTABLE_MARKER: &str = "latch.portable";
 /// The marker's text, for anyone who opens it.
 pub const PORTABLE_NOTE: &str =
     "This file keeps Latch portable: no install offer, no shortcuts.\r\n";
-/// Left in `%LOCALAPPDATA%\Latch` by an uninstall that kept settings, so the
-/// next download offers setup again although Latch has run before.
+/// An uninstall that kept settings leaves this in `%LOCALAPPDATA%\Latch`, so
+/// the next download offers setup again although Latch has run before.
 pub const UNINSTALLED_MARKER: &str = "uninstalled";
 /// Opens setup even where a first start would not, to install a portable copy.
 pub const SETUP_FLAG: &str = "--setup";
 /// The command Settings > Apps runs: confirm, then remove the installed copy.
 pub const UNINSTALL_FLAG: &str = "--uninstall";
-/// Passed by setup to the copy it starts: wait for setup's window to close
+/// Setup passes this to the copy it starts: wait for setup's window to close
 /// (setup holds the single-instance mutex until then).
 pub const AFTER_SETUP_FLAG: &str = "--after-setup";
 /// With [`AFTER_SETUP_FLAG`]: open settings instead of starting quietly.
@@ -36,19 +36,19 @@ pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Unin
 /// Our own value in the Uninstall entry: 1 when setup created the install
 /// folder, so uninstall removes the folder only then.
 pub const CREATED_FOLDER_VALUE: &str = "LatchCreatedFolder";
-/// The shortcut in the Start menu and, if asked, on the desktop.
+/// The shortcut in the Start menu and, if the user asks, on the desktop.
 pub const SHORTCUT_NAME: &str = "Latch.lnk";
-/// The installed exe's name, whatever the download was called.
+/// The installed exe's name, whatever name the download had.
 pub const EXE_NAME: &str = "latch.exe";
-/// The updater's previous binary, kept until the new one has started.
+/// The previous binary, which the updater keeps until the new one starts.
 pub const OLD_EXE: &str = "latch.old.exe";
-/// A new binary that failed to start, set aside by the updater's rollback.
+/// A new binary that failed to start; the updater's rollback sets it aside.
 pub const FAILED_EXE: &str = "latch.failed.exe";
-/// Setup's copy before it is renamed into place.
+/// Setup's copy before setup renames it into place.
 pub const NEW_EXE: &str = "latch.exe.new";
 /// Files setup may put in the install folder, and the only ones uninstall
 /// deletes there: the exe, the updater's leftovers and setup's own temporary
-/// copy. The folder goes only if setup created it and it is then empty, so
+/// copy. The folder goes only if setup created it and nothing remains, so
 /// picking an existing folder never loses anything.
 pub const INSTALLED_FILES: [&str; 4] = [EXE_NAME, OLD_EXE, FAILED_EXE, NEW_EXE];
 
@@ -56,19 +56,19 @@ pub const INSTALLED_FILES: [&str; 4] = [EXE_NAME, OLD_EXE, FAILED_EXE, NEW_EXE];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // independent facts, each read once
 pub struct FirstStart {
-    /// [`PORTABLE_MARKER`] is beside the exe.
+    /// [`PORTABLE_MARKER`] sits beside the exe.
     pub portable: bool,
     /// Latch has run here before: the config or the data folder exists, and
-    /// no uninstall left [`UNINSTALLED_MARKER`]. A copy from before setup
-    /// existed is never interrupted after it updates.
+    /// no uninstall left [`UNINSTALLED_MARKER`]. So setup never interrupts an
+    /// updated copy that predates it.
     pub used_before: bool,
-    /// The exe is the one the Uninstall entry names.
+    /// The Uninstall entry names this exe.
     pub installed_here: bool,
-    /// The installed copy is another exe, with an older version than this one.
+    /// An installed copy exists, with an older version than this exe.
     pub upgrades: bool,
-    /// Started by the updater or by setup itself.
+    /// The updater or setup itself started this exe.
     pub relaunched: bool,
-    /// Started with [`SETUP_FLAG`].
+    /// The command line has [`SETUP_FLAG`].
     pub asked: bool,
 }
 
@@ -127,7 +127,8 @@ pub fn same_path(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-/// Whether `path` is `folder` or inside it, comparing as Windows does.
+/// Whether `path` names `folder` or a place inside it, comparing as Windows
+/// does.
 pub fn within(path: &str, folder: &str) -> bool {
     let norm = |p: &str| {
         p.trim_end_matches(['\\', '/'])
@@ -195,7 +196,7 @@ fn size_kib(bytes: u64) -> u32 {
 }
 
 /// Megabytes to one decimal, for the size line on the options page.
-#[allow(clippy::cast_precision_loss)] // an exe is far below 2^52 bytes
+#[allow(clippy::cast_precision_loss)] // an exe stays far below 2^52 bytes
 pub fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_000_000.0)
 }
@@ -223,8 +224,8 @@ pub fn encode_powershell(script: &str) -> String {
 }
 
 /// A PowerShell single-quoted string. PowerShell ends such a string at `'`
-/// and at the typographic single quotes, as in a folder named O’Brien; each
-/// is escaped by doubling it.
+/// and at the typographic single quotes, as in a folder named O’Brien;
+/// doubling one escapes it.
 pub fn powershell_literal(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('\'');
@@ -239,7 +240,7 @@ pub fn powershell_literal(text: &str) -> String {
 }
 
 /// The script that deletes the installed exe once process `pid` has exited
-/// (a running exe cannot be deleted), then `created_dir` if it is empty. It
+/// (Windows won't delete a running exe), then `created_dir` if empty. It
 /// waits 30 seconds at most, so a stuck or reused pid cannot keep it alive.
 pub fn cleanup_script(pid: u32, exe: &str, created_dir: Option<&str>) -> String {
     let mut script = format!(

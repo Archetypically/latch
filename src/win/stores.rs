@@ -1,6 +1,6 @@
-//! Where the game stores keep their records on this PC, handed to the
-//! readers in [`crate::core::stores`]. A store that is not installed has none
-//! of these, and gives no games.
+//! Where the game stores keep their records on this PC, for the readers in
+//! [`crate::core::stores`]. A store missing from this PC has none of these, and
+//! gives no games.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -67,7 +67,7 @@ fn steam_games() -> Vec<FoundGame> {
     steam::games(Path::new(&root))
 }
 
-/// `C:\ProgramData`, shared by every account.
+/// `C:\ProgramData`, the same for every account.
 fn program_data() -> Option<PathBuf> {
     std::env::var_os("ProgramData").map(PathBuf::from)
 }
@@ -161,7 +161,7 @@ fn fixed_drives() -> Vec<PathBuf> {
         .enumerate()
         .filter(|(bit, _)| present & (1 << bit) != 0)
         .map(|(_, letter)| format!(r"{letter}:\"))
-        // SAFETY: the string is null-terminated and outlives the call.
+        // SAFETY: a null-terminated string that outlives the call.
         .filter(|root| unsafe { GetDriveTypeW(&HSTRING::from(root.as_str())) } == FIXED)
         .map(PathBuf::from)
         .collect()

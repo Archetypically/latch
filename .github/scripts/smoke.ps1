@@ -1,19 +1,18 @@
-# Run Latch on a real Windows desktop and check what it does there: setup
-# opens on a first start, the tray icon appears and stays, a game starting
-# and exiting is seen by event, the windows draw, and Quit cleans up.
+# Run Latch on a real Windows desktop and check what it does there: setup opens
+# on a first start, the tray icon appears and stays, Latch sees a game start and
+# exit by event, the windows draw, and Quit cleans up.
 #
 # CI runs this as the `smoke` job; `task smoke` runs it on a PC. It needs a
-# desktop session and, for event detection, an admin terminal. Latch runs from
-# a temporary folder with its own config and log, so an existing Latch's
-# settings are untouched. HDR and Sonar are expected to fail on a CI machine:
-# they are not checked.
+# desktop session and, for event detection, an admin terminal. Latch runs from a
+# temporary folder with its own config and log, so an existing Latch keeps its
+# settings. HDR and Sonar should fail on a CI machine: nothing here checks them.
 param(
     [Parameter(Mandatory)] [string] $Exe,
     # Where the screenshots, the log and report.md go.
     [string] $Out = 'target/smoke',
     # How many times the dummy game starts and exits.
     [int] $Rounds = 5,
-    # The slowest a typical (median) start or exit may be seen, in ms. Well
+    # The slowest a typical (median) start or exit may show up, in ms. Well
     # above what a CI machine takes, and below what ETW's default one-second
     # flush or polling would give.
     [int] $LimitMs = 500
@@ -84,7 +83,7 @@ public static class Desk {
         return found;
     }
 
-    /// Every top-level window of `pid`, for the log when one is missing.
+    /// Every top-level window of `pid`, for the log when one goes missing.
     public static string[] List(int pid) {
         var lines = new List<string>();
         EnumWindows((hwnd, _) => {
@@ -144,7 +143,7 @@ public static class Desk {
     public static long Now() { long time; GetSystemTimePreciseAsFileTime(out time); return time; }
 }
 
-/// Follows latch.log and notes when each new line is first seen.
+/// Follows latch.log and notes when each new line first shows up.
 public class LogTail {
     readonly string path;
     long offset;
@@ -168,8 +167,8 @@ public class LogTail {
             yield return line;
     }
 
-    /// For each of `wanted`, when a line containing it was first seen (a
-    /// FILETIME), or 0 if that did not happen within `timeoutMs`.
+    /// For each of `wanted`, when a line containing it first showed up (a
+    /// FILETIME), or 0 if none did within `timeoutMs`.
     public long[] Wait(string[] wanted, int timeoutMs) {
         var seen = new long[wanted.Length];
         var clock = Stopwatch.StartNew();
@@ -186,8 +185,8 @@ public class LogTail {
     }
 }
 
-/// One start and exit of the dummy game. Times are in ms after Windows
-/// created or ended the process, or -1 if Latch did not log it.
+/// One start and exit of the dummy game. Times count ms after Windows created
+/// or ended the process, or read -1 if Latch did not log it.
 public class Round {
     public int Pid;
     public double Started = -1, Engaged = -1, Ended = -1, Released = -1;
@@ -237,7 +236,7 @@ function Wait-For([scriptblock] $Test, [int] $Seconds = 20) {
 # The dummy game's icon: one flat color nothing in Latch uses.
 $IconColor = [Drawing.Color]::FromArgb(255, 0, 200, 255)
 
-# How many pixels of a saved picture are the dummy game's icon.
+# How many pixels of a saved picture show the dummy game's icon.
 function Measure-Icon([string] $Name) {
     $bitmap = [Drawing.Bitmap]::new((Join-Path $Out "$Name.png"))
     try {
@@ -251,8 +250,8 @@ function Measure-Icon([string] $Name) {
     } finally { $bitmap.Dispose() }
 }
 
-# Copy part of the screen to a PNG; returns how many colors it samples, since
-# a window that never drew is one flat color.
+# Copy part of the screen to a PNG; returns how many colors it samples, since a
+# window that never drew shows one flat color.
 function Save-Screen([string] $Name, [int] $X, [int] $Y, [int] $Width, [int] $Height) {
     $bitmap = [Drawing.Bitmap]::new($Width, $Height)
     try {
@@ -299,7 +298,7 @@ function Save-Taskbar([string] $Name) {
     [void] (Save-Screen $Name $screen.Bounds.Left $top $screen.Bounds.Width ([Math]::Max(1, $screen.Bounds.Bottom - $top)))
 }
 
-# The first visible window of Latch; without one, note what is there.
+# The first visible window of Latch; without one, note what windows it has.
 function Wait-Window([string] $Name) {
     $found = Wait-For { $h = [Desk]::Find($latch.Id, ''); if ($h -ne [IntPtr]::Zero) { $h } }
     if (-not $found) {
@@ -441,7 +440,7 @@ try {
     # --- Windows -----------------------------------------------------------
     # The tray after a game has come and gone.
     Save-Tray 'tray-after-game'
-    # Without SteelSeries GG, Sonar can't be read; with no Sonar preset set,
+    # Without SteelSeries GG, Latch can't read Sonar; with no Sonar preset set,
     # that must not count as a failure (the tray would turn red).
     $sonar = @(if (Test-Path $log) { Select-String -LiteralPath $log -Pattern 'Sonar (engage|release|retry) failed' })
     Check 'a game with no Sonar preset records no Sonar failure' ($sonar.Count -eq 0) ($sonar ? $sonar[0].Line : '')

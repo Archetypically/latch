@@ -1,13 +1,13 @@
 //! GG's local Sonar HTTP API: discovery, routes, and the three calls Latch
-//! makes. Unofficial and undocumented, so every field is optional and every
-//! failure is a plain sentence.
+//! makes. Unofficial and undocumented, so the code treats every field as
+//! optional and turns every failure into a plain sentence.
 //!
-//! Shapes relied on (read December 2026, unverified against a live GG here):
+//! Shapes it relies on (read December 2026, unverified against a live GG here):
 //! - `coreProps.json` → `ggEncryptedAddress`; `/subApps` → `subApps.sonar`
 //!   with `isEnabled`, `isReady`, `isRunning`, `metadata.webServerAddress`:
 //!   the `steelseries-sonar` crate (src/sonar.rs) and
 //!   `DataNext27/SteelSeries-NET-API` (Core/ServerDiscovery.cs).
-//! - `/configs` and `/configs/selected` are both bare JSON arrays of entries
+//! - `/configs` and `/configs/selected` both return bare JSON arrays of entries
 //!   with `id`, `name`, `virtualAudioDevice` (`"game"` for the Game channel),
 //!   plus EQ payloads we never read: SteelSeries-NET-API
 //!   (Sonar/Managers/ConfigManager.cs, Sonar/SonarRoutes.cs) and
@@ -25,8 +25,8 @@ use ureq::tls::{TlsConfig, TlsProvider};
 
 use crate::core::dimension::DimensionError;
 
-/// Every route Latch calls. GG is moving routes under `/v1/` (chatMix
-/// already moved); when these move, this is the only place to change.
+/// Every route Latch calls. GG keeps moving routes under `/v1/` (chatMix
+/// already moved); when these move, change only this module.
 mod routes {
     pub const SUB_APPS: &str = "/subApps";
     pub const CONFIGS: &str = "/configs";
@@ -40,15 +40,15 @@ mod routes {
 /// The Sonar channel Latch touches. Never any other.
 const GAME_CHANNEL: &str = "game";
 
-/// One preset header: just enough to name and select it.
+/// One preset header: enough to name and select it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preset {
     pub id: String,
     pub name: String,
 }
 
-/// The Game channel's selected config. Its name may be missing in the
-/// answer; callers fall back to the cached id→name map.
+/// The Game channel's selected config. The answer may lack its name; callers
+/// fall back to the cached id→name map.
 #[derive(Debug)]
 pub struct Selected {
     pub id: String,
@@ -64,9 +64,9 @@ pub struct Client {
 
 impl Client {
     pub fn new() -> Self {
-        // Verification is off because GG's certificate is self-signed. That
-        // is only safe on loopback, so `resolve` refuses any other host
-        // before a request is made.
+        // Verification stays off because GG signs its own certificate. Only
+        // loopback makes that safe, so `resolve` refuses any other host before
+        // it sends a request.
         let tls = TlsConfig::builder()
             .provider(TlsProvider::NativeTls)
             .disable_verification(true)
@@ -140,8 +140,8 @@ impl Client {
 
     /// Run one call against the Sonar server. With a cached address, any
     /// failure (transport, HTTP status, or garbled JSON) drops the cache and
-    /// retries once on a fresh one. Only a success is cached. The outer error
-    /// is discovery failing; the inner, the call itself.
+    /// retries once on a fresh one. Caches an address only after a success. The
+    /// outer error means discovery failed; the inner, the call itself.
     fn call<T>(
         &mut self,
         f: impl Fn(&Agent, &str) -> Result<T, CallError>,
@@ -228,7 +228,7 @@ impl Client {
     }
 }
 
-/// Why one HTTP call failed. Only `Unreachable` is worth a fresh address.
+/// Why one HTTP call failed.
 #[derive(Debug)]
 enum CallError {
     Unreachable,
@@ -306,10 +306,9 @@ fn read_gg_address() -> Result<String, DimensionError> {
 }
 
 /// True only for a bare loopback `host[:port]`: `127.0.0.1:6327` (any of
-/// 127.0.0.0/8), `[::1]:2`, or `localhost:1`. Anything else is refused,
-/// including userinfo (`[::1]@evil.com`), a path, query or fragment, because
-/// TLS verification is off and a URL parser could read another host out of
-/// it.
+/// 127.0.0.0/8), `[::1]:2`, or `localhost:1`. Refuses anything else, including
+/// userinfo (`[::1]@evil.com`), a path, query or fragment, because TLS
+/// verification stays off and a URL parser could read another host out of it.
 fn is_loopback_authority(authority: &str) -> bool {
     let (host, port) = match authority.strip_prefix('[') {
         Some(rest) => {
@@ -343,7 +342,7 @@ fn is_loopback_authority(authority: &str) -> bool {
     host_ok && port_ok
 }
 
-/// Percent-encode one path segment (ids are UUIDs today; be safe anyway).
+/// Percent-encode one path segment (GG uses UUIDs as ids today; encode anyway).
 fn encode_segment(segment: &str) -> String {
     use std::fmt::Write as _;
     segment
@@ -418,8 +417,8 @@ impl ConfigHeader {
     }
 }
 
-/// A string, or a number written as one; anything else is `None` rather
-/// than a failed parse of the whole list.
+/// A string, or a number as one; anything else gives `None` instead of failing
+/// the parse of the whole list.
 fn lenient_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::String(s) if !s.is_empty() => Some(s),

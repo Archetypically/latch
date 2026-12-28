@@ -68,9 +68,9 @@ pub fn exe_size() -> u64 {
         .map_or(0, |meta| meta.len())
 }
 
-/// What setup was asked to do.
+/// What the user chose in setup.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // three ticked boxes
+#[allow(clippy::struct_excessive_bools)] // three checkboxes
 pub struct InstallChoices {
     pub dir: String,
     pub start_menu: bool,
@@ -132,8 +132,8 @@ impl Step {
     }
 }
 
-/// Install as `choices` say and return the installed exe. A failure names
-/// the step; what was done before it stays, and setup can run again over it.
+/// Install as `choices` say and return the installed exe. A failure names the
+/// step; the earlier steps stay in place, and setup can run again over them.
 pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<PathBuf, String> {
     let source = std::env::current_exe().map_err(|e| format!("Could not find latch.exe: {e}"))?;
     let dir = PathBuf::from(&choices.dir);
@@ -183,8 +183,8 @@ pub fn install(choices: &InstallChoices, progress: &dyn Fn(Step)) -> Result<Path
     Ok(target)
 }
 
-/// Copy `source` over `target`. A `target` still in use is renamed aside
-/// first, as the updater does, and the old copy removed.
+/// Copy `source` over `target`. Moves an existing `target` aside first, as the
+/// updater does, because Windows may still run it, then removes that old copy.
 fn copy_exe(source: &Path, target: &Path) -> Result<(), String> {
     let new = target.with_file_name(NEW_EXE);
     let old = target.with_file_name(OLD_EXE);
@@ -206,9 +206,9 @@ fn copy_exe(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// "Run without installing": a marker beside the exe keeps it portable. In
-/// a folder that cannot be written there is no marker, but the copy's first
-/// run creates Latch's data folder, so setup is not offered again anyway.
+/// "Run without installing": a marker beside the exe keeps it portable. A
+/// folder Latch cannot write to gets no marker, but the copy's first run
+/// creates Latch's data folder, so it does not offer setup again anyway.
 pub fn keep_portable() {
     if let Some(dir) = exe_dir()
         && let Err(e) = std::fs::write(dir.join(PORTABLE_MARKER), PORTABLE_NOTE)
@@ -217,8 +217,8 @@ pub fn keep_portable() {
     }
 }
 
-/// Start `exe` to take over from this process. It waits for this one to
-/// exit (the single-instance mutex), then opens settings if asked.
+/// Start `exe` to take over from this process. It waits for this one to exit
+/// (the single-instance mutex), then opens settings if `open_settings` says so.
 pub fn start(exe: &Path, open_settings: bool) -> Result<(), String> {
     let mut command = Command::new(exe);
     command.arg(AFTER_SETUP_FLAG);
@@ -238,7 +238,7 @@ pub fn start(exe: &Path, open_settings: bool) -> Result<(), String> {
         .map_err(|e| format!("Could not start {}: {e}", exe.display()))
 }
 
-/// The folder the Uninstall entry names, if there is an entry.
+/// The folder the Uninstall entry names, if that entry exists.
 pub fn installed_location() -> Option<String> {
     let location = CURRENT_USER
         .open(UNINSTALL_KEY)
@@ -290,7 +290,7 @@ fn write_uninstall_entry(values: &[(&str, RegValue)]) -> windows_registry::Resul
     Ok(())
 }
 
-/// Why `dir` cannot hold the installed exe: it is one of Latch's own data
+/// Why `dir` cannot hold the installed exe: it sits in one of Latch's own data
 /// folders, which uninstall may delete as settings.
 pub fn unusable_dir(dir: &str) -> Option<&'static str> {
     let config = paths::config_path();
@@ -302,7 +302,7 @@ pub fn unusable_dir(dir: &str) -> Option<&'static str> {
         .then_some("That folder holds Latch's settings and log. Pick another one.")
 }
 
-/// Whether this exe is the installed copy: `latch.exe` in the folder the
+/// Whether this process runs the installed copy: `latch.exe` in the folder the
 /// Uninstall entry names. Uninstall runs only from it.
 pub fn is_installed_copy() -> bool {
     let Ok(exe) = std::env::current_exe() else {
@@ -318,8 +318,8 @@ pub fn is_installed_copy() -> bool {
 
 /// Remove the installed copy: shortcuts, its Start with Windows entry, the
 /// files setup put in the folder (nothing else), the settings and log if
-/// asked, and last the Uninstall entry, so a failure part way leaves an
-/// uninstall to run again. The running Latch must already have quit.
+/// `remove_data` says so, and last the Uninstall entry, so a failure part way
+/// leaves an uninstall to run again. The running Latch must already have quit.
 /// Returns the install folder if setup created it, for
 /// [`remove_self_after_exit`].
 pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<Option<PathBuf>, String> {
@@ -376,8 +376,8 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<Option<Pa
     Ok(created)
 }
 
-/// Delete the running exe once this process has exited, then `created_dir`
-/// if it is empty, through a hidden PowerShell that waits for the exit.
+/// Delete the running exe once this process exits, then `created_dir` if empty,
+/// through a hidden PowerShell that waits for the exit.
 pub fn remove_self_after_exit(created_dir: Option<&Path>) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let created_dir = created_dir.map(|dir| dir.to_string_lossy().into_owned());
@@ -392,7 +392,7 @@ pub fn remove_self_after_exit(created_dir: Option<&Path>) -> Result<(), String> 
     Command::new(powershell)
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden"])
         .args(["-EncodedCommand", &setup::encode_powershell(&script)])
-        // Not left inside the folder it deletes.
+        // Runs outside the folder it deletes.
         .current_dir(std::env::temp_dir())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
@@ -408,20 +408,22 @@ pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
 
 /// A Windows known folder, such as the Start menu's Programs.
 fn known_folder(id: &GUID) -> Option<PathBuf> {
-    // SAFETY: a valid folder id; the returned string is freed below.
+    // SAFETY: a valid folder id; `take_string` frees the returned string.
     let raw = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
-    // SAFETY: the string is ours to free, and nothing uses it after this.
+    // SAFETY: we own the string, and nothing uses it after this.
     Some(PathBuf::from(unsafe { take_string(raw) }))
 }
 
 /// Copy a string Windows allocated for us, and free it.
 ///
 /// # Safety
-/// `raw` is a null-terminated string from the COM allocator, used only here.
+/// `raw` must point to a null-terminated string from the COM allocator, and
+/// nothing else may use it.
 pub(super) unsafe fn take_string(raw: PWSTR) -> OsString {
-    // SAFETY: null-terminated, as promised.
+    // SAFETY: the caller promises a null-terminated string.
     let text = OsString::from_wide(unsafe { raw.as_wide() });
-    // SAFETY: from the COM allocator, as promised, and freed once.
+    // SAFETY: the caller promises a string from the COM allocator, and only
+    // this call frees it.
     unsafe { CoTaskMemFree(Some(raw.0.cast())) };
     text
 }
@@ -433,13 +435,13 @@ pub(super) struct Com {
 
 impl Com {
     pub(super) fn enter() -> windows::core::Result<Self> {
-        // SAFETY: plain initialization; balanced by CoUninitialize on drop
-        // when it succeeded. S_FALSE (already initialized) also needs it.
+        // SAFETY: plain initialization; CoUninitialize on drop balances it when
+        // it succeeds. S_FALSE (COM already runs here) also needs that.
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if hr.is_ok() {
             Ok(Self { owned: true })
         } else if hr == windows::Win32::Foundation::RPC_E_CHANGED_MODE {
-            // COM already runs on this thread in another mode: use it as is.
+            // COM already runs on this thread in another mode: use that.
             Ok(Self { owned: false })
         } else {
             Err(hr.into())
@@ -462,8 +464,8 @@ fn create_shortcut(_com: &Com, link: &Path, target: &Path) -> windows::core::Res
     let dir_w = HSTRING::from(target.parent().unwrap_or(target).as_os_str());
     let description = HSTRING::from("Latch, in the notification area");
     let link_w = HSTRING::from(link.as_os_str());
-    // SAFETY: COM is initialized on this thread (`_com`); every string
-    // outlives the calls that read it.
+    // SAFETY: `_com` keeps COM up on this thread; every string outlives the
+    // calls that read it.
     unsafe {
         let shell_link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         shell_link.SetPath(PCWSTR(target_w.as_ptr()))?;
@@ -491,7 +493,7 @@ fn link_target(_com: &Com, link: &Path) -> Option<String> {
     }
     let link_w = HSTRING::from(link.as_os_str());
     let mut buffer = vec![0u16; 32 * 1024];
-    // SAFETY: COM is initialized on this thread; the buffer outlives GetPath.
+    // SAFETY: `_com` keeps COM up on this thread; the buffer outlives GetPath.
     unsafe {
         let shell_link: IShellLinkW =
             CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;

@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-latest
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
-      # (actions/checkout#1843), and this repository is SHA-256.
+      # (actions/checkout#1843), and this repository uses SHA-256.
       - &checkout
         name: Check out
         shell: bash
@@ -63,10 +63,11 @@ jobs:
             latch-portable.zip
           retention-days: 14
 
-  # Runs the exe the job above built on the runner's desktop: setup, the tray
-  # icon, event detection of a dummy Overwatch.exe, settings and the flyout.
-  # Not covered, because a runner has no HDR display, no SteelSeries GG and
-  # is already admin: HDR, Sonar, the admin prompt and the event access grant.
+  # Runs the exe from the job above on the runner's desktop: setup, the tray
+  # icon, event detection of a dummy Overwatch.exe, settings and the flyout. It
+  # leaves out HDR, Sonar, the admin prompt and the event access grant, because
+  # a runner has no HDR display and no SteelSeries GG, and already runs as
+  # admin.
   smoke:
     name: smoke
     needs: check
