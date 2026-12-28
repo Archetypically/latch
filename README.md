@@ -40,10 +40,9 @@ Windows target without linking.
 
 By default Latch detects games by event (ETW), which needs one admin step:
 Latch asks once to let your account start its own event session and see
-processes start, and that works right away. If Windows still refuses, Latch
-offers Performance Log Users membership instead (from your next sign-in).
-Decline, and Latch polls every 1.5 seconds, so changes can lag slightly.
-Switch modes, or remove the access, in Settings > General.
+processes start, and that works right away. Decline, and
+Latch polls every 1.5 seconds, so changes can lag slightly. Switch modes, or
+remove the access, in Settings > General.
 [SPEC.md](SPEC.md#game-detection) has the details.
 
 CI runs `task style`, `task test`, `task build` and `task smoke` on

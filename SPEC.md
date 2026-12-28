@@ -106,54 +106,56 @@ as soon as they work.
 
 ### Event access (the one-time admin step)
 
-Windows lets only elevated administrators, members of the built-in
-**Performance Log Users** group (`S-1-5-32-559`), service accounts, and
-accounts with rights from `EventAccessControl` start an ETW session and enable
-a provider. Latch runs unelevated, so it needs one admin step.
+Two sets of rules decide who can use Latch's event session: the rules on the
+session's own GUID, and the rules on the Kernel-Process provider. Without a
+rule of its own, a GUID uses Windows' defaults, which let administrators,
+service accounts and the **Performance Log Users** group (`S-1-5-32-559`)
+start a session. Kernel-Process has its own rules, and they name only SYSTEM,
+LOCAL SERVICE and administrators. So a member of that group can start a
+session, yet `EnableTraceEx2` on Kernel-Process fails with access denied.
+Latch runs unelevated, so it needs one admin step.
 
-- **The narrow grant (first choice).** `EventAccessControl`
-  (`EventSecurityAddDACL`) adds an allow rule for the user's own SID on two
-  GUIDs only:
+- **The grant.** `EventAccessControl` (`EventSecurityAddDACL`) adds an allow
+  rule for the user's own SID on two GUIDs only:
   - Latch's session GUID (`Wnode.Guid` of `Latch-Process-Events`,
     `{6C1E7A52-3F0D-4B8E-9A61-5D2C8E4FB173}`): `TRACELOG_CREATE_REALTIME`,
-    `TRACELOG_ACCESS_REALTIME`, `WMIGUID_QUERY` (start it, read it in real
-    time, read its lost-event counters).
+    `TRACELOG_GUID_ENABLE`, `TRACELOG_ACCESS_REALTIME`, `WMIGUID_QUERY`
+    (start it, read it in real time, read its lost-event counters).
+    Microsoft documents `TRACELOG_GUID_ENABLE` for providers only, but
+    `StartTrace` fails with access denied without it here.
   - The Kernel-Process provider: `TRACELOG_GUID_ENABLE`.
   Windows checks these when the session starts, so it works at once, with
-  no sign-out. Any program the user runs could use the same two rights, but
-  nothing more.
-- **Guarding Windows' defaults.** A GUID with no explicit entry uses Windows'
-  default rules, and an explicit entry replaces them. So the elevated step
-  reads each GUID's rules before and after (`EventAccessQuery`) and requires
-  every earlier rule to remain, plus the new one. If not, it puts things back
-  (`EventAccessRemove` when the GUID had no entry before, else it writes the
-  earlier rules back) and reports failure.
-- **The group (fallback).** If Windows still refuses the session after the
-  narrow grant, Settings says which call Windows refused (`StartTrace`,
-  `EnableTraceEx2` or `OpenTrace`) and offers the group instead: one more
-  admin step, `NetLocalGroupAddMembers` on the group with this well-known SID
-  (Windows localizes the names). A sign-in's token gets its groups at sign-in,
-  so it works from the next sign-in; until then Latch polls and Settings says
-  "Sign out of Windows and back in to switch." The note says that membership
-  also lets other apps the user runs read Windows performance traces.
+  no sign-out, in or out of Performance Log Users. Any program the user runs
+  could use the same two rules, but nothing more.
+- **Guarding Windows' defaults.** An explicit entry replaces the default
+  rules for its GUID. So the elevated step reads each GUID's rules before and
+  after (`EventAccessQuery`) and requires every earlier rule to remain, plus
+  the new one. If not, it puts things back and reports failure. A step that
+  fails halfway leaves neither rule behind.
+- **If Windows refuses again.** An update to Windows could reset the
+  provider's rules. Settings then offers the same step again.
 - **The ask.** The first time Latch runs in event mode without access, it
   opens Settings at General, once ever (`HKCU\Software\Latch`,
   `EventAccessAsked`). The note says what the step does and what happens
   without it ("Without it, changes can lag up to 1.5 seconds."). Two buttons:
   **Allow…** and **Keep polling** (sets `detection = "polling"`).
 - **How it runs.** Latch starts itself elevated (`ShellExecuteExW`, verb
-  `runas`) with `--grant-event-access`, `--grant-event-access-group` or
-  `--remove-event-access`, and the unelevated user's own SID, because the
+  `runas`) with `--grant-event-access` or `--remove-event-access`, and the unelevated user's own SID, because the
   elevated process may run as a different administrator. That process makes
-  the one change and exits. It accepts only an account SID. After a narrow
-  grant succeeds, Latch records `EventAccessNarrow` in `HKCU\Software\Latch`.
+  the one change and exits. It accepts only a local, domain or Entra
+  SID, never a built-in one such as Everyone. After the grant
+  succeeds, Latch records `EventAccessGranted` in `HKCU\Software\Latch`,
+  because only an administrator can read the rules themselves.
 - **Removing it.** Settings > General > Event access > **Remove…** (one admin
-  step): drop Latch's session GUID entry (`EventAccessRemove`; nothing else
-  uses that GUID), take only the user's rules off the Kernel-Process provider
-  (Latch writes the rest of its rules back unchanged, through
-  `SetNamedSecurityInfoW` with `SE_WMIGUID_OBJECT`, only under the object name
-  whose rules match `EventAccessQuery`'s), leave Performance Log Users, then
-  switch to `detection = "polling"`. Uninstall offers the same step.
+  step) shows only after Latch's own grant. It takes out the user's rules on
+  Latch's session GUID and the one rule the grant added on Kernel-Process,
+  then switches to `detection = "polling"`. Every other rule stays, and so
+  does membership of Performance Log Users, which Latch never touches. A GUID
+  whose remaining rules equal Windows' defaults loses its entry
+  (`EventAccessRemove`); otherwise Latch writes the rest back unchanged,
+  through `SetNamedSecurityInfoW` with `SE_WMIGUID_OBJECT`, only under the
+  object name whose rules match `EventAccessQuery`'s. Uninstall offers the
+  same step.
 - **If you decline, or it fails.** Latch keeps polling; Settings shows why and
   offers the step again. Latch never raises it again by itself.
 - Latch shows no other UAC prompts, and shows these only when the user presses
