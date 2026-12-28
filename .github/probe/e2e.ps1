@@ -45,7 +45,16 @@ Add-LocalGroupMember -SID S-1-5-32-559 -Member $std.Name; $rStd=Rules
 $at=[D]::Size((Log $adm)); Press 'Allow'; Wait-Log $adm 'detection: event-driven' $at; Start-Sleep 1; Show-Log $adm; Shot allowed; Rounds $adm 4
 $at=[D]::Size((Log $adm)); Press 'Remove'; Wait-Log $adm 'detection: polling, as the config asks' $at; Start-Sleep 1; Show-Log $adm; Shot removed; Stop-Latch $adm
 "  still in the group: $(InGroup $adm)"; $r5=Rules; "  the other user's rules untouched, this one's gone: $(($r5 -join '') -eq ($rStd -join ''))"
+Remove-LocalGroupMember -SID S-1-5-32-559 -Member $adm.Name
+'=== 5b. the same account, out of the group'; AsUser $adm $d\probe.exe whoami; Start-Latch $adm new; Start-Sleep 1
+if ([D]::Find($latch.Id) -eq [IntPtr]::Zero) { Start-Process "$d\new\latch.exe" -Credential $adm.Cred -WorkingDirectory "$d\new"; Start-Sleep 3 }
+Press 'Event-driven'; Start-Sleep 2
+$at=[D]::Size((Log $adm)); Press 'Allow'; Wait-Log $adm 'detection: event-driven' $at; Start-Sleep 1; Rounds $adm 2
+$at=[D]::Size((Log $adm)); Press 'Remove'; Wait-Log $adm 'detection: polling, as the config asks' $at; Start-Sleep 1; Show-Log $adm; Stop-Latch $adm
 '=== 6. remove for the standard user'
 $h=Start-Process $d\new\latch.exe -ArgumentList '--remove-event-access',$std.Sid -Wait -PassThru; "  helper exit $($h.ExitCode)"; $r6=Rules; "  rules back to the start: $(($r6 -join '') -eq ($r0 -join ''))"; if (($r6 -join '') -ne ($r0 -join '')) { $r6 }
 "  still in the group: $(InGroup $std)"; Start-Latch $std new; Stop-Latch $std
+Remove-LocalGroupMember -SID S-1-5-32-559 -Member $std.Name
+'=== 7. the grant without TRACELOG_ACCESS_REALTIME'; & $d\probe.exe grant $S $std.Sid a1; & $d\probe.exe grant $K $std.Sid 80; Start-Latch $std new; Rounds $std 1; Stop-Latch $std
+& $d\new\latch.exe --remove-event-access $std.Sid | Out-Null
 exit 0
