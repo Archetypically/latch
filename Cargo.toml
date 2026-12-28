@@ -1,6 +1,6 @@
 [package]
 name = "latch"
-version = "0.1.0"
+version = "0.1.1-beta.1"
 description = "Engages per-game settings when a game starts and releases them when it ends"
 authors = ["Evan Lee"]
 license = "MIT OR Apache-2.0"
