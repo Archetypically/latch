@@ -5,7 +5,7 @@ $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 "OS: $($os.ProductName) $($os.DisplayVersion) $($os.CurrentBuild).$($os.UBR) $env:PROCESSOR_ARCHITECTURE; EnableLUA $($pol.EnableLUA), ConsentPromptBehaviorAdmin $($pol.ConsentPromptBehaviorAdmin)"
 $d='C:\e2e'; New-Item -ItemType Directory -Force $d,"$d\old","$d\new" | Out-Null; icacls $d /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
-Copy-Item old\latch.exe $d\old\; Copy-Item new\latch.exe $d\new\; 'x' | Set-Content $d\old\latch.portable; 'x' | Set-Content $d\new\latch.portable
+Copy-Item old\target\release\latch.exe $d\old\; Copy-Item new\latch.exe $d\new\; 'x' | Set-Content $d\old\latch.portable; 'x' | Set-Content $d\new\latch.portable
 $csc='C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc /nologo /platform:x64 /out:$d\probe.exe .github\probe\probe.cs
 'class G { static void Main() { System.Threading.Thread.Sleep(2500); } }' | Set-Content $d\g.cs; & $csc /nologo /out:$d\Overwatch.exe $d\g.cs
