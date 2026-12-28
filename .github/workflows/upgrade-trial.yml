@@ -22,3 +22,6 @@ jobs:
         with: { name: latch-1b8ef92271830c3d5b69b42c6a313a500de5efd5a9bdec7feeb4e375ad6d8221, path: new, run-id: 52379047565, github-token: '${{ github.token }}' }
       - shell: pwsh
         run: ./.github/scripts/upgrade.ps1 -Old old/target/release/latch.exe -New new/target/release/latch.exe
+      - shell: powershell
+        if: always()
+        run: ./.github/scripts/access.ps1 -Old old/target/release/latch.exe -New new/target/release/latch.exe

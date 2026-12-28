@@ -1,7 +1,6 @@
 # TEMPORARY (wip/prerelease-* only): install the last test build, then
 # install the new one over it, the way Evan does on his PC. Part 1 uses the
-# runner's own account; part 2 uses an administrator without elevation who
-# already sits in Performance Log Users, his state in beta.1.
+# runner's own account; access.ps1 is part 2.
 param([Parameter(Mandatory)] [string] $Old, [Parameter(Mandatory)] [string] $New)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -91,6 +90,7 @@ Check 'settings opens after the upgrade' ($null -ne $h)
 if ($h) { Shot 'settings-after-upgrade' $h }
 Check 'the config stays as it was, byte for byte' ([IO.File]::ReadAllText($config) -ceq $text)
 $log = Get-Content -Raw "$env:LOCALAPPDATA\Latch\latch.log"
+$log -split "`n" | Select-Object -Last 14 | ForEach-Object { Write-Host "    $_" }
 Check 'the new version starts with that config' ($log -match "latch $([regex]::Escape($newVersion)) starting" -and $log -notmatch 'config: ')
 
 Write-Host '=== uninstall, keeping settings'
@@ -106,28 +106,5 @@ Check 'uninstall stops Latch' ($now.WaitForExit(3000))
 Check 'uninstall removes the entries' (-not (Test-Path $uninstall) -and -not (Test-Path $menu) -and -not (Get-ItemProperty $runKey).PSObject.Properties['Latch'])
 Check 'uninstall keeps the config by default' (Test-Path $config)
 
-Write-Host '=== event access, in his state'
-$bytes = [byte[]]::new(18); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-$pw = ConvertTo-SecureString ('Aa1!' + [Convert]::ToBase64String($bytes)) -AsPlainText -Force
-$null = New-LocalUser -Name latchadm -Password $pw
-Add-LocalGroupMember -SID S-1-5-32-544 -Member latchadm
-Add-LocalGroupMember -SID S-1-5-32-559 -Member latchadm
-$cred = [pscredential]::new("$env:COMPUTERNAME\latchadm", $pw)
-$d = 'C:\up'; New-Item -ItemType Directory -Force "$d\old", "$d\new" | Out-Null
-icacls $d /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
-Copy-Item $Old "$d\old\latch.exe"; Copy-Item $New "$d\new\latch.exe"
-'x' | Set-Content "$d\old\latch.portable"; 'x' | Set-Content "$d\new\latch.portable"
-$theirs = 'C:\Users\latchadm\AppData\Local\Latch\latch.log'
-foreach ($which in 'old', 'new') {
-    $p = Start-Process "$d\$which\latch.exe" -Credential $cred -WorkingDirectory "$d\$which" -PassThru; $null = $p.Handle
-    $h = Window $p.Id 12
-    $lines = @(Get-Content $theirs | Select-String 'starting|event|detection|access' | ForEach-Object Line)
-    Write-Host "--- $which"; $lines | Select-Object -Last 8 | ForEach-Object { Write-Host "    $_" }
-    if ($h) { Shot "access-$which" $h }
-    if ($which -eq 'new') {
-        Check 'settings opens by itself with the ask' ($null -ne $h -and ($lines -match 'asking once, in settings'))
-    } else { Write-Host "note  the old build opens settings by itself: $($null -ne $h)" }
-    $p.Kill(); $p.WaitForExit(); Start-Sleep 2
-}
 if ($script:failed) { throw "$($script:failed) upgrade check(s) failed" }
 Write-Host 'All upgrade checks passed.'
