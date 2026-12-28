@@ -34,14 +34,9 @@ pub enum Detection {
 /// Why event-driven detection is not running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fallback {
-    /// The account lacks event access; the one-time admin step grants it.
-    NeedsAccess,
-    /// The narrow grant is in place, but Windows still refused at this call
-    /// (`StartTrace`, `EnableTraceEx2` or `OpenTrace`). The group grant is
-    /// the way left.
-    NeedsGroup(String),
-    /// The account has event access, from the next sign-in on.
-    SignOutPending,
+    /// Windows denied the session; the one-time admin step grants it.
+    /// `granted`: that step ran before, yet Windows still says no.
+    NeedsAccess { granted: bool },
     /// Event detection failed for another reason; Latch retries. One sentence.
     Unavailable(String),
 }
@@ -142,8 +137,8 @@ pub struct AppStatus {
     pub update: UpdateStatus,
     /// The one-time event access grant.
     pub grant: GrantStatus,
-    /// Latch has granted event access on this PC (narrow or group), so
-    /// Settings offers to remove it.
+    /// Latch's admin step has given this account event access, so Settings
+    /// offers to remove it.
     pub event_access: bool,
 }
 
@@ -163,10 +158,8 @@ impl Default for AppStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessStep {
     /// Rights on Latch's session and the Kernel-Process provider only.
-    Narrow,
-    /// Membership of Performance Log Users, when the narrow grant is refused.
-    Group,
-    /// Remove both.
+    Grant,
+    /// Take those rights back.
     Remove,
 }
 

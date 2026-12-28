@@ -334,7 +334,7 @@ pub fn run(args: &[String]) -> ExitCode {
         snapshot: Snapshot::default(),
         status: AppStatus {
             autostart: autostart::is_enabled(),
-            event_access: event_access::granted_any(),
+            event_access: event_access::granted(),
             ..AppStatus::default()
         },
         releaser: Arc::clone(&releaser),
@@ -385,8 +385,10 @@ impl Hub {
             AppEvent::Snapshot(snapshot) => {
                 self.engaged
                     .store(snapshot.active.is_some(), Ordering::Relaxed);
-                let ask = snapshot.detection == Detection::Fallback(Fallback::NeedsAccess)
-                    && self.snapshot.detection != snapshot.detection;
+                let ask = matches!(
+                    snapshot.detection,
+                    Detection::Fallback(Fallback::NeedsAccess { .. })
+                ) && self.snapshot.detection != snapshot.detection;
                 self.snapshot = snapshot;
                 self.refresh(cx, true, false);
                 // The one-time ask: open settings at the note, once ever.
@@ -407,7 +409,7 @@ impl Hub {
                     let _ = self.commands.send(Command::RecheckDetection);
                 }
                 self.status.grant = status;
-                self.status.event_access = event_access::granted_any();
+                self.status.event_access = event_access::granted();
                 self.refresh(cx, false, true);
             }
             AppEvent::AccessStep(step) => self.run_access_step(step, cx),

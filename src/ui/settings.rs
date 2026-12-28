@@ -2064,9 +2064,6 @@ impl SettingsView {
         let description: Option<SharedString> = match (&detection, mode) {
             (Detection::Events, _) => Some("Reacts as a game starts or quits.".into()),
             (_, DetectionMode::Polling) => Some(sentence(&lag).into()),
-            (Detection::Fallback(Fallback::SignOutPending), _) => {
-                Some(format!("Sign out of Windows and back in to switch. Until then, {lag}").into())
-            }
             _ => None,
         };
         let mut body = div().flex().flex_col();
@@ -2092,23 +2089,8 @@ impl SettingsView {
                     theme,
                 )));
             }
-            Detection::Fallback(Fallback::NeedsAccess) => {
-                body = body.child(Self::render_access_note(
-                    AccessStep::Narrow,
-                    &grant,
-                    &lag,
-                    theme,
-                    cx,
-                ));
-            }
-            Detection::Fallback(Fallback::NeedsGroup(_)) => {
-                body = body.child(Self::render_access_note(
-                    AccessStep::Group,
-                    &grant,
-                    &lag,
-                    theme,
-                    cx,
-                ));
+            Detection::Fallback(Fallback::NeedsAccess { granted }) => {
+                body = body.child(Self::render_access_note(*granted, &grant, &lag, theme, cx));
             }
             _ => {}
         }
@@ -2165,10 +2147,7 @@ impl SettingsView {
                 );
             }
             GrantStatus::Failed(message)
-                if !matches!(
-                    detection,
-                    Detection::Fallback(Fallback::NeedsAccess | Fallback::NeedsGroup(_))
-                ) =>
+                if !matches!(detection, Detection::Fallback(Fallback::NeedsAccess { .. })) =>
             {
                 rows.push(
                     div()
@@ -2182,30 +2161,25 @@ impl SettingsView {
     }
 
     /// The admin ask, in words: what it is for and what happens without it.
-    /// `step` is the narrow grant first, or the group when Windows refused
-    /// the narrow one.
+    /// `granted`: the step ran before, yet Windows still refuses.
     fn render_access_note(
-        step: AccessStep,
+        granted: bool,
         grant: &GrantStatus,
         lag: &str,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
         let waiting = *grant == GrantStatus::Waiting;
-        let (title, detail, allow) = if step == AccessStep::Group {
+        let (title, detail) = if granted {
             (
-                "Windows refused the narrow grant on this PC.",
-                "Join Windows' Performance Log Users group instead? It takes one more admin step and \
-                 works from your next sign-in. Your other apps can then read Windows performance \
-                 traces too.",
-                "Use the group…",
+                "Windows still refuses event-driven detection.",
+                "Allow it again, or keep polling.",
             )
         } else {
             (
                 "Event-driven detection needs a one-time admin step.",
-                "It lets your account see programs start, and nothing else. It works right away, and \
-                 you can remove it here later.",
-                "Allow…",
+                "It lets your account see programs start and quit. It works right away, and you can \
+                 remove it here later.",
             )
         };
         let outcome = match grant {
@@ -2245,7 +2219,7 @@ impl SettingsView {
                             if waiting {
                                 "Waiting for Windows…"
                             } else {
-                                allow
+                                "Allow…"
                             },
                             Tone::Primary,
                             waiting,
@@ -2253,8 +2227,8 @@ impl SettingsView {
                             cx,
                         )
                         .when(!waiting, |d| {
-                            d.on_click(cx.listener(move |_, _, _, cx| {
-                                Live::get(cx).services.event_access(step);
+                            d.on_click(cx.listener(|_, _, _, cx| {
+                                Live::get(cx).services.event_access(AccessStep::Grant);
                             }))
                         }),
                     )
