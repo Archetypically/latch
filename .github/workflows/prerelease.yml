@@ -1,0 +1,203 @@
+name: Pre-release
+
+# TEMPORARY, for this branch only: never land it on develop. Builds the exe
+# with the version Cargo.toml holds here, runs the smoke test on that exact
+# file, and puts it in a DRAFT release, which only people with write access
+# to the repository see. Nothing here publishes a release or makes a tag.
+on:
+  push:
+    branches: ["wip/prerelease-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prerelease-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: style, test, build
+    runs-on: windows-latest
+    steps:
+      - &checkout
+        name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - &task
+        name: Install Task
+        run: npm install --global --no-fund --no-audit @go-task/cli@3.55.0
+      - name: Install toolchain
+        run: task deps:rust
+      - uses: Swatinem/rust-cache@v2
+      - name: Style
+        run: task style
+      - name: Test
+        run: task test
+      - name: Build release
+        run: task build
+      - name: Check the version
+        shell: pwsh
+        run: |
+          $cargo = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $v = (& target/release/latch.exe --version | Out-String).Trim()
+          if ($v -ne "latch $cargo") { throw "unexpected --version output: $v" }
+          Write-Host $v
+      - name: Package the portable zip
+        shell: pwsh
+        run: ./.github/scripts/portable.ps1 -Exe target/release/latch.exe -Out latch-portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+          path: |
+            target/release/latch.exe
+            latch-portable.zip
+          retention-days: 14
+
+  smoke:
+    name: smoke
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *task
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+      - name: Hash of the file under test
+        shell: pwsh
+        run: (Get-FileHash target/release/latch.exe -Algorithm SHA256).Hash.ToLower()
+      - name: Run Latch
+        run: task smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ github.sha }}
+          path: target/smoke
+          retention-days: 14
+
+  # Installs an earlier beta, then opens this build with a double-click.
+  upgrade:
+    name: upgrade from ${{ matrix.from }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - from: beta.1
+            run: 52345610305
+            sha: c534e1ae7a3e252d19e34d772850a066b7f05f453a84cb63fc3caa860aed879f
+            moved: '$false'
+          - from: beta.2
+            run: 52381820580
+            sha: 1fc833792f56fe28893d87d46515bca8ed86d35fafb04a5e4894f0838922b445
+            moved: '$false'
+          - from: beta.2 in a custom folder
+            run: 52381820580
+            sha: 1fc833792f56fe28893d87d46515bca8ed86d35fafb04a5e4894f0838922b445
+            moved: '$true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-${{ matrix.sha }}
+          path: old
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+          path: new
+      - name: Upgrade
+        shell: pwsh
+        run: ./.github/scripts/upgrade.ps1 -Old old/target/release/latch.exe -New new/target/release/latch.exe -Moved:${{ matrix.moved }}
+      - name: Event access after beta.1
+        if: matrix.from == 'beta.1'
+        shell: powershell
+        run: ./.github/scripts/access.ps1 -Old old/target/release/latch.exe -New new/target/release/latch.exe
+
+  draft:
+    name: draft release
+    needs: [smoke, upgrade]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-${{ github.sha }}
+      - name: Inspect the files
+        shell: pwsh
+        run: |
+          $exe = 'target/release/latch.exe'
+          $h = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          Expand-Archive latch-portable.zip -DestinationPath unzipped
+          $inner = (Get-FileHash unzipped/latch.exe -Algorithm SHA256).Hash.ToLower()
+          if ($inner -ne $h) { throw 'the zip holds a different latch.exe' }
+          if (-not (Test-Path unzipped/latch.portable)) { throw 'the zip lacks the portable marker' }
+          Write-Host "exe  $h"
+          Write-Host "zip  $((Get-FileHash latch-portable.zip -Algorithm SHA256).Hash.ToLower())"
+          Write-Host "signature: $((Get-AuthenticodeSignature $exe).Status)"
+      - name: Scan with Microsoft Defender
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate
+          foreach ($f in 'target/release/latch.exe', 'latch-portable.zip') {
+            & $mp -Scan -ScanType 3 -File (Resolve-Path $f).Path -DisableRemediation
+            Write-Host "scan exit code for ${f}: $LASTEXITCODE"
+          }
+          exit 0
+      - name: Make the draft, then download it and compare
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = ((& target/release/latch.exe --version | Out-String).Trim() -split ' ')[1]
+          if ($version -notmatch '-') { throw "$version does not name a pre-release" }
+          $tag = "v$version"
+          $exe = (Get-FileHash target/release/latch.exe -Algorithm SHA256).Hash.ToLower()
+          $zip = (Get-FileHash latch-portable.zip -Algorithm SHA256).Hash.ToLower()
+          # A name of its own, so nobody mistakes it for an earlier latch.exe in Downloads.
+          $name = "latch-$version.exe"
+          Copy-Item target/release/latch.exe $name
+          $notes = @"
+          Test build of Latch $version, from commit $($env:GITHUB_SHA.Substring(0, 12)).
+
+          Open **$name** and choose **Upgrade**. It replaces an earlier test build and keeps your games and settings.
+
+          - **latch-portable.zip** runs from its own folder and installs nothing.
+
+          Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
+
+          SHA-256:
+
+          ``````
+          $exe  $name
+          $zip  latch-portable.zip
+          ``````
+          "@
+          gh release create $tag $name latch-portable.zip `
+            --draft --prerelease --title "Latch $version (test build)" --notes $notes --target $env:GITHUB_SHA
+          gh release download $tag --dir back
+          if ((Get-FileHash "back/$name" -Algorithm SHA256).Hash.ToLower() -ne $exe) { throw 'the exe differs in the draft' }
+          if ((Get-FileHash back/latch-portable.zip -Algorithm SHA256).Hash.ToLower() -ne $zip) { throw 'the zip differs in the draft' }
+          gh release view $tag --json isDraft,isPrerelease,url,targetCommitish,assets
