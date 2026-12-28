@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{FoundGame, Store, inside, u32_at};
+use super::{FoundGame, Store, inside, note, u32_at};
 
 /// The games on the drive at `root`, such as `D:\`.
 pub fn games(root: &Path) -> Vec<FoundGame> {
@@ -41,8 +41,20 @@ fn game_folders(root: &Path, bytes: &[u8]) -> Vec<PathBuf> {
 
 fn game(folder: &Path) -> Option<FoundGame> {
     let content = folder.join("Content");
-    let text = fs::read_to_string(content.join("MicrosoftGame.config")).ok()?;
-    let xml = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')).ok()?;
+    let config = content.join("MicrosoftGame.config");
+    let unreadable = |e: &dyn std::fmt::Display| {
+        note(format!("Xbox: could not read {}: {e}", config.display()));
+    };
+    // Other folders sit among the games.
+    if !config.is_file() {
+        return None;
+    }
+    let text = fs::read_to_string(&config)
+        .map_err(|e| unreadable(&e))
+        .ok()?;
+    let xml = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| unreadable(&e))
+        .ok()?;
     let named: Vec<PathBuf> = xml
         .descendants()
         .filter(|node| node.has_tag_name("Executable"))

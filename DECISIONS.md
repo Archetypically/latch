@@ -661,6 +661,30 @@ docs now follow that. DESIGN.md "Words" holds the rule.
 - **Quotes keep their speaker's words**, and old interface strings in the
   ledgers keep theirs.
 
+## Epic's new launcher (Monday, December 28th, 2026)
+
+Evan tested 0.1.0-beta.1: "I have Fortnite installed, but no dice".
+
+- **Epic moved its records.** The launcher it rewrote in the fall of 2026 deletes
+  the `Manifests` folder Latch read, and keeps a journal in the account instead,
+  `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl`. Epic documents
+  neither; other launchers' bug reports and Evan's own file show the format.
+  Latch now reads both, so a PC on the old launcher keeps working.
+- **The last line for each install counts.** A line with `deleted` means Epic
+  uninstalled the game. `complete: false` also shows up during an update, so
+  Latch drops such a game only when it has no installed version yet.
+- **Titles come from the launcher's catalog cache.** The journal has none. When
+  the cache lacks a game, its folder names it.
+- **An add-on names another install and starts nothing.** Naming another install
+  alone no longer hides a game: with Unreal Editor for Fortnite there, the old
+  launcher records Fortnite as belonging to the editor. When two installs share a
+  folder, Latch lists the one that starts a game.
+- **Epic starts Fortnite through `FortniteBootstrapper.exe`**, so Latch takes the
+  `-Shipping.exe` beside it. That rule covers any launcher in the same spot.
+- **The log now explains a miss:** why Latch skipped an entry, or which store's
+  records it could not find. Each line shows once per run, since a scan runs
+  every time Add a game opens.
+
 ## Review findings I left alone
 
 An independent Opus reviewer (not the authors) reviewed each area. 31 findings
@@ -693,4 +717,3 @@ Explorer restarts; the settings window and flyout rendering, Mica, fonts,
 focus, keyboard and DPI placement; toasts; self-update swap, restart and
 rollback; autostart; sign-out release. Nobody has seen the website in a
 browser. CI on `windows-latest` makes the first real build.
-

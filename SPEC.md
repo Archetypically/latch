@@ -282,13 +282,14 @@ Most use of Latch happens in the tray, so design it with care.
 Opening Add a game reads what the stores recorded on this PC, in the
 background. Nothing goes online, and Latch reads none of it while it sits in
 the tray. A store without records, or with a file Latch cannot read, adds no
-games and stops nothing else.
+games and stops nothing else. The log says once per run which records Latch
+found missing and why it skipped an entry.
 
 | Store | Install folders | What names the exe |
 | --- | --- | --- |
 | Steam | `libraryfolders.vdf`, `appmanifest_*.acf` | the launch options in `appcache\appinfo.vdf`, or in `appcache\appinfo\` since November 2026 |
 | Battle.net | `Battle.net\Agent\product.db` | a list of its games in `src/core/stores/battle_net.rs` |
-| Epic | `EpicGamesLauncher\Data\Manifests\*.item` | `LaunchExecutable` there |
+| Epic | `com.epicgames.eglv2\installations.jsonl`, or the old launcher's `EpicGamesLauncher\Data\Manifests\*.item` | `launchExecutable` there |
 | GOG | the registry | the play tasks in `goggame-*.info`, or the registry |
 | Xbox | `.GamingRoot` on each fixed drive | `MicrosoftGame.config` |
 
@@ -296,7 +297,8 @@ A store often names a program that only starts the game. Latch then looks, in
 this order, for the exe that keeps running:
 
 1. The game in the settings of Easy Anti-Cheat or BattlEye.
-2. Unreal's `*-Shipping.exe`.
+2. Unreal's `*-Shipping.exe`, also when it sits beside the launcher the store
+   names.
 3. The store's own exe, unless its name says launcher or another exe in the
    folder fits better: a name closer to the title, or a larger file.
 4. The game's folder, five levels deep, without crash handlers, installers,

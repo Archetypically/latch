@@ -17,7 +17,9 @@ pub mod gog;
 pub mod steam;
 pub mod xbox;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use exe::watched;
 
@@ -43,6 +45,24 @@ impl Store {
     }
 }
 
+/// Log `line`, once until Latch quits: a scan runs every time Add a game
+/// opens, and mostly finds the same.
+pub fn note(line: String) {
+    static SAID: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    let said = said.get_or_insert_default();
+    if !said.contains(&line) {
+        log::info!("{line}");
+        said.insert(line);
+    }
+}
+
+/// Log why something a store installed does not show up in the search.
+fn skip(store: Store, name: &str, why: &str) {
+    let name = if name.is_empty() { "an entry" } else { name };
+    note(format!("{}: skipped {name}: {why}", store.label()));
+}
+
 /// An installed game.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundGame {
@@ -63,7 +83,20 @@ impl FoundGame {
         let name = clean_name(name);
         let folder = tidy(folder);
         let (exes, sure) = exe::resolve(&folder, &name, named);
-        (!name.is_empty() && !exes.is_empty()).then_some(Self {
+        let why = if name.is_empty() {
+            Some("its record has no name")
+        } else if !exes.is_empty() {
+            None
+        } else if folder.is_dir() {
+            Some("found no exe a game could run as")
+        } else {
+            Some("could not find its folder")
+        };
+        if let Some(why) = why {
+            skip(store, &name, &format!("{why} ({})", folder.display()));
+            return None;
+        }
+        Some(Self {
             name,
             store,
             folder,

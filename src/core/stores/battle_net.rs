@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use super::exe::find_named;
-use super::{FoundGame, Store, inside};
+use super::{FoundGame, Store, inside, skip};
 
 /// A Battle.net product Latch knows.
 struct Known {
@@ -118,7 +118,18 @@ fn products(bytes: &[u8]) -> Vec<Product> {
                 .is_none_or(|base| base.flag(1) || base.flag(2));
             let own = ["agent", "bna", "battle.net"].contains(&code.to_ascii_lowercase().as_str());
             let folder = PathBuf::from(folder);
-            (ready && !own && folder.is_absolute()).then_some(Product { code, folder })
+            if own {
+                return None;
+            }
+            let why = if !ready {
+                "Battle.net still installs it"
+            } else if !folder.is_absolute() {
+                "its record has no full folder path"
+            } else {
+                return Some(Product { code, folder });
+            };
+            skip(Store::BattleNet, &code, why);
+            None
         })
         .collect()
 }
