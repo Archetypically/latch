@@ -19,17 +19,15 @@ function State($t) { "--- $t"; AsUser whoami; AsUser trace $K @others }
 '=== defaults'
 & $d\probe.exe list
 & $d\probe.exe query $D0 default; & $d\probe.exe query $K kernel-process; & $d\probe.exe query $S session; & $d\probe.exe query $others[1] kernel-file
-State 'A: standard user, nothing granted'
-Add-LocalGroupMember -SID S-1-5-32-559 -Member latchprobe
-State 'B: in Performance Log Users only'
 & $d\probe.exe grant $K $sid 80
-& $d\probe.exe query $K kernel-process
-State 'C: group + enable right on Kernel-Process'
-& $d\probe.exe remove $K; & $d\probe.exe query $K 'kernel-process after EventAccessRemove'
-State 'C2: group, provider entry removed'
-Remove-LocalGroupMember -SID S-1-5-32-559 -Member latchprobe
-& $d\probe.exe grant $S $sid 421; & $d\probe.exe grant $K $sid 80
-& $d\probe.exe query $S session; & $d\probe.exe query $K kernel-process
-State 'D: narrow grant only'
-& $d\probe.exe remove $S; & $d\probe.exe query $S session
+function Clean { & $d\probe.exe remove $S; & $d\probe.exe deluser $D0 $sid }
+& $d\probe.exe grant $S $sid 120fff
+State 'E1: provider enable + every right on the session GUID'
+Clean
+foreach ($m in '20','21','420','421','1') { & $d\probe.exe grant $D0 $sid $m; State "E2: provider enable + default GUID right 0x$m"; & $d\probe.exe deluser $D0 $sid }
+& $d\probe.exe grant $D0 $sid 20; & $d\probe.exe grant $S $sid 421
+State 'E3: provider + default 0x20 + session 0x421'
+Clean
+& $d\probe.exe query $D0 'default at the end'
+& $d\probe.exe remove $K
 Remove-LocalUser latchprobe

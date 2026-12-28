@@ -48,6 +48,11 @@ static class Probe {
     } else if (a[0] == "query") Query(new Guid(a[1]), a[2]);
     else if (a[0] == "grant") { var g = new Guid(a[1]); var sid = new SecurityIdentifier(a[2]); var b = new byte[sid.BinaryLength]; sid.GetBinaryForm(b, 0);
       Console.WriteLine("  grant " + a[1] + " " + a[3] + ": " + EventAccessControl(ref g, 2, b, Convert.ToUInt32(a[3], 16), true)); }
+    else if (a[0] == "deluser") { var g = new Guid(a[1]); using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\WMI\Security")) {
+        var sd = new RawSecurityDescriptor((byte[])k.GetValue(g.ToString()), 0); var u = new SecurityIdentifier(a[2]); int st = -1;
+        for (int i = 0; i < sd.DiscretionaryAcl.Count; i++) { var ace = (CommonAce)sd.DiscretionaryAcl[i]; var b = new byte[ace.SecurityIdentifier.BinaryLength]; ace.SecurityIdentifier.GetBinaryForm(b, 0);
+          if (ace.SecurityIdentifier == u) continue; st = EventAccessControl(ref g, i == 0 ? 0u : 2u, b, (uint)ace.AccessMask, true); }
+        Console.WriteLine("  deluser " + a[1] + ": " + st); } }
     else if (a[0] == "remove") { var g = new Guid(a[1]); Console.WriteLine("  remove " + a[1] + ": " + EventAccessRemove(ref g)); }
     else if (a[0] == "list") using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\WMI\Security")) {
       int n = 0, without = 0; foreach (var name in k.GetValueNames()) { var v = k.GetValue(name) as byte[]; if (v == null) continue; n++; try { if (!Sddl(v).Contains("LU")) without++; } catch {} }
