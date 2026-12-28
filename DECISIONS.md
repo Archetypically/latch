@@ -287,25 +287,18 @@ Your call: ETW start events plus a `SYNCHRONIZE` exit wait, a one-time admin
 ask, polling when you decline it or it fails, a settings toggle, no hybrid.
 SPEC.md "Game detection" holds the full design. The calls I made inside that:
 
-- **Access: the narrow grant first, the group as fallback** (your pick,
-  Saturday, December 19th). The narrow grant gives your SID rights on Latch's
-  session GUID and the Kernel-Process provider through `EventAccessControl`;
-  it works at once. The documented rights map (create and consume on the
-  session GUID, enable on the provider GUID) calls that enough, but I could
-  not confirm StartTrace checks nothing else. If Windows still refuses,
-  Settings names the refused call and offers Performance Log Users (works from
-  the next sign-in, broader).
+- **Access: one narrow grant** (your pick, Saturday, December 19th). It gives
+  your SID rights on Latch's session GUID and the Kernel-Process provider
+  through `EventAccessControl`, and works at once. I first added Performance
+  Log Users as a fallback; Monday, December 28th took it out, see "Event
+  access for a normal account" below.
 - **Guarding Windows' defaults.** The docs don't say whether adding a rule to
   a GUID with no explicit entry keeps Windows' default rules or replaces them.
   The elevated step checks: every earlier rule must remain afterward, or it
   rolls back and reports failure. So at worst the grant fails; it never locks
   Administrators out of Kernel-Process.
-- **Remove.** Settings > General > Event access > Remove… takes out the
-  session entry, only your rules on the provider, and the group membership,
-  then switches to polling. If the provider had no explicit entry before,
-  Remove leaves an explicit copy of the defaults rather than deleting it:
-  something else may have added rules since. If you disagree: Remove could
-  delete the provider entry when its rules equal the defaults.
+- **Remove.** Settings > General > Event access > Remove… takes out only what
+  Latch's grant added, then switches to polling.
 - **The ask opens Settings at General once ever**, not a separate dialog
   window, and records `EventAccessAsked` in `HKCU\Software\Latch`. Cancelling
   the UAC prompt keeps `detection = "events"` (Latch polls, and offers the
@@ -343,16 +336,9 @@ SPEC.md "Game detection" holds the full design. The calls I made inside that:
 
 ### What I could not verify for this change
 
-Only a run on your PC can confirm: that the narrow grant alone lets an
-unelevated Latch start the session, enable Kernel-Process and consume it (if
-not, the log names the refused call); that the elevated step keeps Windows'
-default rules (or rolls back); that Remove finds the object name for
-`SetNamedSecurityInfoW` (undocumented; Remove reports partial if not); that
-the group fallback works for an unelevated member and the next-sign-in switch
-happens; that the UAC flow works; that events arrive within about 100 ms; that
-`TdhGetProperty` reads `ProcessID`, `CreateTime` and `ImageName`; that
-Overwatch (and any anti-cheat game) allows a `SYNCHRONIZE` handle; and that
-`ProcessTrace` returns when Latch stops the session at quit. What I checked:
+Only a run on your PC can confirm: that the UAC prompt works; and that
+Overwatch (and any anti-cheat game) allows a `SYNCHRONIZE` handle.
+What I checked:
 `cargo clippy -D warnings` on the Windows target and the Linux core, rustfmt,
 the site lint, and two runs of `task up`, on Linux.
 
@@ -675,3 +661,28 @@ focus, keyboard and DPI placement; toasts; self-update swap, restart and
 rollback; autostart; sign-out release. Nobody has seen the website in a
 browser. CI on `windows-latest` makes the first real build.
 
+## Event access for a normal account (Monday, December 28th, 2026)
+
+Your PC showed "Windows refused EnableTraceEx2 although your account belongs
+to Performance Log Users." CI had missed it, because the smoke job runs as an
+administrator. I ran Latch from normal accounts on throwaway Windows Server
+2022, Windows Server 2025 and Windows 11 25H2 machines instead.
+
+- **Cause one: the group never helps.** Windows gives Kernel-Process its own
+  rules, and they leave Performance Log Users out. Latch took membership as
+  enough, so it showed an error instead of **Allow…**. Something other than
+  Latch put your account in that group: your log shows no admin step.
+- **Cause two: the grant lacked a right.** With the December 19th rights,
+  `StartTrace` failed for an account outside the group. It also checks
+  `TRACELOG_GUID_ENABLE` on the session's GUID, which Microsoft's page
+  documents for providers only. I tried the rights one by one: these four work,
+  and leaving out any of the first three (create, enable, query) breaks a
+  call Latch makes.
+- **I took the group fallback out.** It cannot enable Kernel-Process, it let
+  every app of yours read Windows traces, and the grant now works without it.
+  Latch no longer reads or changes the group, so Remove cannot take you out
+  of a group that another app put you in.
+- **Remove shows only after Latch's own grant** (`EventAccessGranted` in
+  `HKCU\Software\Latch`), and leaves other accounts' rules alone. One limit: if
+  another app gave your account the very same Kernel-Process rule, Latch
+  cannot tell them apart and removes it.
