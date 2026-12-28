@@ -20,6 +20,10 @@ function State($t) { "--- $t"; AsUser whoami; AsUser trace $K @others }
 & $d\probe.exe list
 & $d\probe.exe query $D0 default; & $d\probe.exe query $K kernel-process; & $d\probe.exe query $S session; & $d\probe.exe query $others[1] kernel-file
 & $d\probe.exe grant $K $sid 80
-foreach ($m in 'ee5','ea5','6a5','ca5','e25','ea1','aa5','ea4','e85','4a1','6a1','c21','ca1','621','a0','4a0') { & $d\probe.exe grant $S $sid $m; AsUser trace $K; & $d\probe.exe remove $S }
+foreach ($m in '4a1','a0','80','20') { & $d\probe.exe grant $S $sid $m; AsUser trace $K; & $d\probe.exe remove $S }
+& $d\probe.exe grant $S $sid 4a1; & $d\probe.exe grant $S $sid 421
+'--- what the standard user can read'
+AsUser query $S session; AsUser query $K kernel-process
+& $d\probe.exe remove $S
 & $d\probe.exe remove $K
 Remove-LocalUser latchprobe
