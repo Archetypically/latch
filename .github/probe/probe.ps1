@@ -20,14 +20,6 @@ function State($t) { "--- $t"; AsUser whoami; AsUser trace $K @others }
 & $d\probe.exe list
 & $d\probe.exe query $D0 default; & $d\probe.exe query $K kernel-process; & $d\probe.exe query $S session; & $d\probe.exe query $others[1] kernel-file
 & $d\probe.exe grant $K $sid 80
-function Clean { & $d\probe.exe remove $S; & $d\probe.exe deluser $D0 $sid }
-& $d\probe.exe grant $S $sid 120fff
-State 'E1: provider enable + every right on the session GUID'
-Clean
-foreach ($m in '20','21','420','421','1') { & $d\probe.exe grant $D0 $sid $m; State "E2: provider enable + default GUID right 0x$m"; & $d\probe.exe deluser $D0 $sid }
-& $d\probe.exe grant $D0 $sid 20; & $d\probe.exe grant $S $sid 421
-State 'E3: provider + default 0x20 + session 0x421'
-Clean
-& $d\probe.exe query $D0 'default at the end'
+foreach ($m in '421','423','425','429','431','461','621','c21','1421','20421','100421','60','20','40','461','661','fff','bdf','fbf') { & $d\probe.exe grant $S $sid $m; AsUser trace $K; & $d\probe.exe remove $S }
 & $d\probe.exe remove $K
 Remove-LocalUser latchprobe
