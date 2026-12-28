@@ -30,6 +30,7 @@ function Shot($name) { $h=[D]::Find($latch.Id); if ($h -eq [IntPtr]::Zero) { "  
 function Press($text) { $h=[D]::Find($latch.Id); [D]::Raise($h); Start-Sleep -Milliseconds 500; $root=[Windows.Automation.AutomationElement]::FromHandle($h)
   $all=@($root.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition)); if ($all.Count -lt 3) { Start-Sleep 2; $all=@($root.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition)) }; $hit=$all | Where-Object { $_.Current.Name -like "$text*" } | Select-Object -Last 1
   if (-not $hit) { "  no element named $text among $($all.Count): " + (($all | ForEach-Object { $_.Current.Name }) -join ' | '); return $false }
+  $inv=$null; if ([int]$os.CurrentBuild -ge 26200 -and $hit.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$inv)) { $inv.Invoke(); return "  invoked '$($hit.Current.Name)'" }
   $r=$hit.Current.BoundingRectangle; [D]::Click([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)); "  pressed '$($hit.Current.Name)'" }
 function Wait-Log($p,$text,$at) { $ms=[D]::Wait((Log $p),$at,$text,0,15000); "  log '$text': $(if ($ms -ge 0) {'yes'} else {'FAIL, not seen'})" }
 
