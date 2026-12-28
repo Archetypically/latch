@@ -28,7 +28,7 @@ serde_json = "1.0.157"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 thiserror = "2.0.21"
 toml = "0.8.23"
-toml_edit = "0.22.27"
+toml_edit = "0.25.22"
 
 # Windows-only: the tray, the gpui windows, and the hardware dimensions.
 [target.'cfg(windows)'.dependencies]
