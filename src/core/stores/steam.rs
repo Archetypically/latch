@@ -14,7 +14,7 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use super::{FoundGame, Store, inside, u32_at};
+use super::{FoundGame, Store, inside, note, skip, u32_at};
 
 /// The games in every library of the Steam at `root`.
 pub fn games(root: &Path) -> Vec<FoundGame> {
@@ -39,6 +39,11 @@ pub fn games(root: &Path) -> Vec<FoundGame> {
                 None => !tool_by_name(&app.name),
             };
             if !game {
+                let why = match info {
+                    Some(_) => "Steam does not call it a game",
+                    None => "its name says tool",
+                };
+                skip(Store::Steam, &app.name, why);
                 return None;
             }
             let named: Vec<PathBuf> = info
@@ -115,13 +120,20 @@ fn installed(library: &Path) -> Vec<App> {
             name.starts_with("appmanifest_") && name.ends_with(".acf")
         })
         .filter_map(|entry| {
-            let manifest = parse_text(&fs::read_to_string(entry.path()).ok()?)?;
-            let state = manifest.get("AppState")?;
+            let manifest = fs::read_to_string(entry.path())
+                .ok()
+                .and_then(|text| parse_text(&text));
+            let Some(state) = manifest.as_ref().and_then(|m| m.get("AppState")) else {
+                note(format!("Steam: could not read {}", entry.path().display()));
+                return None;
+            };
             let text = |key| state.get(key).and_then(Value::text);
             // Bit 4 says installed; an update sets others beside it. Without
             // it Steam is still fetching the game for the first time.
             let flags: u32 = text("StateFlags").and_then(|f| f.parse().ok()).unwrap_or(4);
             if flags & 4 == 0 {
+                let name = text("name").unwrap_or_default();
+                skip(Store::Steam, name, "Steam still installs it");
                 return None;
             }
             let folder = inside(&apps.join("common"), text("installdir")?)?;

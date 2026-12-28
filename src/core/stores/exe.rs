@@ -153,6 +153,11 @@ pub fn watched(exe: &Path, game: &str) -> bool {
     kind(exe, game) == Kind::Game
 }
 
+/// Whether this exe's name says installer, editor, anti-cheat and the like.
+pub(super) fn is_tool(exe: &Path, game: &str) -> bool {
+    kind(exe, game) == Kind::Other
+}
+
 fn is_exe(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
@@ -248,11 +253,13 @@ pub fn resolve(folder: &Path, name: &str, named: &[PathBuf]) -> (Vec<PathBuf>, b
 /// What starting `exe` leaves running: itself, nothing Latch can name if it
 /// is a launcher, or for the small exe at the top of an Unreal game,
 /// `Name\Binaries\Win64\Name-Win64-Shipping.exe`. A few games keep that one
-/// in `Engine`, and some stores have a platform folder of their own.
+/// in `Engine`, and some stores have a platform folder of their own. Fortnite's
+/// launcher sits right beside the game.
 fn starts(exe: &Path, name: &str) -> Vec<PathBuf> {
     if is_shipping(exe) {
         return vec![exe.to_owned()];
     }
+    let launcher = !watched(exe, name);
     let folders = |dir: PathBuf| {
         fs::read_dir(dir)
             .into_iter()
@@ -265,11 +272,12 @@ fn starts(exe: &Path, name: &str) -> Vec<PathBuf> {
         .into_iter()
         .flat_map(|top| folders(top.to_owned()))
         .flat_map(|project| folders(project.join("Binaries")))
+        .chain(exe.parent().filter(|_| launcher).map(Path::to_owned))
         .filter_map(|platform| fs::read_dir(platform).ok())
         .flat_map(|dir| dir.flatten().map(|entry| entry.path()))
         .filter(|path| is_shipping(path))
         .collect();
-    if shipping.is_empty() && watched(exe, name) {
+    if shipping.is_empty() && !launcher {
         shipping.push(exe.to_owned());
     }
     shipping

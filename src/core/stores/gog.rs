@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{FoundGame, Store, inside};
+use super::{FoundGame, Store, inside, skip};
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -28,6 +28,7 @@ struct PlayTask {
 /// key names.
 pub fn game(id: &str, name: &str, folder: &Path, exe: Option<&Path>) -> Option<FoundGame> {
     if !folder.is_absolute() {
+        skip(Store::Gog, name, "its record has no full folder path");
         return None;
     }
     let info: Info = fs::read_to_string(folder.join(format!("goggame-{id}.info")))
