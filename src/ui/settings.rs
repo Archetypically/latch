@@ -423,6 +423,7 @@ impl SettingsView {
         let picker_input = cx.new(|cx| {
             TextInput::new("Search", "Search", false, window, cx)
                 .with_dropdown(glyph::SEARCH, dropdown)
+                .without_tab_stop()
         });
         let sonar_input =
             cx.new(|cx| TextInput::new("Sonar Game preset", "Don't change", false, window, cx));
@@ -539,8 +540,9 @@ impl SettingsView {
                 }
             });
         }));
-        let focus = picker_input.focus_handle(cx);
-        subscriptions.push(cx.on_blur(&focus.clone(), window, move |_, window, cx| {
+        let picker_focus = picker_input.focus_handle(cx);
+        let focus = picker_focus.clone();
+        subscriptions.push(cx.on_blur(&picker_focus, window, move |_, window, cx| {
             let focus = focus.clone();
             cx.defer_in(window, move |this, window, cx| {
                 if !focus.is_focused(window) {
@@ -593,7 +595,7 @@ impl SettingsView {
         };
         this.sync_inputs(window, cx);
         this.load_displays(cx);
-        this.load_presets(cx);
+        this.load_presets(window, cx);
         if this.page == Page::Add {
             this.scan_games(cx);
             window.focus(&this.search_focus(cx), cx);
@@ -621,22 +623,24 @@ impl SettingsView {
                         Load::Failed(sentence(&e))
                     }
                 };
-                this.aim_picker();
+                if this.picker == Some(Picker::Monitor) {
+                    this.aim_picker();
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn load_presets(&mut self, cx: &mut Context<Self>) {
+    fn load_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.presets = Load::Loading;
         let services = Live::get(cx).services.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { services.sonar_presets() })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.presets = match result {
                     Ok(list) => Load::Ready(list),
                     Err(e) => {
@@ -644,7 +648,15 @@ impl SettingsView {
                         Load::Failed(sentence(&e))
                     }
                 };
-                this.aim_picker();
+                if let Some(picker @ (Picker::Sonar | Picker::DesktopSonar)) = this.picker {
+                    if matches!(this.presets, Load::Failed(_)) {
+                        // A text field takes the dropdown's place.
+                        this.picker = None;
+                        window.focus(&this.preset_input(picker).focus_handle(cx), cx);
+                    } else {
+                        this.aim_picker();
+                    }
+                }
                 cx.notify();
             });
         })
@@ -1555,7 +1567,7 @@ impl SettingsView {
         match picker {
             Picker::Monitor if matches!(self.displays, Load::Failed(_)) => self.load_displays(cx),
             Picker::Sonar | Picker::DesktopSonar if matches!(self.presets, Load::Failed(_)) => {
-                self.load_presets(cx);
+                self.load_presets(window, cx);
             }
             _ => {}
         }
@@ -1872,6 +1884,13 @@ impl SettingsView {
             .map(|p| div().pt(px(12.)).child(p))
     }
 
+    const fn preset_input(&self, picker: Picker) -> &Entity<TextInput> {
+        match picker {
+            Picker::DesktopSonar => &self.desktop_sonar_input,
+            _ => &self.sonar_input,
+        }
+    }
+
     /// A preset field: a dropdown while GG answers, a text field when it
     /// doesn't, so a name can still be typed.
     fn preset_control(
@@ -1881,10 +1900,7 @@ impl SettingsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let input = match picker {
-            Picker::DesktopSonar => &self.desktop_sonar_input,
-            _ => &self.sonar_input,
-        };
+        let input = self.preset_input(picker);
         match &self.presets {
             Load::Failed(error) => self.stack(
                 field,

@@ -573,8 +573,8 @@ pub fn picker_trigger(
     let base = div()
         .id(id)
         .aria_label(label.into())
-        .role(gpui::Role::ComboBox)
-        .aria_expanded(open)
+        // Open, the search field on top of it speaks for the dropdown.
+        .when(!open, |d| d.role(gpui::Role::ComboBox).aria_expanded(false))
         .flex()
         .items_center()
         .justify_between()

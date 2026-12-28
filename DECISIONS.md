@@ -621,6 +621,25 @@ built stand-ins from their documented formats), whether anti-cheat lets Latch
 read a game's icon, and how long the search takes on your drives. The log says:
 "found installed games in 85 ms: Steam 12, Battle.net 2, ...".
 
+## Search in every dropdown (Monday, December 28th, 2026)
+
+You asked for fuzzy search in all dropdowns, and for a dropdown's scrolling to
+leave the page alone.
+
+- **Every dropdown means the short ones too.** Monitor often lists two or three
+  displays, and works the same way as the presets.
+- **One matcher for all lists**, Add a game included. Left-out letters
+  (`ftstps`) and a slip or two (`ovrewatch`) still match, below every better
+  match. The first letter has to match, or too much fits.
+- **On Add a game, a loose match gets no highlight.** `tft` loosely fits Grand
+  Theft Auto V, and Enter would have added it. Press Down first, or click. If
+  you disagree: `sure` in `src/ui/settings/add.rs`.
+- **Space types a space now.** It used to pick the highlighted row; Enter still
+  does.
+- **Files and links open from a thread of their own.** Windows handles the
+  window's messages while it looks for an app, which reached gpui in the middle
+  of a click and filled the log with "RefCell already borrowed".
+
 ## Text in E-Prime and the active voice (Friday, December 25th, 2026)
 
 Evan asked: "All text should be unslopped and use E-Prime english", then
