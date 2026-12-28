@@ -5,6 +5,7 @@
 //! Focus is a 1 px ring in secondary text (DESIGN.md), drawn on a border
 //! that is transparent until the control has keyboard focus.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -12,8 +13,8 @@ use std::time::Instant;
 use gpui::{
     AnimationExt as _, AnimationPhase, AnyElement, App, Bounds, DispatchPhase, Div, ElementId,
     FocusHandle, FontWeight, Global, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    SharedString, SpringAnimation, SpringPlayback, Stateful, UniformList, Window, div, prelude::*,
-    px, uniform_list,
+    SharedString, SpringAnimation, SpringPlayback, Stateful, UniformList, Window, canvas, div,
+    fill, prelude::*, px, uniform_list,
 };
 
 use super::motion::{Look, MotionExt as _, Sign, feel, swap_icon};
@@ -102,6 +103,8 @@ pub fn busy_button(
 ) -> Stateful<Div> {
     let sign = if busy { Sign::Busy } else { Sign::Glyph(glyph) };
     with_icon(id, swap_icon("icon", sign), label, tone, busy, theme)
+        // Its label says what is going on, so it stays easy to read.
+        .when(busy, |d| d.text_color(theme.text_secondary))
 }
 
 fn with_icon(
@@ -221,12 +224,6 @@ const KNOB_SWELL: f32 = 2.;
 /// Pointer travel, in px, below which a press and release is a tap.
 const TAP_SLOP: f32 = 3.;
 
-/// The switch under the pointer.
-#[derive(Default)]
-struct HoveredSwitch(Option<ElementId>);
-
-impl Global for HoveredSwitch {}
-
 /// Called with the switch's new value.
 pub type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -293,13 +290,8 @@ pub fn switch(
     let press = SpringAnimation::new(motion::SWITCH)
         .to(held.is_some())
         .with_epsilon(motion::SWITCH_EPSILON);
-    let hovered = !disabled
-        && cx
-            .try_global::<HoveredSwitch>()
-            .is_some_and(|hovered| hovered.0.as_ref() == Some(&id));
-    let swell = SpringAnimation::new(motion::SWITCH)
-        .to(hovered)
-        .with_epsilon(motion::SWITCH_EPSILON);
+    let hover = Rc::new(Cell::new(0.));
+    let swell = hover.clone();
     let toggle = div()
         .flex()
         .items_center()
@@ -311,14 +303,17 @@ pub fn switch(
         .with_spring("switch-knob", spring, move |track, phase| {
             let at = phase.clamp(0.0..=1.0);
             // The knob fills a slot that slides and stretches, and spills out
-            // of it on every side as it swells.
-            let knob = div()
-                .absolute()
-                .rounded_full()
-                .bg(at.interpolate(knob_off, knob_on))
-                .with_spring("switch-swell", swell, move |knob, swelled| {
-                    knob.inset(px(-KNOB_SWELL / 2. * swelled.clamp(0.0..=1.0).0))
-                });
+            // of it on every side as it swells under the pointer.
+            let (ink, swell) = (at.interpolate(knob_off, knob_on), swell.clone());
+            let knob = canvas(
+                |_, _, _| (),
+                move |slot, (), window, _| {
+                    let knob = slot.inset(px(-KNOB_SWELL / 2. * swell.get()));
+                    window.paint_quad(fill(knob, ink).corner_radii(knob.size.height / 2.));
+                },
+            )
+            .absolute()
+            .inset_0();
             let knob = div().relative().h(px(KNOB)).child(knob).with_spring(
                 "switch-press",
                 press,
@@ -352,12 +347,15 @@ pub fn switch(
         .border_color(gpui::transparent_black())
         // The halo behind the track, under the pointer and pressed.
         .when(!disabled, |d| {
-            d.child(feel(Look::fill(
-                gpui::transparent_black(),
-                theme.hover,
-                theme.pressed,
-                px(99.),
-            )))
+            d.child(
+                feel(Look::fill(
+                    gpui::transparent_black(),
+                    theme.hover,
+                    theme.pressed,
+                    px(99.),
+                ))
+                .tell(hover),
+            )
         })
         .child(toggle);
     if disabled {
@@ -366,21 +364,11 @@ pub fn switch(
     let focus = theme.focus;
     let press_id = id.clone();
     let click_id = id.clone();
-    let hover_id = id.clone();
     let click_toggle = on_toggle.clone();
     wrapper
         .tab_index(0)
         .cursor_pointer()
         .focus_visible(move |s| s.border_color(focus))
-        .on_hover(move |hovered, window, cx| {
-            let last = &mut cx.default_global::<HoveredSwitch>().0;
-            if *hovered {
-                *last = Some(hover_id.clone());
-            } else if last.as_ref() == Some(&hover_id) {
-                *last = None;
-            }
-            window.refresh();
-        })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             let start = if on { 1. } else { 0. };
             cx.set_global(HeldSwitch(Some(SwitchDrag {
@@ -567,18 +555,23 @@ pub fn segmented(
             } else {
                 SpringPlayback::Completed
             });
+        let option = *option;
         let label = div()
-            .child(*option)
+            .child(option)
             .with_spring(("ink", index), ink, move |label, on| {
-                label.text_color(if disabled {
-                    theme.text_disabled
+                let ink = on.interpolate_clamped(theme.text_secondary, theme.text);
+                if disabled {
+                    label.text_color(theme.text_disabled)
                 } else {
-                    on.interpolate_clamped(theme.text_secondary, theme.text)
-                })
+                    label
+                        .text_color(ink)
+                        .group_hover(option, |s| s.text_color(theme.text))
+                }
             });
         let segment = div()
             .id((id, index))
-            .aria_label(*option)
+            .group(option)
+            .aria_label(option)
             .role(gpui::Role::RadioButton)
             .aria_selected(is_selected)
             .flex()
@@ -717,15 +710,7 @@ pub fn picker_trigger(
                 } else {
                     theme.text_secondary
                 })
-                .child(glyph::CHEVRON_DOWN)
-                // Open, the chevron leans the way the list went.
-                .with_spring(
-                    "chevron",
-                    SpringAnimation::new(motion::SWITCH)
-                        .to(open)
-                        .with_epsilon(motion::SWITCH_EPSILON),
-                    |chevron, open| chevron.relative().top(px(2. * open.0)),
-                ),
+                .child(glyph::CHEVRON_DOWN),
         );
     if disabled {
         return base;

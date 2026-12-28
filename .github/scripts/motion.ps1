@@ -9,6 +9,28 @@ $source = Get-Content -Raw "$PSScriptRoot/smoke.ps1"
 $code = [regex]::Match($source, "(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@").Groups[1].Value
 Add-Type -TypeDefinition ($code + @'
 
+public static class Dpi {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Mode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; public ushort Spec, Driver, Size, Extra; public uint Fields;
+        public int X, Y; public uint Orientation, Fixed; public short Color, Duplex, YRes, TT, Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form; public ushort LogPixels; public uint Bits, Width, Height, Flags, Freq, a, b, c, d, e, f, g, h; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string dev, int n, ref Mode m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref Mode m, uint flags);
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint np, byte[] paths, ref uint nm, byte[] modes, IntPtr topo);
+    [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(byte[] packet);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(byte[] packet);
+    public static string Resolution(uint w, uint h) {
+        var m = new Mode(); m.Size = (ushort)Marshal.SizeOf(typeof(Mode)); EnumDisplaySettings(null, -1, ref m);
+        string was = m.Width + "x" + m.Height; m.Width = w; m.Height = h; m.Fields = 0x180000; return was + " -> " + ChangeDisplaySettings(ref m, 0); }
+    public static string Scale(int rel) {
+        uint np, nm; GetDisplayConfigBufferSizes(2, out np, out nm); var p = new byte[72 * np]; var mo = new byte[64 * nm];
+        int q = QueryDisplayConfig(2, ref np, p, ref nm, mo, IntPtr.Zero);
+        var get = new byte[32]; BitConverter.GetBytes(-3).CopyTo(get, 0); BitConverter.GetBytes(32).CopyTo(get, 4); Array.Copy(p, 0, get, 8, 12);
+        int g = DisplayConfigGetDeviceInfo(get);
+        var set = new byte[24]; BitConverter.GetBytes(-4).CopyTo(set, 0); BitConverter.GetBytes(24).CopyTo(set, 4); Array.Copy(p, 0, set, 8, 12); BitConverter.GetBytes(rel).CopyTo(set, 20);
+        return "query " + q + " get " + g + " min " + BitConverter.ToInt32(get, 20) + " cur " + BitConverter.ToInt32(get, 24) + " max " + BitConverter.ToInt32(get, 28) + " set " + DisplayConfigSetDeviceInfo(set); }
+}
 public static class Mouse {
     [StructLayout(LayoutKind.Sequential)] struct P { public int X, Y; }
     [DllImport("user32.dll")] static extern bool GetCursorPos(out P p);
@@ -277,7 +299,8 @@ if ($Part -eq 'still') {
     CloseWin
     $i = Tray; $x = [int](($i.Left + $i.Right) / 2); $y = [int](($i.Top + $i.Bottom) / 2)
     [Desk]::Click($x, $y); $script:h = Win; Cpu 'flyout open'; WinShot 'dark-flyout'; [Desk]::Close($h); Start-Sleep 1
-    Theme 1; Start-Sleep 4; [Desk]::Click($x, $y); $script:h = Win; Start-Sleep 1; [Mouse]::Glide(1, 1, 1); Start-Sleep 1; WinShot 'light-flyout'; [Desk]::Close($h); Start-Sleep 1
+    Theme 1; Start-Sleep 4; $i = Tray; $x = [int](($i.Left + $i.Right) / 2); $y = [int](($i.Top + $i.Bottom) / 2)
+    try { [Desk]::Click($x, $y); $script:h = Win 6 } catch { [Desk]::Click($x, $y); $script:h = Win }; Start-Sleep 1; [Mouse]::Glide(1, 1, 1); Start-Sleep 1; WinShot 'light-flyout'; [Desk]::Close($h); Start-Sleep 1
     Settings; Click 110 (GameY 1); To 110 (GameY 2); Start-Sleep 1; WinShot 'light-hover'; Click 110 $add; Start-Sleep 1; WinShot 'light-add'
     Theme 0; CloseWin; Write-Host "animations off: $([Mouse]::Animations($false))"
     Scene 'reduced' {
@@ -286,7 +309,27 @@ if ($Part -eq 'still') {
         To 110 (GameY 0); [Mouse]::Down(); Rest 100; To 114 ((GameY 2) + 6) 400; Rest 300; [Mouse]::Up(); Rest 700
     }
     CloseWin
+    Scene 'odd' {
+        [void] [Mouse]::Animations($true); Settings; RecWin 'odd'; Rest 200
+        # Let go outside the window; the game lands where the rows show it.
+        To 110 (GameY 0); [Mouse]::Down(); Rest 100; To 112 (GameY 1) 200; To -20 ((GameY 1) + 6) 200; Rest 300; [Mouse]::Up(); Rest 700
+        To 110 (GameY 2); Rest 500; WinShot 'odd-dropped-outside'; To -60 200; Rest 600; WinShot 'odd-left-window'
+        # Broken on disk, then mended.
+        Set-Content $cfg "[general]`ntoasts = maybe"; Start-Sleep 2; Click 480 300; WinShot 'odd-broken'
+        Set-Content $cfg $many; Start-Sleep 2; Click 480 300; [Mouse]::Place($h, 80, 60, 700, 470); Rest 700; Click 110 385; WinShot 'odd-many'
+        CloseWin
+    }
+    Scene 'scaled' {
+        Stop-Latch; Write-Host "scale: $([Dpi]::Resolution(1920, 1080)) $([Dpi]::Scale(1))"; Start-Sleep 3
+        Start-Latch $many; Start-Process $app; $script:h = Win; [Mouse]::Place($h, 80, 40, 960, 960); Start-Sleep 2
+        Write-Host "scale is $([Desk]::Scale($h))"; $s = [Desk]::Scale($h)
+        foreach ($n in 0, 7) { Click ([int](110 * $s)) ([int]((GameY $n) * $s)) 800; [Mouse]::Glide(1, 1, 1); Rest 500; WinShot "scaled-game-$n" }
+        Click ([int](110 * $s)) ([int](((GameY 8) + 1 + 57 + 76) * $s)) 800; [Mouse]::Glide(1, 1, 1); Rest 500; WinShot 'scaled-about'
+        CloseWin; Stop-Latch; Write-Host "back: $([Dpi]::Scale(0))"; Start-Sleep 2; Start-Latch $four; [void] [Mouse]::Animations($false)
+        $i = Tray; $script:x = [int](($i.Left + $i.Right) / 2); $script:y = [int](($i.Top + $i.Bottom) / 2)
+    }
     Scene 'reduced-flyout' {
+        $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
         [Mouse]::Glide($x, $y, 1); Rec 'reduced-flyout' ($screen.Right - 420) ($screen.Bottom - 480) 420 480
         Press; $script:h = Win; Rest 900; Cpu 'flyout, animations off'
     }

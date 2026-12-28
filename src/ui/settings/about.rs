@@ -10,8 +10,8 @@ use super::{Field, SettingsView, paths, sentence};
 use crate::core::state::UpdateStatus;
 use crate::ui::Live;
 use crate::ui::controls::{self, Tone};
-use crate::ui::motion::{Arrival, MotionExt as _};
-use crate::ui::theme::{Fonts, Theme, glyph, motion, size as type_size, space};
+use crate::ui::motion::MotionExt as _;
+use crate::ui::theme::{Fonts, Theme, glyph, size as type_size, space};
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const LICENSE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#license");
@@ -75,15 +75,18 @@ impl SettingsView {
                 }),
                 theme,
             ))
-            .when(update_failed, |d| {
-                d.child(
-                    div()
-                        .py(px(8.))
-                        .child(controls::attention(update_text, theme).arrive(
-                            "update-failed",
-                            Arrival::new(motion::MICRO).from(0., -motion::SWAP_RISE),
-                        )),
-                )
+            .child({
+                let error = if update_failed {
+                    update_text
+                } else {
+                    SharedString::default()
+                };
+                div()
+                    .when(update_failed, |d| {
+                        d.py(px(8.))
+                            .child(controls::attention(error.clone(), theme))
+                    })
+                    .swap("update-failed", error)
             })
             .child(controls::row(
                 "Check for updates daily",

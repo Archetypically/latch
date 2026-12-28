@@ -338,7 +338,6 @@ impl FlyoutView {
             .id(status.kind.label())
             .flex()
             .flex_col()
-            .gap(px(2.))
             .py(px(8.))
             .child(
                 div()
@@ -378,12 +377,16 @@ impl FlyoutView {
                             ),
                     ),
             )
-            .when_some(status.error.clone(), |d, error| {
-                d.child(controls::attention(error, theme).arrive(
-                    "error",
-                    Arrival::new(motion::MICRO).from(0., -motion::SWAP_RISE),
-                ))
-            })
+            .child(
+                div()
+                    .children(
+                        status
+                            .error
+                            .clone()
+                            .map(|error| controls::attention(error, theme).pt(px(2.))),
+                    )
+                    .swap("error", status.error.clone().unwrap_or_default()),
+            )
     }
 
     fn action(
@@ -436,7 +439,7 @@ impl FlyoutView {
     fn arrive(&self, content: gpui::Div) -> AnyElement {
         if self.clicked {
             content
-                .arrive("flyout-arrive", Arrival::new(motion::ENTER))
+                .arrive("flyout-arrive", Arrival::new(motion::ENTER).dimmed())
                 .into_any_element()
         } else {
             content.into_any_element()

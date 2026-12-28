@@ -224,6 +224,8 @@ pub mod motion {
     /// How far the flyout's window travels, in logical px: the gap it keeps
     /// from the taskbar, so it starts touching it.
     pub const ENTER_RISE: f32 = 12.;
+    /// How visible a page and the flyout's content are on their first frame.
+    pub const DIM: f32 = 0.4;
     /// A settings page chosen with the pointer.
     pub const PAGE: Duration = ms(160);
     /// How far a page travels, from the side of the rail it sits on.

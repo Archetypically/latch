@@ -22,9 +22,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Corners, DispatchPhase, Edges, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Position,
-    SharedString, SpringAnimation, SpringPlayback, SpringTarget, Style, Styled,
-    TimedTransformation, Transformation, Window, div, prelude::*, px, svg,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Position, SharedString,
+    SpringAnimation, SpringPlayback, SpringTarget, Style, Styled, TimedTransformation,
+    Transformation, Window, div, prelude::*, px, svg,
 };
 
 use super::controls;
@@ -41,6 +41,13 @@ pub fn glide<T: SpringTarget>(target: T, moves: bool) -> SpringAnimation<T> {
         } else {
             SpringPlayback::Completed
         })
+}
+
+/// Whether what happened at `at` may still move something. An element that
+/// shows again later (a list that scrolls, a page someone comes back to)
+/// does not replay it.
+pub fn fresh(at: Instant) -> bool {
+    at.elapsed() < motion::INTENT
 }
 
 // Hover and press ----------------------------------------------------------
@@ -118,16 +125,29 @@ fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 /// Dragging off a pressed control lifts it again, since letting go there
 /// does nothing.
 pub fn feel(look: Look) -> Feel {
-    Feel { look, over: 1. }
+    Feel {
+        look,
+        over: 1.,
+        tell: None,
+    }
 }
 
 pub struct Feel {
     look: Look,
     /// How far past the control's inside the fill reaches: its border.
     over: f32,
+    tell: Option<Rc<Cell<f32>>>,
 }
 
 impl Feel {
+    /// Write how far the hover is, 0 to 1, on every paint, for a part of the
+    /// control that paints after the fill.
+    #[must_use]
+    pub fn tell(mut self, hover: Rc<Cell<f32>>) -> Self {
+        self.tell = Some(hover);
+        self
+    }
+
     /// For a control with no border to cover.
     #[must_use]
     pub const fn borderless(mut self) -> Self {
@@ -144,8 +164,6 @@ struct FeelState {
     /// it crosses the control's edge.
     hovered: Cell<bool>,
     down: Cell<bool>,
-    /// The pointer left the window.
-    outside: Cell<bool>,
     /// The last frame while something moves.
     at: Cell<Option<Instant>>,
 }
@@ -158,13 +176,8 @@ impl FeelState {
             press: Cell::new(0.),
             hovered: Cell::new(hovered),
             down: Cell::new(false),
-            outside: Cell::new(false),
             at: Cell::new(None),
         }
-    }
-
-    fn hovers(&self, hitbox: &Hitbox, window: &Window, cx: &App) -> bool {
-        !self.outside.get() && !cx.has_active_drag() && hitbox.is_hovered(window)
     }
 
     /// Move both values toward where they belong. True while either still
@@ -195,6 +208,12 @@ impl FeelState {
         self.at.set(moving.then_some(now));
         moving
     }
+}
+
+/// Hit tests keep the pointer's last place when it leaves the window, so ask
+/// the window too. Entering and leaving it draws the window again.
+fn hovers(hitbox: &Hitbox, window: &Window, cx: &App) -> bool {
+    window.is_window_hovered() && !cx.has_active_drag() && hitbox.is_hovered(window)
 }
 
 /// `ease` for colors: slow at both ends, and the same backwards, so a hover
@@ -254,20 +273,20 @@ impl Element for Feel {
     ) {
         let Some(id) = id else { return };
         let state = window.with_element_state(id, |state: Option<Rc<FeelState>>, window| {
-            let state = state.unwrap_or_else(|| {
-                Rc::new(FeelState::new(
-                    !cx.has_active_drag() && hitbox.is_hovered(window),
-                ))
-            });
+            let state =
+                state.unwrap_or_else(|| Rc::new(FeelState::new(hovers(hitbox, window, cx))));
             (state.clone(), state)
         });
-        let hovered = state.hovers(hitbox, window, cx);
+        let hovered = hovers(hitbox, window, cx);
         state.hovered.set(hovered);
         if state.step(hovered) {
             window.request_animation_frame();
         }
 
         let (hover, press) = (ease(state.hover.get()), ease(state.press.get()));
+        if let Some(tell) = &self.tell {
+            tell.set(hover);
+        }
         let look = self.look;
         let fill = mix(mix(look.rest, look.hover, hover), look.pressed, press);
         let outline = mix(look.outline, look.outline_hover, hover);
@@ -288,16 +307,9 @@ impl Element for Feel {
             if phase != DispatchPhase::Capture {
                 return;
             }
-            moved.outside.set(false);
             // The button came up where no release reached this window.
             let lost = event.pressed_button.is_none() && moved.down.take();
-            if lost || moved.hovers(&over, window, cx) != moved.hovered.get() {
-                cx.notify(view);
-            }
-        });
-        let left = state.clone();
-        window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-            if phase == DispatchPhase::Capture && !left.outside.replace(true) {
+            if lost || hovers(&over, window, cx) != moved.hovered.get() {
                 cx.notify(view);
             }
         });
@@ -331,6 +343,8 @@ pub struct Arrival {
     pub over: Duration,
     pub after: Duration,
     pub from: (f32, f32),
+    /// How visible it is on its first frame.
+    pub dim: f32,
 }
 
 impl Arrival {
@@ -339,6 +353,7 @@ impl Arrival {
             over,
             after: Duration::ZERO,
             from: (0., 0.),
+            dim: 0.,
         }
     }
 
@@ -354,12 +369,20 @@ impl Arrival {
         self
     }
 
+    /// Something that fills its place, like a page: it starts partly
+    /// visible, so its place never flashes empty.
+    #[must_use]
+    pub const fn dimmed(mut self) -> Self {
+        self.dim = motion::DIM;
+        self
+    }
+
     /// `element` as it is `elapsed` into its arrival, and whether it has
     /// further to go.
     fn apply<E: Styled>(self, element: E, elapsed: Duration, cx: &App) -> (E, bool) {
         let t = elapsed.saturating_sub(self.after).as_secs_f32() / self.over.as_secs_f32();
         let eased = enter_curve()(t);
-        let element = element.opacity(eased);
+        let element = element.opacity(self.dim + (1. - self.dim) * eased);
         let (x, y) = self.from;
         let element = if cx.reduce_motion() || (x == 0. && y == 0.) {
             element
