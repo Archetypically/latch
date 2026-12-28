@@ -42,6 +42,8 @@ pub fn first_start(args: &[String]) -> FirstStart {
         portable: exe_dir().is_some_and(|dir| dir.join(PORTABLE_MARKER).exists()),
         used_before: (paths::config_path().exists() || data.exists()) && !uninstalled,
         installed_here: is_installed_copy(),
+        upgrades: installed_exe().is_some()
+            && installed_version().is_some_and(|version| setup::is_upgrade(&version)),
         relaunched: has(update::RESTARTED_FLAG) || has(AFTER_SETUP_FLAG),
         asked: has(SETUP_FLAG),
     }
@@ -74,6 +76,36 @@ pub struct InstallChoices {
     pub start_menu: bool,
     pub desktop: bool,
     pub autostart: bool,
+}
+
+impl InstallChoices {
+    /// What the installed copy uses now, so installing again changes only the
+    /// exe; without one, the defaults.
+    pub fn current() -> Self {
+        let Some(exe) = installed_exe() else {
+            return Self {
+                dir: default_dir(),
+                start_menu: true,
+                desktop: false,
+                autostart: true,
+            };
+        };
+        let com = Com::enter().ok();
+        let has_shortcut = |folder: &GUID| {
+            com.as_ref()
+                .zip(known_folder(folder))
+                .and_then(|(com, dir)| link_target(com, &dir.join(SHORTCUT_NAME)))
+                .is_some_and(|target| setup::same_path(&target, &exe.to_string_lossy()))
+        };
+        Self {
+            dir: exe
+                .parent()
+                .map_or_else(default_dir, |dir| dir.to_string_lossy().into_owned()),
+            start_menu: has_shortcut(&FOLDERID_Programs),
+            desktop: has_shortcut(&FOLDERID_Desktop),
+            autostart: autostart::starts_any_copy(),
+        }
+    }
 }
 
 /// One install or uninstall step, as the progress line names it.
@@ -213,6 +245,21 @@ pub fn installed_location() -> Option<String> {
         .and_then(|key| key.get_string("InstallLocation"))
         .ok()?;
     (!location.is_empty()).then_some(location)
+}
+
+/// The installed `latch.exe`, if the Uninstall entry names one that exists.
+fn installed_exe() -> Option<PathBuf> {
+    let exe = PathBuf::from(installed_location()?).join(EXE_NAME);
+    exe.is_file().then_some(exe)
+}
+
+/// The installed copy's version. That copy rewrites it on each start, so it
+/// also holds after an update.
+pub fn installed_version() -> Option<String> {
+    CURRENT_USER
+        .open(UNINSTALL_KEY)
+        .and_then(|key| key.get_string("DisplayVersion"))
+        .ok()
 }
 
 /// After an update swapped the installed exe in place, bring the Uninstall

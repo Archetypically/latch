@@ -7,8 +7,11 @@
 //! shortcut and an entry in Settings > Apps, and starts the installed copy.
 //! "Run without installing" writes the portable marker and runs where it
 //! is. Updates swap the exe in place wherever it runs, so both keep working.
+//! Opening a newer exe by hand offers to upgrade the installed copy.
 
 use std::fmt::Write as _;
+
+use crate::core::version::Version;
 
 /// A file beside the exe that keeps it portable: setup is never offered.
 /// The portable zip ships one; "Run without installing" writes one.
@@ -61,18 +64,48 @@ pub struct FirstStart {
     pub used_before: bool,
     /// The exe is the one the Uninstall entry names.
     pub installed_here: bool,
+    /// The installed copy is another exe, with an older version than this one.
+    pub upgrades: bool,
     /// Started by the updater or by setup itself.
     pub relaunched: bool,
     /// Started with [`SETUP_FLAG`].
     pub asked: bool,
 }
 
-/// Whether to show setup before Latch starts in the tray.
-pub fn offer_setup(start: FirstStart) -> bool {
+/// What setup offers before Latch starts in the tray.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Install or run portable, then the options.
+    Install,
+    /// Replace the older installed copy, keeping its choices.
+    Upgrade,
+}
+
+/// Whether to show setup before Latch starts in the tray, and which one. The
+/// new exe decides this before it looks for a running Latch, since an older
+/// one knows nothing about upgrades.
+pub fn offer_setup(start: FirstStart) -> Option<Offer> {
     if start.installed_here || start.relaunched {
-        return false;
+        return None;
     }
-    start.asked || !(start.portable || start.used_before)
+    if start.asked {
+        return Some(Offer::Install);
+    }
+    if start.portable {
+        return None;
+    }
+    if start.upgrades {
+        return Some(Offer::Upgrade);
+    }
+    (!start.used_before).then_some(Offer::Install)
+}
+
+/// Whether this exe has a newer version than the `installed` one. False when
+/// that version makes no sense, so a same or older exe never replaces it.
+pub fn is_upgrade(installed: &str) -> bool {
+    installed
+        .parse::<Version>()
+        .is_ok_and(|installed| Version::current() > installed)
 }
 
 /// The default install folder under `%LOCALAPPDATA%`.

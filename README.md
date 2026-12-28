@@ -17,6 +17,9 @@ shortcut and an entry in Installed apps, or to run from its current folder.
 `latch-portable.zip` holds the same exe with a `latch.portable` marker beside
 it, so it never offers to install. Neither needs admin rights.
 
+Latch updates itself. To upgrade by hand, open a newer `latch.exe`: it replaces
+the installed copy and keeps your games and settings.
+
 ## Development
 
 [Task](https://taskfile.dev) runs everything. `task` alone lists the tasks.

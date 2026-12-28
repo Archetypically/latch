@@ -736,3 +736,20 @@ administrator. I ran Latch from normal accounts on throwaway Windows Server
 - **A limit that stays:** two Windows accounts signed in at once, both running
   Latch by event, share one session and would replace each other's. If you
   share the PC that way: give each account its own session name.
+
+## Upgrading with a double-click (Monday, December 28th, 2026)
+
+Opening 0.1.0-beta.2 over an installed beta.1 only opened the old Latch's
+settings. You said a double-click should upgrade it.
+
+- **The new exe decides, before the single-instance check.** The installed copy
+  can predate this change, so it cannot help.
+- **One page, not the whole setup.** The installed copy already answers the
+  folder, shortcuts and Start with Windows questions. `--setup` still shows
+  them, now with those answers filled in: before, it started from the defaults,
+  so a custom folder would have left two copies.
+- **It asks first.** Upgrading closes the running Latch, which puts HDR and
+  Sonar back even during a game. If you disagree: start the work at once.
+- **Pre-releases sort before their release:** beta.2, then beta.3, then 0.1.0.
+- **A portable copy stays out of it.** The marker says that folder wants no
+  setup. To upgrade a portable copy, replace its `latch.exe`.

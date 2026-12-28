@@ -4,7 +4,8 @@
 //! Setup offers two ways in on its first page, Install (recommended) and
 //! Run without installing (portable), then one page of options, then the
 //! install itself, and ends with the mark's throw: the block drops into the
-//! L's crook as Latch is in place. Uninstall mirrors it and ends with the
+//! L's crook as Latch is in place. A newer exe opened by hand gets one page
+//! instead, which upgrades the installed copy. Uninstall mirrors setup and ends with the
 //! block lifting back out. These windows run in their own short-lived gpui app,
 //! before the tray exists; what happens after they close (starting the
 //! installed copy, deleting this exe) runs once gpui has returned.
@@ -34,6 +35,8 @@ use crate::win::setup::{self as win_setup, InstallChoices, Step};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Install,
+    /// Replace the older installed copy with this exe, keeping its choices.
+    Upgrade,
     Uninstall,
 }
 
@@ -67,7 +70,8 @@ enum Then {
 }
 
 /// Show the setup or uninstall window and return when it closes. `asked`:
-/// setup was opened on purpose (`--setup`), not offered on a first start.
+/// setup was opened on purpose (`--setup`, or a newer exe), not offered on a
+/// first start, so it opens even while another Latch runs.
 pub fn run(mode: Mode, asked: bool) -> ExitCode {
     // Setup holds the single-instance mutex while it is open: a second
     // double-click opens nothing, and the copy setup starts waits for it.
@@ -110,7 +114,7 @@ pub fn run(mode: Mode, asked: bool) -> ExitCode {
 fn open(cx: &mut App, mode: Mode, guard: Option<InstanceGuard>, then: Arc<Mutex<Then>>) {
     let mica = platform::mica_supported();
     let title: SharedString = match mode {
-        Mode::Install => "Latch setup".into(),
+        Mode::Install | Mode::Upgrade => "Latch setup".into(),
         Mode::Uninstall => "Uninstall Latch".into(),
     };
     let options = WindowOptions {
@@ -152,7 +156,7 @@ fn open(cx: &mut App, mode: Mode, guard: Option<InstanceGuard>, then: Arc<Mutex<
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
-    /// Install or run portable.
+    /// Install or run portable; for an upgrade, the only page before it runs.
     Welcome,
     /// Folder, shortcuts, Start with Windows.
     Options,
@@ -177,6 +181,8 @@ struct SetupView {
     /// Bumped on every page change, so each page's arrival plays once.
     generation: u64,
     choices: InstallChoices,
+    /// The version an upgrade replaces.
+    replaces: Option<String>,
     remove_data: bool,
     remove_access: bool,
     access_granted: bool,
@@ -229,16 +235,12 @@ impl SetupView {
             mode,
             mica,
             page: match mode {
-                Mode::Install => Page::Welcome,
+                Mode::Install | Mode::Upgrade => Page::Welcome,
                 Mode::Uninstall => Page::Confirm,
             },
             generation: 0,
-            choices: InstallChoices {
-                dir: win_setup::default_dir(),
-                start_menu: true,
-                desktop: false,
-                autostart: true,
-            },
+            choices: InstallChoices::current(),
+            replaces: win_setup::installed_version(),
             remove_data: false,
             remove_access: access_granted,
             access_granted,
@@ -328,7 +330,7 @@ impl SetupView {
                 instance::take_over(QUIT_WAIT)
             });
             let report = match mode {
-                Mode::Install => {
+                Mode::Install | Mode::Upgrade => {
                     let result = if guard.is_some() {
                         win_setup::install(&choices, &progress)
                     } else {
@@ -379,6 +381,7 @@ impl SetupView {
                         self.installed = Some(exe);
                         self.finish(true, cx);
                     }
+                    Err(e) if self.mode == Mode::Upgrade => self.fail(e, Page::Welcome, cx),
                     Err(e) => self.fail(e, Page::Options, cx),
                 }
             }
@@ -446,9 +449,10 @@ impl SetupView {
             return;
         }
         match (event.keystroke.key.as_str(), self.page) {
+            ("enter", Page::Welcome) if self.mode == Mode::Upgrade => self.start_work(cx),
             ("enter", Page::Welcome) => self.go(Page::Options, cx),
             ("enter", Page::Options | Page::Confirm) => self.start_work(cx),
-            ("enter" | "escape", Page::Done) if self.mode == Mode::Install => {
+            ("enter" | "escape", Page::Done) if self.mode != Mode::Uninstall => {
                 self.leave_installed(event.keystroke.key == "enter", window, cx);
             }
             ("escape", Page::Options) => self.go(Page::Welcome, cx),
@@ -662,6 +666,23 @@ impl SetupView {
             )
     }
 
+    fn render_upgrade(&self, theme: &Theme, cx: &App) -> Div {
+        let new = env!("CARGO_PKG_VERSION");
+        let text = self.replaces.as_ref().map_or_else(
+            || format!("Installs {new}. Your games and settings stay."),
+            |old| format!("Replaces {old} with {new}. Your games and settings stay."),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(self.heading("Upgrade Latch", theme, cx))
+            .child(self.arrive(1, Self::body(text, theme)))
+            .when_some(self.error.clone(), |d, error| {
+                d.child(controls::attention(error, theme))
+            })
+    }
+
     #[allow(clippy::too_many_lines)] // one page's element tree
     fn render_options(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mono = Fonts::global(cx).mono.clone();
@@ -842,6 +863,7 @@ impl SetupView {
         let label = self.step.map_or(
             match self.mode {
                 Mode::Install => "Installing…",
+                Mode::Upgrade => "Upgrading…",
                 Mode::Uninstall => "Uninstalling…",
             },
             Step::label,
@@ -861,6 +883,7 @@ impl SetupView {
             );
         let title = match self.mode {
             Mode::Install => "Installing Latch",
+            Mode::Upgrade => "Upgrading Latch",
             Mode::Uninstall => "Uninstalling Latch",
         };
         div()
@@ -896,6 +919,7 @@ impl SetupView {
                 "Setup finished",
                 "Look for the tray icon. Open it to choose your games.",
             ),
+            Mode::Upgrade => ("Upgrade finished", "Look for the tray icon."),
             Mode::Uninstall => (
                 "Uninstall finished",
                 "Closing this window deletes latch.exe.",
@@ -923,11 +947,18 @@ impl SetupView {
             controls::icon_button(id, icon, label, tone, false, theme, cx)
         };
         match (self.page, self.mode) {
-            (Page::Welcome, _) => {
-                buttons = buttons.child(
-                    plain("cancel", "Cancel", Tone::Quiet)
-                        .on_click(|_, window, cx| Self::close(window, cx)),
-                );
+            (Page::Welcome, mode) => {
+                buttons = buttons
+                    .child(
+                        plain("cancel", "Cancel", Tone::Quiet)
+                            .on_click(|_, window, cx| Self::close(window, cx)),
+                    )
+                    .when(mode == Mode::Upgrade, |d| {
+                        d.child(
+                            button("go", glyph::DOWNLOAD, "Upgrade", Tone::Primary)
+                                .on_click(cx.listener(|this, _, _, cx| this.start_work(cx))),
+                        )
+                    });
             }
             (Page::Options, _) => {
                 buttons = buttons
@@ -958,7 +989,7 @@ impl SetupView {
                     );
             }
             (Page::Working, _) => {}
-            (Page::Done, Mode::Install) => {
+            (Page::Done, Mode::Install | Mode::Upgrade) => {
                 buttons = buttons
                     .child(plain("close", "Close", Tone::Quiet).on_click(cx.listener(
                         |this, _, window, cx| {
@@ -997,7 +1028,7 @@ impl SetupView {
         let theme = *theme;
         let icons = Fonts::global(cx).icons.clone();
         let title = match self.mode {
-            Mode::Install => "Latch setup",
+            Mode::Install | Mode::Upgrade => "Latch setup",
             Mode::Uninstall => "Uninstall Latch",
         };
         let working = self.page == Page::Working;
@@ -1053,6 +1084,7 @@ impl Render for SetupView {
         let theme = Theme::new(window.appearance(), self.mica);
         let font = Fonts::global(cx).ui.clone();
         let page = match self.page {
+            Page::Welcome if self.mode == Mode::Upgrade => self.render_upgrade(&theme, cx),
             Page::Welcome => self.render_welcome(&theme, cx),
             Page::Options => self.render_options(&theme, cx),
             Page::Confirm => self.render_confirm(&theme, cx),

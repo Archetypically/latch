@@ -346,6 +346,15 @@ One exe serves both ways of running Latch; CI builds nothing else.
   under `HKCU`, and the Start with Windows choice, then starts the installed
   copy, which opens settings. No admin rights. The installed copy refreshes
   its Installed apps version on each start, since updates swap the exe.
+- **A newer exe upgrades the installed copy.** Opening one by hand, from any
+  folder and whether or not Latch runs, shows one page: Upgrade or Cancel.
+  Upgrade closes the running Latch, replaces the installed exe in the folder it
+  already uses, and keeps the config, the shortcuts and the Start with Windows
+  choice. The new exe decides, by comparing its version with `DisplayVersion`
+  in the Uninstall entry, so upgrading from an older version works too. The
+  same or an older version, and a copy with `latch.portable` beside it, never
+  offer this. `--setup` shows the full setup instead, with the installed copy's
+  folder and choices filled in.
 - **Run without installing** writes `latch.portable` beside the exe and
   starts Latch there. Releases also ship `latch-portable.zip`: the same exe
   with the marker, which never offers setup.

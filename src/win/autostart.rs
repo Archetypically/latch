@@ -22,6 +22,11 @@ pub fn is_enabled() -> bool {
     same_path(&entry, &exe)
 }
 
+/// Whether Windows starts any copy of Latch at sign-in, this one or not.
+pub fn starts_any_copy() -> bool {
+    run_entry().is_some_and(|entry| is_latch_exe(&entry))
+}
+
 /// Add or remove the Run entry.
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     if enabled {

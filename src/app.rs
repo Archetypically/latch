@@ -23,7 +23,7 @@ use crate::core::config;
 use crate::core::game_paths::GamePaths;
 use crate::core::game_search::{self, Found};
 use crate::core::runtime::{Runtime, Sink};
-use crate::core::setup;
+use crate::core::setup::{self, Offer};
 use crate::core::state::{
     AccessStep, AppStatus, Command, Detection, Fallback, GrantStatus, Notice, Snapshot,
     UpdateStatus,
@@ -243,8 +243,12 @@ pub fn run(args: &[String]) -> ExitCode {
         return ui::run_setup(ui::SetupMode::Uninstall, false);
     }
     let start = win_setup::first_start(args);
-    if setup::offer_setup(start) {
-        return ui::run_setup(ui::SetupMode::Install, start.asked);
+    // Before the single-instance check: an older Latch that runs already
+    // would only open its settings.
+    match setup::offer_setup(start) {
+        Some(Offer::Install) => return ui::run_setup(ui::SetupMode::Install, start.asked),
+        Some(Offer::Upgrade) => return ui::run_setup(ui::SetupMode::Upgrade, true),
+        None => {}
     }
 
     crate::core::logger::init(&paths::log_path(), log::LevelFilter::Info);
