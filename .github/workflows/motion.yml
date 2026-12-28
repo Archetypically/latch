@@ -1,0 +1,70 @@
+# TEMPORARY (wip branch only): build at normal and at a tenth of the speed,
+# and record both.
+name: motion
+on:
+  push:
+    branches: [wip/motion]
+permissions:
+  contents: read
+concurrency:
+  group: motion-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      matrix:
+        speed: [normal, slow]
+    runs-on: windows-latest
+    env:
+      LATCH_SLOW: ${{ matrix.speed == 'slow' && '1' || '' }}
+    steps:
+      - &checkout
+        name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ matrix.speed }}" }
+      - shell: bash
+        run: |
+          [ -n "$LATCH_SLOW" ] || unset LATCH_SLOW
+          cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with: { name: "exe-${{ matrix.speed }}", path: target/release/latch.exe, retention-days: 2 }
+  smoke:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with: { name: exe-normal, path: target/release }
+      - run: pwsh -NoProfile -File .github/scripts/smoke.ps1 -Exe target/release/latch.exe
+  record:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        speed: [normal, slow]
+        part: [windows, setup, still]
+        exclude:
+          - { speed: slow, part: still }
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with: { name: "exe-${{ matrix.speed }}", path: exe }
+      - run: choco install ffmpeg -y --no-progress | Select-Object -Last 3
+        shell: pwsh
+      - shell: pwsh
+        run: ./.github/scripts/motion.ps1 -Exe (Resolve-Path exe/latch.exe) -Slow ${{ matrix.speed == 'slow' && 10 || 1 }} -Part ${{ matrix.part }} -Out clips
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "clips-${{ matrix.speed }}-${{ matrix.part }}", path: clips, retention-days: 5 }
