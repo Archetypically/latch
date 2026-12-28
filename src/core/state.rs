@@ -17,6 +17,16 @@ pub struct Snapshot {
     pub overridden: bool,
     /// How games are being detected right now.
     pub detection: Detection,
+    pub finished: Finished,
+}
+
+/// How many times each command that may change nothing on screen has run to
+/// its end. A window that sent one watches the count, so it can say the
+/// command took.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Finished {
+    pub reapply: u32,
+    pub release: u32,
 }
 
 /// How the runtime is detecting games right now.

@@ -26,11 +26,10 @@ use gpui::{
 use super::app_icon::{AppIcon, AppIcons};
 use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
+use super::motion::{Arrival, Look, MotionExt as _, feel, fresh, glide, shake};
 use super::platform;
 use super::text_input::{Dropdown, Revert, TextInput, TextInputEvent};
-use super::theme::{
-    Fonts, RAIL_WIDTH, TITLEBAR, Theme, enter_curve, glyph, motion, size as type_size, space,
-};
+use super::theme::{Fonts, RAIL_WIDTH, TITLEBAR, Theme, glyph, motion, size as type_size, space};
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::config::DetectionMode;
 use crate::core::config::{self, Config, Game};
@@ -42,7 +41,7 @@ use crate::win::hdr::DisplayInfo;
 use crate::win::{file_dialog, paths, setup as win_setup};
 
 /// How long "Click again" waits for the second click on Remove.
-const CONFIRM_FOR: Duration = Duration::from_secs(4);
+const CONFIRM_FOR: Duration = motion::ms(4000);
 /// The most rows a dropdown shows at once. The half row says there are more.
 const PICKER_ROWS: f32 = 7.5;
 /// An open dropdown stays this far from the window's edge.
@@ -56,14 +55,64 @@ const CAPTION_WIDTH: f32 = 46.;
 /// How long "Saved" shows in the status bar after a change: it fades in
 /// fast, holds, and fades out slowly, so it confirms without asking to be
 /// read (Emil: exits may be slower when nothing waits on them).
-const SAVED_FOR: Duration = Duration::from_millis(2200);
+const SAVED_FOR: Duration = motion::ms(2200);
 /// A dragged game this close to the end of the games list scrolls it, at up
 /// to [`PULL_MAX`] every [`PULL_EVERY`]: about ten rows a second.
 const PULL_EDGE: Pixels = px(32.);
 const PULL_MAX: Pixels = px(8.);
 const PULL_EVERY: Duration = Duration::from_millis(16);
-/// A game just added, or moved, arrives in the rail over this long.
-const ROW_ARRIVE: Duration = Duration::from_millis(200);
+/// Under the rail's last page.
+const RAIL_FOOT: Pixels = px(12.);
+/// The status bar with one line of text.
+const STATUS_BAR: Pixels = px(37.);
+/// How far beside the rail a dragged game can wander and still be over it.
+const DRAG_SLACK: f32 = 48.;
+
+/// The rail's measures, in logical px. Rows glide to where these put them, so
+/// they have to match what gpui draws, which rounds every length to device
+/// pixels by itself.
+#[derive(Debug, Clone, Copy)]
+struct Rail {
+    heading: f32,
+    gap: f32,
+    row: f32,
+    /// A row with a note.
+    noted: f32,
+    divider: f32,
+    /// Above the first row when there are no games to head.
+    pad: f32,
+}
+
+impl Rail {
+    const HEADING: Pixels = px(32.);
+    const GAP: Pixels = px(2.);
+    const ROW: Pixels = px(36.);
+    const NOTED: Pixels = px(50.);
+    const DIVIDER: Pixels = px(17.);
+    const PAD: Pixels = px(8.);
+
+    fn at(scale: f32) -> Self {
+        // gpui rounds halves down.
+        let drawn = |length: Pixels| (f32::from(length) * scale - 0.5).ceil() / scale;
+        Self {
+            heading: drawn(Self::HEADING),
+            gap: drawn(Self::GAP),
+            row: drawn(Self::ROW),
+            noted: drawn(Self::NOTED),
+            divider: drawn(Self::DIVIDER),
+            pad: drawn(Self::PAD),
+        }
+    }
+
+    /// How tall `game`'s row is.
+    fn game(self, game: &Game) -> f32 {
+        if game.display_name().eq_ignore_ascii_case(&game.exe) {
+            self.row
+        } else {
+            self.noted
+        }
+    }
+}
 
 pub fn open(cx: &mut App) {
     open_with(cx, None);
@@ -182,6 +231,9 @@ enum Field {
 struct Problem {
     field: Field,
     message: String,
+    /// How many times it was already on screen when it happened again.
+    again: u32,
+    at: Instant,
 }
 
 pub struct SettingsView {
@@ -198,6 +250,9 @@ pub struct SettingsView {
     rail_focus: FocusHandle,
     /// The games list's scroll position.
     games_scroll: ScrollHandle,
+    /// Whether the games overflow their list. The handle keeps its last limits
+    /// once they fit again.
+    games_overflow: Cell<bool>,
     /// Scrolls the games list while a dragged game is held near its top or
     /// bottom, by this much a frame.
     drag_pull: Pixels,
@@ -244,9 +299,23 @@ pub struct SettingsView {
     /// When the last change was saved, for "Saved" in the status bar, and
     /// a count so each one fades in once.
     saved: Option<(Instant, u64)>,
-    /// A game that just arrived in the rail (added or moved), so its row
-    /// slides in once.
-    arrived: Option<(String, u64)>,
+    /// A game just added to the rail and when, with a count, so its row slides
+    /// in once.
+    arrived: Option<(String, Instant, u64)>,
+    /// Counts pages chosen with the pointer, so each arrives once, and the
+    /// side the last one came from: -1 from above in the rail, 1 from below.
+    turn: (u64, f32),
+    /// When the pointer last changed the rail: its selection and rows then
+    /// glide to their places. A key press or a reload moves them at once.
+    glides: Option<Instant>,
+    /// How tall the rail's inside was in the last frame.
+    rail_height: Rc<Cell<Option<Pixels>>>,
+    /// The game being dragged in the rail.
+    drag: Option<RailDrag>,
+    /// The game just let go of, on its way from the pointer to its row, and
+    /// a count so each one settles once.
+    settling: Option<Settling>,
+    settle_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -267,6 +336,31 @@ struct GameDrag {
     key: String,
     name: SharedString,
     icon: AppIcon,
+}
+
+/// Where a dragged game would land.
+#[derive(Debug, Clone)]
+struct RailDrag {
+    key: String,
+    /// Where in the row the pointer took hold.
+    grip: gpui::Point<gpui::Pixels>,
+    /// The pointer, as last seen.
+    at: gpui::Point<gpui::Pixels>,
+    /// The list in the window, as of the last move.
+    list: Bounds<gpui::Pixels>,
+    /// Its place in the list if let go now.
+    to: usize,
+    rail: Rail,
+}
+
+/// A dropped game's row gliding from under the pointer into its place.
+#[derive(Debug, Clone)]
+struct Settling {
+    key: String,
+    at: Instant,
+    generation: u64,
+    /// How far from its place it was let go, in logical px.
+    from: (f32, f32),
 }
 
 /// What follows the pointer while a game is dragged: the row, lifted.
@@ -561,6 +655,7 @@ impl SettingsView {
             root_focus,
             rail_focus,
             games_scroll: ScrollHandle::new(),
+            games_overflow: Cell::new(false),
             drag_pull: px(0.),
             drag_pull_task: None,
             name_input,
@@ -591,6 +686,12 @@ impl SettingsView {
             file_drag: None,
             saved: None,
             arrived: None,
+            turn: (0, 0.),
+            glides: None,
+            rail_height: Rc::default(),
+            drag: None,
+            settling: None,
+            settle_generation: 0,
             _subscriptions: subscriptions,
         };
         this.sync_inputs(window, cx);
@@ -672,6 +773,7 @@ impl SettingsView {
             return;
         }
         log::debug!("settings: config changed on disk, reloading");
+        self.glides = None;
         self.config = match &text {
             Some(text) => Config::parse(text).map_err(|e| sentence(&e.to_string())),
             None => config::load_or_create(&self.path).map_err(|e| sentence(&e.to_string())),
@@ -708,7 +810,17 @@ impl SettingsView {
     }
 
     fn set_problem(&mut self, field: Field, message: String, cx: &mut Context<Self>) {
-        self.problem = Some(Problem { field, message });
+        let again = self
+            .problem
+            .as_ref()
+            .filter(|p| p.field == field && p.message == message)
+            .map_or(0, |p| p.again.wrapping_add(1));
+        self.problem = Some(Problem {
+            field,
+            message,
+            again,
+            at: Instant::now(),
+        });
         cx.notify();
     }
 
@@ -906,7 +1018,9 @@ impl SettingsView {
                 AppIcons::learn(cx, &key, path);
             }
             self.clear_search(cx);
-            self.arrive(&key);
+            if !window.last_input_was_keyboard() {
+                self.arrive(&key);
+            }
             self.select(Page::Game(key), window, cx);
         } else {
             // The problem shows where the list is.
@@ -915,8 +1029,11 @@ impl SettingsView {
     }
 
     fn arrive(&mut self, key: &str) {
-        let generation = self.arrived.as_ref().map_or(1, |(_, g)| g.wrapping_add(1));
-        self.arrived = Some((key.to_owned(), generation));
+        let generation = self
+            .arrived
+            .as_ref()
+            .map_or(1, |(_, _, g)| g.wrapping_add(1));
+        self.arrived = Some((key.to_owned(), Instant::now(), generation));
     }
 
     /// The exes in dragged files, by name: an `.exe`, or the exe a shortcut
@@ -1009,19 +1126,49 @@ impl SettingsView {
             let game = c.games.remove(from);
             c.games.insert(to, game);
         }) {
-            self.arrive(key);
+            self.glide_if_pointer(window);
             self.select(Page::Game(key.to_owned()), window, cx);
             // The page may not have changed, but the row has moved.
             self.reveal_game();
         }
     }
 
-    /// A game is being dragged: near the games list's top or bottom the list
+    /// The rail changed: with the pointer it glides there.
+    fn glide_if_pointer(&mut self, window: &Window) {
+        self.glides = (!window.last_input_was_keyboard()).then(Instant::now);
+    }
+
+    /// The games list's scroll position, which gpui applies only while the
+    /// list scrolls.
+    fn list_offset(&self) -> Pixels {
+        self.games_scroll.offset().y
+    }
+
+    /// The pointer moved with a game in hand: the other rows make room where
+    /// it would land. Near the games list's top or bottom the list also
     /// scrolls under it, faster the closer it gets.
-    fn drag_game(&mut self, event: &DragMoveEvent<GameDrag>, cx: &mut Context<Self>) {
-        let (y, list) = (event.event.position.y, event.bounds);
-        let past = (y - (list.bottom() - PULL_EDGE)).max(px(0.))
-            - (list.top() + PULL_EDGE - y).max(px(0.));
+    fn drag_game(
+        &mut self,
+        event: &DragMoveEvent<GameDrag>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The button came up where no release reached this window: another
+        // app took the focus.
+        if event.event.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            cx.stop_active_drag(window);
+            cx.notify();
+            return;
+        }
+        let (at, list) = (event.event.position, event.bounds);
+        if let Some(drag) = &mut self.drag {
+            drag.at = at;
+            drag.list = list;
+        }
+        self.aim_drag(cx);
+        let past = (at.y - (list.bottom() - PULL_EDGE)).max(px(0.))
+            - (list.top() + PULL_EDGE - at.y).max(px(0.));
         let resting = self.drag_pull == px(0.);
         self.drag_pull = PULL_MAX * (past / PULL_EDGE).clamp(-1., 1.);
         if self.drag_pull == px(0.) || !resting {
@@ -1034,11 +1181,16 @@ impl SettingsView {
                     if !cx.has_active_drag() {
                         this.drag_pull = px(0.);
                     }
-                    let end = this.games_scroll.max_offset().y;
+                    let end = if this.games_overflow.get() {
+                        this.games_scroll.max_offset().y
+                    } else {
+                        px(0.)
+                    };
                     let was = this.games_scroll.offset();
                     let y = (was.y - this.drag_pull).clamp(-end, px(0.));
                     if y != was.y {
                         this.games_scroll.set_offset(point(was.x, y));
+                        this.aim_drag(cx);
                         cx.notify();
                     }
                     this.drag_pull != px(0.)
@@ -1050,18 +1202,80 @@ impl SettingsView {
         }));
     }
 
+    /// Work out where the dragged game would land: it takes another row's
+    /// place once it covers half of it. Beside the rail it goes back to its
+    /// own.
+    fn aim_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = &self.drag else { return };
+        let list = drag.list;
+        let slack = px(DRAG_SLACK);
+        let over = drag.at.x > list.left() - slack && drag.at.x < list.right() + slack;
+        let to = if over {
+            let mut top = f32::from(drag.at.y - drag.grip.y - list.top() - self.list_offset());
+            self.games()
+                .iter()
+                .filter(|game| game.key() != drag.key)
+                .take_while(|game| {
+                    let height = drag.rail.game(game);
+                    let passed = top > height / 2.;
+                    top -= height + drag.rail.gap;
+                    passed
+                })
+                .count()
+        } else {
+            self.games()
+                .iter()
+                .position(|g| g.key() == drag.key)
+                .unwrap_or_default()
+        };
+        if to != drag.to
+            && let Some(drag) = &mut self.drag
+        {
+            drag.to = to;
+            cx.notify();
+        }
+    }
+
+    /// Let go, anywhere: the rows already show where the game lands. Its row
+    /// glides there from the pointer.
+    fn drop_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else { return };
+        cx.notify();
+        if !cx.has_active_drag() {
+            return;
+        }
+        let let_go = window.mouse_position()
+            - drag.grip
+            - drag.list.origin
+            - point(px(0.), self.list_offset());
+        self.move_game(&drag.key, drag.to, window, cx);
+        self.glides = Some(Instant::now());
+        let top: f32 = self
+            .games()
+            .iter()
+            .take_while(|game| game.key() != drag.key)
+            .map(|game| drag.rail.game(game) + drag.rail.gap)
+            .sum();
+        if drag.list == Bounds::default() {
+            return;
+        }
+        self.settle_generation = self.settle_generation.wrapping_add(1);
+        self.settling = Some(Settling {
+            key: drag.key,
+            at: Instant::now(),
+            generation: self.settle_generation,
+            from: (f32::from(let_go.x), f32::from(let_go.y) - top),
+        });
+    }
+
     /// How much of the games list shows and where, as a thin line in the
-    /// rail's margin. Nothing when it all fits.
-    fn games_scrollbar(&self, theme: &Theme) -> impl IntoElement {
+    /// rail's margin, while some of it stays `hidden`.
+    fn games_scrollbar(&self, hidden: Pixels, theme: &Theme) -> impl IntoElement {
         let scroll = self.games_scroll.clone();
         let ink = theme.text_disabled;
         canvas(
             |_, _, _| (),
             move |list, (), window, _| {
-                let hidden = scroll.max_offset().y;
-                if hidden < px(1.) {
-                    return;
-                }
                 let shown = list.size.height;
                 let length = (shown * (shown / (shown + hidden))).max(px(24.));
                 let top = (shown - length) * (-scroll.offset().y / hidden).clamp(0., 1.);
@@ -1177,6 +1391,20 @@ impl SettingsView {
         if page == Page::Add {
             self.scan_games(cx);
         }
+        // Chosen with the pointer, the page comes from its side of the rail.
+        // Arrow keys step through pages quickly, so there it is just there.
+        self.glide_if_pointer(window);
+        if self.glides.is_some() {
+            let pages = self.rail_pages();
+            let index = |page: &Page| pages.iter().position(|p| p == page);
+            let from = match (index(&self.page), index(&page)) {
+                (Some(old), Some(new)) if new < old => -1.,
+                (Some(_), Some(_)) => 1.,
+                // The page on screen was removed: this one takes its place.
+                _ => 0.,
+            };
+            self.turn = (self.turn.0.wrapping_add(1), from);
+        }
         self.show(page);
         self.problem = None;
         self.picker = None;
@@ -1231,7 +1459,7 @@ impl SettingsView {
     #[allow(clippy::too_many_arguments)] // one call site per rail entry; a struct would only rename them
     fn rail_item(
         &self,
-        index: usize,
+        id: SharedString,
         page: Page,
         icon: AnyElement,
         label: SharedString,
@@ -1252,7 +1480,7 @@ impl SettingsView {
             label.clone()
         };
         div()
-            .id(("rail", index))
+            .id(id)
             .role(gpui::Role::Tab)
             .aria_label(aria)
             .aria_selected(selected)
@@ -1260,13 +1488,12 @@ impl SettingsView {
             .flex_shrink_0()
             .items_center()
             .gap(px(12.))
-            .min_h(if note.is_some() {
-                px(48.)
+            .h(if note.is_some() {
+                Rail::NOTED
             } else {
-                space::CONTROL + px(4.)
+                Rail::ROW
             })
             .px(px(12.))
-            .py(px(6.))
             .rounded(space::RADIUS_CONTROL)
             .border_1()
             .border_color(if ring {
@@ -1274,10 +1501,19 @@ impl SettingsView {
             } else {
                 gpui::transparent_black()
             })
-            .when(selected, |d| d.bg(theme.selected))
-            .when(!selected, |d| d.hover(move |s| s.bg(theme.hover)))
-            .active(move |s| s.bg(theme.pressed))
             .cursor_pointer()
+            // The selection is drawn once, behind the rows, and glides from
+            // one to the next (see `render_rail`).
+            .child(feel(Look::fill(
+                gpui::transparent_black(),
+                if selected {
+                    gpui::transparent_black()
+                } else {
+                    theme.hover
+                },
+                theme.pressed,
+                space::RADIUS_CONTROL,
+            )))
             .child(icon)
             .child(
                 div()
@@ -1306,7 +1542,10 @@ impl SettingsView {
                         )
                     }),
             )
-            .when(dot, |d| d.child(controls::engaged_dot(theme.brass)))
+            .when(dot, |d| {
+                let dot = controls::engaged_dot(theme.brass);
+                d.child(self.with_throw(dot, "dot", cx))
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.select(page.clone(), window, cx);
                 // Someone who opens Add a game means to search. Arrow keys
@@ -1320,16 +1559,113 @@ impl SettingsView {
             }))
     }
 
-    /// A row that just arrived in the rail (added, dropped in or moved)
-    /// fades in and slides a few px from the left, once, so the eye finds
-    /// it. With "Animation effects" off it is simply there.
-    fn slide_in(row: gpui::Stateful<Div>, generation: u64) -> AnyElement {
-        row.with_animation(
-            ElementId::NamedInteger("arrived".into(), generation),
-            Animation::new(ROW_ARRIVE).with_easing(enter_curve()),
-            |row, t| row.opacity(t).relative().left(px(-6. * (1. - t))),
+    /// `element` appears because a game just engaged: it fades in as the
+    /// block lands. Shown for any other reason, it is simply there.
+    fn with_throw(&self, element: Div, id: &'static str, cx: &App) -> AnyElement {
+        let throw = Live::get(cx).throw;
+        let fresh = throw.generation != self.opened_throw
+            && throw.at.is_some_and(|at| at.elapsed() < motion::INTENT);
+        if fresh {
+            let arrival = Arrival::new(motion::MICRO).after(motion::WITH_THROW);
+            element
+                .arrive((id, throw.generation), arrival)
+                .into_any_element()
+        } else {
+            element.into_any_element()
+        }
+    }
+
+    /// Put a rail row at `top`, its place in px from the rail's first row.
+    /// When its place changes (a game added, removed or dragged past it) it
+    /// glides there from where it is.
+    fn place(row: impl IntoElement, key: String, top: f32, moves: bool) -> impl IntoElement {
+        div().flex_shrink_0().child(row).with_spring(
+            ElementId::Name(key.into()),
+            glide(px(top), moves),
+            move |row, at| row.relative().top(at - px(top)),
         )
-        .into_any_element()
+    }
+
+    /// One fill for the selected page (Jakub: a tab indicator travels
+    /// between tabs). It carries the eye from the old page to the new one.
+    ///
+    /// `top` counts as if every game showed. While `hidden` px of the games do
+    /// not, they scroll and the pages under them do not, so the fill is
+    /// painted where its row is right now, and a game scrolled out of the list
+    /// takes its fill with it. `games` holds where the last game's row and the
+    /// first page after the games start, if there are games.
+    fn selection(
+        &self,
+        (top, height): (f32, f32),
+        games: Option<(f32, f32)>,
+        hidden: f32,
+        moves: bool,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let scroll = self.games_scroll.clone();
+        let ink = theme.selected;
+        let paint = move |top: f32, height: f32| {
+            let scroll = scroll.clone();
+            canvas(
+                |_, _, _| (),
+                move |rail, (), window, _| {
+                    // 0 in the list, 1 past it, and between the two on the way.
+                    let out = games.map_or(1., |(last, after)| {
+                        ((top - last) / (after - last)).clamp(0., 1.)
+                    });
+                    let (shift, mask) = if hidden > 0. {
+                        let offset = f32::from(scroll.offset().y);
+                        let mask = if out > 0. { rail } else { scroll.bounds() };
+                        (offset + (-hidden - offset) * out, mask)
+                    } else {
+                        (0., rail)
+                    };
+                    let row = Bounds::new(
+                        point(rail.left(), rail.top() + px(top + shift)),
+                        size(rail.size.width, px(height)),
+                    );
+                    window.with_content_mask(Some(gpui::ContentMask { bounds: mask }), |window| {
+                        window.paint_quad(fill(row, ink).corner_radii(space::RADIUS_CONTROL));
+                    });
+                },
+            )
+            .absolute()
+            .inset_0()
+        };
+        div().absolute().inset_0().with_spring(
+            "selected-height",
+            glide(height, moves),
+            move |d, height| {
+                let paint = paint.clone();
+                d.child(div().absolute().inset_0().with_spring(
+                    "selected-top",
+                    glide(top, moves),
+                    move |d, top| d.child(paint(top, height)),
+                ))
+            },
+        )
+    }
+
+    /// Notes how tall the rail's inside is, for the next frame, and catches
+    /// the release of a dragged game wherever the pointer is by then.
+    fn watch_rail(&self, cx: &Context<Self>) -> impl IntoElement {
+        let seen = self.rail_height.clone();
+        let view = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |rail, (), window, _| {
+                if seen.replace(Some(rail.size.height)) != Some(rail.size.height) {
+                    window.request_animation_frame();
+                }
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let _ = view.update(cx, |this, cx| this.drop_game(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     #[allow(clippy::too_many_lines)] // one element tree; splitting it scatters the layout
@@ -1347,21 +1683,113 @@ impl SettingsView {
         let heading = |text: &'static str| {
             div()
                 .flex_shrink_0()
+                .h(Rail::HEADING)
                 .px(px(12.))
                 .pt(px(12.))
-                .pb(px(4.))
                 .text_size(type_size::SECONDARY)
                 .line_height(px(16.))
                 .text_color(theme.text_secondary)
                 .child(text)
         };
-        let games: Vec<(String, String, String)> = self
-            .games()
-            .iter()
-            .map(|g| (g.key(), g.display_name().to_owned(), g.exe.clone()))
-            .collect();
-        let count = games.len();
+        // While a game is dragged the rows stand as they would if it were
+        // let go now.
+        let drag = self.drag.as_ref().filter(|_| cx.has_active_drag());
+        let mut games: Vec<&Game> = self.games().iter().collect();
+        if let Some(drag) = drag
+            && let Some(from) = games.iter().position(|g| g.key() == drag.key)
+        {
+            let game = games.remove(from);
+            games.insert(drag.to.min(games.len()), game);
+        }
+        let glides = self.glides.is_some_and(fresh);
+        let moves = glides || drag.is_some();
+        let rail = Rail::at(window.scale_factor());
+
+        // Every row's place, as if the whole list showed.
         let config_ok = self.config.is_ok();
+        let above = rail.heading + rail.gap;
+        let mut top = 0.;
+        let mut last_top = 0.;
+        let mut selected = None;
+        let mut rows = Vec::with_capacity(games.len());
+        for game in games {
+            let key = game.key();
+            let height = rail.game(game);
+            if self.page == Page::Game(key.clone()) {
+                selected = Some((above + top, height));
+            }
+            let settles = self
+                .settling
+                .as_ref()
+                .is_some_and(|s| s.key == key && fresh(s.at));
+            rows.push(Self::place(
+                self.game_row(game, active_key.as_deref() == Some(&key), theme, window, cx),
+                format!("place-{key}"),
+                top,
+                // A dropped row comes from the pointer instead.
+                moves && !settles,
+            ));
+            last_top = top;
+            top += height + rail.gap;
+        }
+        let any_games = !rows.is_empty();
+        // What does not fit is hidden, and the games then scroll.
+        let below = 4. * (rail.row + rail.gap) + rail.divider;
+        let room = self
+            .rail_height
+            .get()
+            .unwrap_or_else(|| window.viewport_size().height - TITLEBAR - STATUS_BAR - RAIL_FOOT);
+        let hidden = if any_games {
+            (above + top + below - f32::from(room)).max(0.)
+        } else {
+            0.
+        };
+        // Less than a pixel over still fits.
+        let hidden = if hidden < 1. { 0. } else { hidden };
+        let scrolls = hidden > 0.;
+        self.games_overflow.set(scrolls);
+        if !scrolls {
+            self.games_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        let after = above + top;
+        let mut top = if config_ok { after } else { rail.pad };
+        let mut fixed = |page: Page, glyph, label: &'static str, cx: &mut Context<Self>| {
+            if self.page == page {
+                selected = Some((top, rail.row));
+            }
+            let row = self.rail_item(
+                label.into(),
+                page,
+                controls::icon(glyph, cx).into_any_element(),
+                label.into(),
+                None,
+                false,
+                theme,
+                window,
+                cx,
+            );
+            // While the games scroll, a new one hides more of them and moves
+            // nothing under them.
+            let place = if scrolls { top - hidden } else { top };
+            let row = Self::place(row, format!("place-{label}"), place, moves && !scrolls);
+            top += rail.row + rail.gap;
+            if label == "Add a game" {
+                top += rail.divider + rail.gap;
+            }
+            row
+        };
+        let pages = config_ok.then(|| {
+            (
+                fixed(Page::Add, glyph::ADD, "Add a game", cx),
+                fixed(Page::Desktop, glyph::DESKTOP, "Desktop", cx),
+            )
+        });
+        let general = fixed(Page::General, glyph::SETTINGS, "General", cx);
+        let about = fixed(Page::About, glyph::INFO, "About", cx);
+        let selection = selected.map(|row| {
+            let games = any_games.then_some((above + last_top, after));
+            self.selection(row, games, hidden, moves, theme)
+        });
 
         div()
             .id("rail")
@@ -1369,140 +1797,154 @@ impl SettingsView {
             .role(gpui::Role::TabList)
             .aria_label("Pages")
             .on_key_down(cx.listener(Self::on_rail_key))
-            .flex()
-            .flex_col()
             .flex_shrink_0()
             .w(RAIL_WIDTH)
             .h_full()
             .px(px(8.))
-            .pb(px(12.))
-            .gap(px(2.))
+            .pb(RAIL_FOOT)
             .border_r_1()
             .border_color(theme.hairline)
-            .when(config_ok, |d| {
-                let rows: Vec<AnyElement> = games
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (key, name, exe))| {
-                        let dot = active_key.as_deref() == Some(key.as_str());
-                        let note = (!name.eq_ignore_ascii_case(&exe)).then(|| exe.into());
-                        let arrived = self
-                            .arrived
-                            .as_ref()
-                            .filter(|(k, _)| *k == key)
-                            .map(|(_, generation)| *generation);
-                        let icon = AppIcons::game(&key, window, cx);
-                        let drag = GameDrag {
-                            key: key.clone(),
-                            name: name.clone().into(),
-                            icon: icon.clone(),
-                        };
-                        let over = theme.selected;
-                        let row = self
-                            .rail_item(
-                                i,
-                                Page::Game(key),
-                                icon.or_glyph(glyph::GAME, theme, cx),
-                                name.into(),
-                                note,
-                                dot,
-                                theme,
-                                window,
-                                cx,
-                            )
-                            // Drag a game onto another to put it there.
-                            .on_drag(drag, |drag, _, _, cx| {
-                                cx.new(|_| GameDragView {
-                                    name: drag.name.clone(),
-                                    icon: drag.icon.clone(),
-                                })
-                            })
-                            .drag_over::<GameDrag>(move |style, _, _, _| style.bg(over))
-                            .on_drop(cx.listener(move |this, drag: &GameDrag, window, cx| {
-                                this.move_game(&drag.key, i, window, cx);
-                            }));
-                        match arrived {
-                            Some(generation) => Self::slide_in(row, generation),
-                            None => row.into_any_element(),
-                        }
-                    })
-                    .collect();
-                // Only the games scroll, so the other pages stay in reach
-                // however long the list gets.
-                let list = div()
-                    .id("games")
+            .child(
+                div()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.games_scroll)
-                    .on_drag_move(cx.listener(|this, event, _, cx| this.drag_game(event, cx)))
-                    .children(rows);
-                d.child(heading("Games"))
-                    .child(
-                        div()
-                            .relative()
+                    .h_full()
+                    .gap(Rail::GAP)
+                    .child(self.watch_rail(cx))
+                    .children(selection)
+                    .when_some(pages, |d, (add, desktop)| {
+                        // Only the games scroll, so the other pages stay in
+                        // reach however long the list gets.
+                        let list = div()
+                            .id("games")
                             .flex()
                             .flex_col()
+                            .gap(Rail::GAP)
                             .min_h_0()
-                            .child(list)
-                            .child(self.games_scrollbar(theme)),
-                    )
-                    .child(self.rail_item(
-                        count,
-                        Page::Add,
-                        controls::icon(glyph::ADD, cx).into_any_element(),
-                        "Add a game".into(),
-                        None,
-                        false,
-                        theme,
-                        window,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .h(px(1.))
-                            .mx(px(12.))
-                            .my(px(8.))
-                            .bg(theme.hairline),
-                    )
-                    .child(self.rail_item(
-                        count + 1,
-                        Page::Desktop,
-                        controls::icon(glyph::DESKTOP, cx).into_any_element(),
-                        "Desktop".into(),
-                        None,
-                        false,
-                        theme,
-                        window,
-                        cx,
-                    ))
-            })
-            .when(!config_ok, |d| d.pt(px(8.)))
-            .child(self.rail_item(
-                count + 2,
-                Page::General,
-                controls::icon(glyph::SETTINGS, cx).into_any_element(),
-                "General".into(),
-                None,
-                false,
+                            // A list that fits clips nothing, so rows can
+                            // glide past its edges.
+                            .when(scrolls, |d| {
+                                d.overflow_y_scroll().track_scroll(&self.games_scroll)
+                            })
+                            .on_drag_move(cx.listener(|this, event, window, cx| {
+                                this.drag_game(event, window, cx);
+                            }))
+                            .children(rows);
+                        d.child(heading("Games"))
+                            .when(any_games, |d| {
+                                d.child(
+                                    div()
+                                        .relative()
+                                        .flex()
+                                        .flex_col()
+                                        .min_h_0()
+                                        .child(list)
+                                        .when(scrolls, |d| {
+                                            d.child(self.games_scrollbar(px(hidden), theme))
+                                        }),
+                                )
+                            })
+                            .child(add)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .h(Rail::DIVIDER)
+                                    .px(px(12.))
+                                    .child(div().w_full().h(px(1.)).bg(theme.hairline)),
+                            )
+                            .child(desktop)
+                    })
+                    .when(!config_ok, |d| d.pt(Rail::PAD))
+                    .child(general)
+                    .child(about),
+            )
+    }
+
+    /// A game's row in the rail: click to open it, drag to move it.
+    fn game_row(
+        &self,
+        game: &Game,
+        engaged: bool,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = game.key();
+        let name: SharedString = game.display_name().to_owned().into();
+        let note = (!name.eq_ignore_ascii_case(&game.exe)).then(|| game.exe.clone().into());
+        let dragged = cx.has_active_drag() && self.drag.as_ref().is_some_and(|d| d.key == key);
+        let icon = AppIcons::game(&key, window, cx);
+        let grab = GameDrag {
+            key: key.clone(),
+            name: name.clone(),
+            icon: icon.clone(),
+        };
+        let view = cx.entity().downgrade();
+        let row = self
+            .rail_item(
+                format!("rail-{key}").into(),
+                Page::Game(key.clone()),
+                icon.or_glyph(glyph::GAME, theme, cx),
+                name,
+                note,
+                engaged,
                 theme,
                 window,
                 cx,
-            ))
-            .child(self.rail_item(
-                count + 3,
-                Page::About,
-                controls::icon(glyph::INFO, cx).into_any_element(),
-                "About".into(),
-                None,
-                false,
-                theme,
-                window,
-                cx,
-            ))
+            )
+            // The row in hand follows the pointer; this one marks where it
+            // would land.
+            .when(dragged, |d| d.opacity(0.35))
+            .on_drag(grab, move |grab, grip, window, cx| {
+                let at = window.mouse_position();
+                let rail = Rail::at(window.scale_factor());
+                let _ = view.update(cx, |this, cx| {
+                    let to = this.games().iter().position(|g| g.key() == grab.key);
+                    this.drag = Some(RailDrag {
+                        key: grab.key.clone(),
+                        grip,
+                        at,
+                        list: Bounds::default(),
+                        to: to.unwrap_or_default(),
+                        rail,
+                    });
+                    cx.notify();
+                });
+                cx.new(|_| GameDragView {
+                    name: grab.name.clone(),
+                    icon: grab.icon.clone(),
+                })
+            });
+        if let Some(settling) = self
+            .settling
+            .as_ref()
+            .filter(|s| s.key == key && fresh(s.at))
+        {
+            let (x, y) = settling.from;
+            row.with_spring(
+                ("settle", settling.generation),
+                gpui::SpringAnimation::new(motion::GLIDE)
+                    .to(gpui::AnimationPhase(0.))
+                    .from(gpui::AnimationPhase(1.)),
+                move |row, away| row.relative().left(px(x * away.0)).top(px(y * away.0)),
+            )
+            .into_any_element()
+        } else if let Some((_, _, generation)) = self
+            .arrived
+            .as_ref()
+            .filter(|(k, at, _)| *k == key && fresh(*at))
+        {
+            // Just added: it fades in and slides a few px from the left, so
+            // the eye finds it.
+            let arrival = Arrival::new(motion::ROW).from(-motion::ROW_TRAVEL, 0.);
+            row.arrive(("arrived", *generation), arrival)
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     // Pickers -------------------------------------------------------------
@@ -1811,8 +2253,7 @@ impl SettingsView {
     /// it fades in while settling 4 px away from its field, so it reads as
     /// coming out of it (gpui cannot scale a div, which is how Emil anchors a
     /// popover to its trigger). Ease-out, so it moves on the first frame.
-    /// Closing is instant: the user has already moved on. With "Animation
-    /// effects" off, gpui draws the end state at once.
+    /// Closing is instant: the user has already moved on.
     fn fade_in(&self, menu: gpui::Stateful<Div>, above: bool) -> AnyElement {
         if !self.picker_fade {
             return menu.into_any_element();
@@ -1822,17 +2263,21 @@ impl SettingsView {
         } else {
             -motion::MENU_DROP
         };
-        menu.with_animation(
-            ElementId::NamedInteger("picker-fade".into(), self.picker_generation),
-            Animation::new(motion::MICRO).with_easing(enter_curve()),
-            move |menu, t| menu.opacity(t).relative().top(px(from * (1. - t))),
+        menu.arrive(
+            ("picker-fade", self.picker_generation),
+            Arrival::new(motion::MICRO).from(0., from),
         )
         .into_any_element()
     }
 
-    /// Escape anywhere in the window takes back a pending Remove.
-    fn on_root_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" && self.confirm_remove.take().is_some() {
+    /// Escape anywhere in the window lets go of a dragged game where it
+    /// was, or takes back a pending Remove.
+    fn on_root_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        let dragging = self.drag.take().is_some() && cx.stop_active_drag(window);
+        if dragging || self.confirm_remove.take().is_some() {
             cx.stop_propagation();
             cx.notify();
         }
@@ -1840,11 +2285,20 @@ impl SettingsView {
 
     // Pages ---------------------------------------------------------------
 
-    fn problem_at(&self, field: Field, theme: &Theme) -> Option<Div> {
-        self.problem
-            .as_ref()
-            .filter(|p| p.field == field)
-            .map(|p| controls::attention(p.message.clone(), theme))
+    /// The problem at `field`, if any. It drops in from the control it is
+    /// about; the same problem again shakes, since nothing else would change.
+    fn problem_at(&self, field: Field, theme: &Theme) -> Option<AnyElement> {
+        let problem = self.problem.as_ref().filter(|p| p.field == field)?;
+        let message = controls::attention(problem.message.clone(), theme);
+        Some(if !fresh(problem.at) {
+            message.into_any_element()
+        } else if problem.again == 0 {
+            let id = ElementId::Name(problem.message.clone().into());
+            let arrival = Arrival::new(motion::MICRO).from(0., -motion::SWAP_RISE);
+            message.arrive(id, arrival).into_any_element()
+        } else {
+            shake(message, ("again", problem.again)).into_any_element()
+        })
     }
 
     /// A right-hand control with notes and its problem, if any, under it.
@@ -1953,8 +2407,9 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(
-                Self::page_title(game.display_name().to_owned(), theme)
-                    .when(engaged, |d| d.child(controls::engaged_chip(theme))),
+                Self::page_title(game.display_name().to_owned(), theme).when(engaged, |d| {
+                    d.child(self.with_throw(controls::engaged_chip(theme), "chip", cx))
+                }),
             )
             .child(controls::row(
                 "Name",
@@ -2067,7 +2522,11 @@ impl SettingsView {
                         d.child(
                             controls::secondary("The game stays on your PC.", theme)
                                 .flex_1()
-                                .min_w_0(),
+                                .min_w_0()
+                                .arrive(
+                                    ("remove-hint", self.confirm_generation),
+                                    Arrival::new(motion::MICRO).from(-motion::SWAP_RISE, 0.),
+                                ),
                         )
                     }),
             )
@@ -2392,7 +2851,7 @@ impl SettingsView {
                     .gap(px(8.))
                     .pt(px(4.))
                     .child(
-                        controls::icon_button(
+                        controls::busy_button(
                             "grant-access",
                             glyph::ADMIN,
                             if waiting {
@@ -2403,7 +2862,6 @@ impl SettingsView {
                             Tone::Primary,
                             waiting,
                             theme,
-                            cx,
                         )
                         .when(!waiting, |d| {
                             d.on_click(cx.listener(|_, _, _, cx| {
@@ -2430,6 +2888,31 @@ impl SettingsView {
                         }),
                     ),
             )
+    }
+
+    fn render_page(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let page = match self.page.clone() {
+            Page::Game(key) => match self.game(&key).cloned() {
+                Some(game) => self.render_game(&game, theme, cx),
+                None => controls::nothing(),
+            },
+            Page::Add => self.render_add(theme, cx),
+            Page::Desktop => self.render_desktop(theme, cx),
+            Page::General => self.render_general(theme, cx),
+            Page::About => self.render_about(theme, cx),
+        };
+        // A page chosen with the pointer comes in from its side of the rail.
+        let (turn, side) = self.turn;
+        if turn == 0 {
+            return page;
+        }
+        let arrival = Arrival::new(motion::PAGE)
+            .from(0., motion::PAGE_TRAVEL * side)
+            .dimmed();
+        div()
+            .child(page)
+            .arrive(("page", turn), arrival)
+            .into_any_element()
     }
 
     // Chrome --------------------------------------------------------------
@@ -2526,25 +3009,26 @@ impl SettingsView {
             (Some(game), false) => format!("{} engaged", game.name).into(),
             (None, false) => "No game running".into(),
         };
-        let mut facts: Vec<Div> = Vec::new();
+        let mut facts: Vec<AnyElement> = Vec::new();
         for status in &snapshot.dimensions {
+            let label = status.kind.label();
             if let Some(error) = &status.error {
-                facts.push(controls::attention(status.kind.labeled_error(error), theme));
+                let text = status.kind.labeled_error(error);
+                let fact = controls::attention(text.clone(), theme);
+                facts.push(fact.swap(label, text).into_any_element());
             } else if let Some(state) = &status.state {
                 let text = status.kind.labeled_value(" ", &state.value);
-                facts.push(if state.engaged {
-                    div()
-                        .text_size(type_size::SECONDARY)
-                        .line_height(px(16.))
-                        .text_color(theme.brass)
-                        .child(text)
+                let ink = if state.engaged {
+                    theme.brass
                 } else {
-                    controls::secondary(text, theme)
-                });
+                    theme.text_secondary
+                };
+                let fact = controls::secondary(text.clone(), theme).text_color(ink);
+                facts.push(fact.swap(label, text).into_any_element());
             }
         }
         if let Some(error) = &snapshot.config_error {
-            facts.push(controls::attention(config_error_line(error), theme));
+            facts.push(controls::attention(config_error_line(error), theme).into_any_element());
         }
         div()
             .id("status")
@@ -2570,7 +3054,8 @@ impl SettingsView {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text)
                     .children(icon)
-                    .child(headline),
+                    .child(headline.clone())
+                    .swap("headline", headline),
             )
             .child(
                 div()
@@ -2672,11 +3157,7 @@ impl SettingsView {
                         d.child(controls::secondary(detail, theme))
                     }),
             )
-            .with_animation(
-                "drop-overlay",
-                Animation::new(motion::MICRO).with_easing(enter_curve()),
-                gpui::Styled::opacity,
-            )
+            .arrive("drop-overlay", Arrival::new(motion::MICRO))
     }
 }
 
@@ -2686,16 +3167,7 @@ impl Render for SettingsView {
         let font = Fonts::global(cx).ui.clone();
         let snapshot = Live::get(cx).snapshot.clone();
 
-        let page: AnyElement = match self.page.clone() {
-            Page::Game(key) => match self.game(&key).cloned() {
-                Some(game) => self.render_game(&game, &theme, cx),
-                None => controls::nothing(),
-            },
-            Page::Add => self.render_add(&theme, cx),
-            Page::Desktop => self.render_desktop(&theme, cx),
-            Page::General => self.render_general(&theme, cx),
-            Page::About => self.render_about(&theme, cx),
-        };
+        let page = self.render_page(&theme, cx);
 
         div()
             .id("settings")

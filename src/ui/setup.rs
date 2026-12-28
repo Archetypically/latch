@@ -16,15 +16,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle,
-    FontWeight, KeyDownEvent, PathPromptOptions, QuitMode, SharedString, TitlebarOptions, Window,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight,
+    KeyDownEvent, PathPromptOptions, QuitMode, SharedString, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions, div,
     prelude::*, px, size,
 };
 
 use super::controls::{self, Tone};
 use super::mark::{MarkState, mark_with};
-use super::theme::{Fonts, TITLEBAR, Theme, enter_curve, glyph, size as type_size, space};
+use super::motion::{Arrival, Look, MotionExt as _, feel};
+use super::theme::{Fonts, TITLEBAR, Theme, glyph, motion, size as type_size, space};
 use super::{Throw, platform};
 use crate::core::setup::megabytes;
 use crate::win::event_access::{self, Outcome};
@@ -44,19 +45,20 @@ pub enum Mode {
 const QUIT_WAIT: Duration = Duration::from_secs(10);
 /// The progress page stays at least this long, so a fast install reads as
 /// a step that happened rather than a flash.
-const MIN_WORKING: Duration = Duration::from_millis(600);
+const MIN_WORKING: Duration = motion::ms(600);
 /// A beat between the last page arriving and the block moving, so the eye
 /// lands on the mark first (Emil: choreograph, one lead at a time).
-const THROW_DELAY: Duration = Duration::from_millis(260);
+const THROW_DELAY: Duration = motion::ms(260);
 /// Page content arrives in up to three parts: the heading, the text, the
-/// controls. Setup is seen once, so it may take a little longer than the
-/// settings window's motion (Jakub: expressive motion for rare moments).
-const ARRIVE: Duration = Duration::from_millis(240);
-const ARRIVE_STAGGER: Duration = Duration::from_millis(70);
+/// controls, one after another on the first page. People see setup once, so
+/// it may take a little longer than the settings window's motion (Jakub:
+/// expressive motion for rare moments).
+const ARRIVE: Duration = motion::ms(240);
+const ARRIVE_STAGGER: Duration = motion::ms(70);
 const ARRIVE_RISE: f32 = 8.;
 /// The working page's bar sweeps once per this long, linearly: it shows
 /// time passing, not progress, so no easing.
-const SWEEP: Duration = Duration::from_millis(1100);
+const SWEEP: Duration = motion::ms(1100);
 
 /// What to do once the window has closed and gpui has returned.
 #[derive(Debug, Default)]
@@ -180,6 +182,8 @@ struct SetupView {
     page: Page,
     /// Bumped on every page change, so each page's arrival plays once.
     generation: u64,
+    /// The page came by going back.
+    back: bool,
     choices: InstallChoices,
     /// The version an upgrade replaces.
     replaces: Option<String>,
@@ -241,6 +245,7 @@ impl SetupView {
             generation: 0,
             choices: InstallChoices::current(),
             replaces: win_setup::installed_version(),
+            back: false,
             remove_data: false,
             remove_access: access_granted,
             access_granted,
@@ -260,6 +265,7 @@ impl SetupView {
     }
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.back = page == Page::Welcome;
         self.page = page;
         self.generation = self.generation.wrapping_add(1);
         cx.notify();
@@ -506,25 +512,23 @@ fn install_dir_in(picked: &Path) -> String {
 // Drawing ------------------------------------------------------------------
 
 impl SetupView {
-    /// One part of a page arriving: it fades in and rises a few px, each
-    /// part a little after the one above it. Plays once per page.
+    /// One part of a page arriving: it fades in and rises a few px. Going
+    /// back, it comes from above instead. Plays once per page.
     fn arrive(&self, index: u32, part: Div) -> AnyElement {
-        let delay = ARRIVE_STAGGER * index;
-        let total = ARRIVE + delay;
-        let lead = delay.as_secs_f32() / total.as_secs_f32();
-        let ease = enter_curve();
-        part.with_animation(
-            ElementId::NamedInteger("arrive".into(), self.generation * 8 + u64::from(index)),
-            Animation::new(total),
-            move |part, t| {
-                let t = ease(((t - lead) / (1. - lead)).clamp(0., 1.));
-                part.opacity(t).relative().top(px(ARRIVE_RISE * (1. - t)))
-            },
-        )
-        .into_any_element()
+        let rise = if self.back { -ARRIVE_RISE } else { ARRIVE_RISE };
+        let arrival = Arrival::new(ARRIVE).from(0., rise);
+        // Only the first page staggers. A later one replaces a full page, so
+        // its parts come together and never leave that space empty.
+        let arrival = if self.generation == 0 {
+            arrival.after(ARRIVE_STAGGER * index)
+        } else {
+            arrival.dimmed()
+        };
+        part.arrive(("arrive", self.generation * 8 + u64::from(index)), arrival)
+            .into_any_element()
     }
 
-    fn heading(&self, title: &str, theme: &Theme, cx: &App) -> AnyElement {
+    fn heading(&self, title: &str, theme: &Theme, cx: &App) -> Div {
         // Installed reads as engaged. Until the last page's throw, the block
         // stays where the flow started: out for setup, in for uninstall.
         let state = MarkState {
@@ -539,22 +543,25 @@ impl SetupView {
             at: None,
             from: 0.,
         });
-        self.arrive(
-            0,
-            div()
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .child(mark_with("setup-mark", state, throw, 0, 40., theme, cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(type_size::TITLE)
-                        .line_height(px(28.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(title.to_owned()),
-                ),
+        // The mark stands on every page, so only the first brings it in.
+        let mark = mark_with("setup-mark", state, throw, 0, 40., theme, cx);
+        let mark = if self.generation == 0 {
+            let arrival = Arrival::new(ARRIVE).from(0., ARRIVE_RISE);
+            div().child(mark).arrive("mark", arrival).into_any_element()
+        } else {
+            mark
+        };
+        div().flex().items_center().gap(px(16.)).child(mark).child(
+            self.arrive(
+                0,
+                div()
+                    .min_w_0()
+                    .text_size(type_size::TITLE)
+                    .line_height(px(28.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(title.to_owned()),
+            ),
         )
     }
 
@@ -564,6 +571,13 @@ impl SetupView {
             .line_height(px(20.))
             .text_color(theme.text_secondary)
             .child(text.into())
+    }
+
+    /// What went wrong, if anything. It drops in like the ones in settings.
+    fn problem(&self, theme: &Theme) -> Option<impl IntoElement> {
+        let error = self.error.clone()?;
+        let arrival = Arrival::new(motion::MICRO).from(0., -motion::SWAP_RISE);
+        Some(controls::attention(error.clone(), theme).arrive(SharedString::from(error), arrival))
     }
 
     /// A large choice on the first page: a glyph, a label, a note.
@@ -588,11 +602,18 @@ impl SetupView {
             .px(px(14.))
             .rounded(space::RADIUS_CONTROL)
             .border_1()
-            .border_color(theme.hairline)
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .hover(move |s| s.bg(theme.hover).border_color(theme.control_border))
-            .active(move |s| s.bg(theme.pressed))
             .focus_visible(move |s| s.border_color(theme.focus))
+            .child(feel(
+                Look::fill(
+                    gpui::transparent_black(),
+                    theme.hover,
+                    theme.pressed,
+                    space::RADIUS_CONTROL,
+                )
+                .outline(theme.hairline, theme.control_border),
+            ))
             .child(controls::icon(icon, cx).text_color(theme.text))
             .child(
                 div()
@@ -678,9 +699,7 @@ impl SetupView {
             .gap(px(20.))
             .child(self.heading("Upgrade Latch", theme, cx))
             .child(self.arrive(1, Self::body(text, theme)))
-            .when_some(self.error.clone(), |d, error| {
-                d.child(controls::attention(error, theme))
-            })
+            .children(self.problem(theme))
     }
 
     #[allow(clippy::too_many_lines)] // one page's element tree
@@ -716,7 +735,8 @@ impl SetupView {
                             .text_size(type_size::SECONDARY)
                             .line_height(px(16.))
                             .text_color(theme.text_secondary)
-                            .child(self.choices.dir.clone()),
+                            .child(self.choices.dir.clone())
+                            .swap("dir", self.choices.dir.clone()),
                     ),
             )
             .child(
@@ -792,9 +812,7 @@ impl SetupView {
                             |this, on| this.choices.autostart = on,
                             cx,
                         ))
-                        .when_some(self.error.clone(), |d, error| {
-                            d.child(div().pt(px(12.)).child(controls::attention(error, theme)))
-                        }),
+                        .children(self.problem(theme).map(|p| div().pt(px(12.)).child(p))),
                 ),
             )
     }
@@ -853,9 +871,7 @@ impl SetupView {
             ))
             .child(self.arrive(
                 2,
-                choices.when_some(self.error.clone(), |d, error| {
-                    d.child(div().pt(px(12.)).child(controls::attention(error, theme)))
-                }),
+                choices.children(self.problem(theme).map(|p| div().pt(px(12.)).child(p))),
             ))
     }
 
@@ -898,7 +914,7 @@ impl SetupView {
                         .flex()
                         .flex_col()
                         .gap(px(10.))
-                        .child(Self::body(label, theme))
+                        .child(Self::body(label, theme).swap("step", label))
                         .child(
                             div()
                                 .relative()

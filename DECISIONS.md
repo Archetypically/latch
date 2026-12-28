@@ -247,10 +247,11 @@ relative offsets for every animation.
 - **Press scale** (`scale(0.97)`): gpui cannot transform a div; pressed fills
   stand in.
 - **Window-level motion:** gpui cannot animate a window or its Mica backdrop,
-  so the flyout's panel appears at once and only its content travels. Needs a
-  feel check on Windows.
+  so the flyout's panel appears at once and only its content travels.
+  **December 28th:** Latch now moves the window itself (see "Motion").
 - **Fades under reduced motion:** gpui's flag skips the whole animation, so
   reduced motion also drops the 120 to 160 ms fades that Emil would keep.
+  **December 28th:** the fades now stay (see "Motion").
 
 ### Rules I did not follow, for your call
 
@@ -265,7 +266,8 @@ relative offsets for every animation.
 - **The filled button shows keyboard focus weakly** (border colour change
   only). A proper outer ring needs a shadow ring I could not check renders.
 - **Keyboard-opened flyout also animates**, because the tray reports clicks
-  and keys as one event. If you disagree: pass a keyboard flag from the tray.
+  and keys as one event. **December 28th:** Latch now checks whether the
+  pointer rests on the icon, and without it the flyout appears at once.
 - **Site: section links hide below 640 px** with no menu; a menu would need
   new design. **Older browsers without `light-dark()` stay light.** **Curly
   quotes** win over unslop's straight-quote rule in rendered text.
@@ -395,7 +397,8 @@ and his own unslop skill (Archetypically/skills) on the copy.
   it shows time.
 - **Skipped:** page transitions in settings (people click the rail often;
   Jakub keeps tab content instant), hover transitions and press scale (gpui
-  has no transitions or transforms on divs).
+  has no transitions or transforms on divs). **December
+  28th:** pages, hover and press now move (see "Motion").
 - **Review fixes** (an independent reviewer read the change): a switch tap
   whose release arrived before gpui drew the drag listener now lands in the
   switch's click instead of flipping the switch on the next click anywhere;
@@ -634,9 +637,8 @@ references to 'Latch does X', let's instead make it just the simplest possible
 phrase". The app, setup, the log, `--help`, the website, the README and these
 docs now follow that. DESIGN.md "Words" holds the rule.
 
-- **Code comments keep their wording for now.** Nobody sees them outside the
-  source, and rewording them in some 40 files would tangle the paused
-  animation branch. If you disagree: do it once that branch lands.
+- **Code comments follow it too,** since the animations landed on December
+  28th.
 - **The last ask covers what people read while they use Latch:** the app,
   setup, the tray, errors and the website. SPEC.md, DESIGN.md and this file
   still name Latch, because they describe it from outside. If you disagree:
@@ -670,6 +672,43 @@ Evan tested 0.1.0-beta.1: "I have Fortnite installed, but no dice".
 - **The log now explains a miss:** why Latch skipped an entry, or which store's
   records it could not find. Each line shows once per run, since a scan runs
   every time Add a game opens.
+
+## Motion (Monday, December 28th, 2026)
+
+Evan asked: "Did we run our standard UI skills against the UI? We need
+animations and interactions". Earlier passes left most of the UI still.
+DESIGN.md "Motion" lists what moves now.
+
+- **Hover and press move, as fills.** gpui cannot scale a div, so a pressed
+  fill pulls its edges in 1 px instead of shrinking the button to 0.96.
+- **Settings pages arrive in 160 ms.** Jakub keeps tab content instant. The
+  rail's selection already travels, and a page that comes from the same side
+  ties the two together. Arrow keys still switch at once. If you disagree: set
+  `motion::PAGE` to 1 ms.
+- **A page starts 40% visible.** From nothing, every click flashed an empty
+  window for a few frames.
+- **The flyout's window moves, not its content.** It starts against the
+  taskbar and stops 12 px away.
+- **Reduced motion keeps the fades** and drops the travel, as Emil asks. gpui's
+  own flag drops both, so Latch draws its arrivals itself.
+- **A click causes motion, a reload does not.** A switch or page moves only
+  within a second of the pointer's click.
+- **Rejected:** closing animations on the flyout and dropdowns, rows that
+  arrive one after another, a highlight that follows the pointer down a list,
+  hold to delete, buttons and windows that change size as they animate, search
+  results that move while you type, a spinner on anything under 300 ms, sound,
+  and the caption buttons and tray menu, which Windows draws.
+- **What ran.** Windows runners recorded each animation at a tenth of its
+  speed, at 100% and 125% scale, with Windows' animation effects on and off. I
+  checked the frames, and two agents that wrote none of this reviewed the code:
+  18 findings, 16 fixed.
+- **Two small flaws stay.** Flick the pointer out of the window from a segment,
+  and its label stays bright until the pointer returns. Press a row about a
+  second after dropping it, and that drag can miss its start. Both cost more
+  code than they deserve. If you disagree: gate the segment's hover on the
+  window, and keep a settled row under one element id.
+- **What did not run.** The runners have no graphics card, so nobody has judged
+  smoothness on a real screen.
 
 ## Review findings I left alone
 

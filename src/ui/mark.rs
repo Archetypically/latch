@@ -76,7 +76,8 @@ pub fn mark_with(
             .top(u(top))
             .w(u(width))
             .h(u(height))
-            .rounded(u(RADIUS))
+            .rounded_tr(u(RADIUS))
+            .rounded_br(u(RADIUS))
             .bg(ink)
     };
     let block = if state.attention {
@@ -147,10 +148,15 @@ pub fn mark_with(
         .relative()
         .flex_shrink_0()
         .size(px(size))
-        // Frame: the stem and the foot overlap at the corner, so the L
-        // reads as one shape with its inner corner square.
-        .child(bar(2., 2., 4., 12.))
-        .child(bar(2., 10., 12., 4.))
+        // Frame: the foot starts where the stem ends, so the L reads as one
+        // shape, also half faded in. Its inner corner stays square.
+        .child(
+            bar(2., 2., 4., 12.)
+                .rounded_tl(u(RADIUS))
+                .rounded_bl(u(RADIUS))
+                .rounded_br(px(0.)),
+        )
+        .child(bar(6., 10., 8., 4.))
         .children(block)
         .into_any_element()
 }

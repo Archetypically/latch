@@ -21,14 +21,14 @@ use crate::core::stores::FoundGame;
 use crate::ui::Live;
 use crate::ui::app_icon::{AppIcon, AppIcons};
 use crate::ui::controls::{self, Tone};
+use crate::ui::motion::{Arrival, Look, MotionExt as _, feel};
 use crate::ui::text_input::{Dropdown, Revert};
-use crate::ui::theme::{Fonts, TITLEBAR, Theme, glyph, size as type_size, space};
+use crate::ui::theme::{Fonts, TITLEBAR, Theme, glyph, motion, size as type_size, space};
 
 /// A row holds a name over a file name, like the rail's.
 const ROW: f32 = 48.;
 /// The most rows shown at once. The half row says there are more.
 const ROWS: f32 = 6.5;
-const STATUS_BAR: f32 = 36.;
 /// A game's files take the place of its row, so the second half of a double
 /// click, or a held Enter, would land on one unread. This long passes first.
 const READ_FOR: Duration = Duration::from_millis(600);
@@ -58,13 +58,16 @@ pub(super) struct Search {
     at: Option<usize>,
     /// The game whose exe is being chosen; the list then shows its files.
     choosing: Option<FoundGame>,
+    /// Counts steps the pointer took into a game's files (1) and back (-1), so
+    /// each side of the step arrives once, from where it lies.
+    step: (u64, f32),
     /// When the question appeared, or someone last answered it too soon.
     asked: Option<Instant>,
     scroll: gpui::UniformListScrollHandle,
 }
 
 /// What a row shows.
-struct Look {
+struct RowLook {
     icon: AnyElement,
     title: SharedString,
     /// The title is a file name.
@@ -139,6 +142,7 @@ impl SettingsView {
 
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search.open = false;
+        self.search.step = (0, 0.);
         if self.search.choosing.take().is_some() {
             self.list_rows();
         }
@@ -277,9 +281,9 @@ impl SettingsView {
 
     /// Escape goes back one step: from a game's files to the search, then
     /// closes the list, then clears the field.
-    fn on_search_escape(&mut self, _: &Revert, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_search_escape(&mut self, _: &Revert, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.choosing.is_some() && self.search.open {
-            self.back_to_search(cx);
+            self.back_to_search(window, cx);
         } else if self.search.open {
             self.close_search(cx);
         } else if !self.search.typed.is_empty() {
@@ -290,7 +294,8 @@ impl SettingsView {
         cx.stop_propagation();
     }
 
-    fn back_to_search(&mut self, cx: &mut Context<Self>) {
+    fn back_to_search(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.step(-1., window);
         let game = self.search.choosing.take();
         self.list_rows();
         // Back on the game it came from.
@@ -301,6 +306,14 @@ impl SettingsView {
                 .scroll_to_item(at, ScrollStrategy::Center);
         }
         cx.notify();
+    }
+
+    /// The open list swaps the finds for a game's files, or back. Keys skip
+    /// the movement.
+    fn step(&mut self, side: f32, window: &Window) {
+        if !window.last_input_was_keyboard() {
+            self.search.step = (self.search.step.0.wrapping_add(1), side);
+        }
     }
 
     /// Enter in the field.
@@ -346,6 +359,7 @@ impl SettingsView {
                     } else if game.sure {
                         self.add_found(&game, game.exe(), window, cx);
                     } else {
+                        self.step(1., window);
                         self.search.choosing = Some(game);
                         self.search.asked = Some(Instant::now());
                         // The best guess, so a second Enter takes it.
@@ -536,7 +550,7 @@ impl SettingsView {
         // As tall as its rows, as long as that fits above the status bar.
         let bottom = field.map_or(TITLEBAR * 5., |field| field.bottom() + px(6.));
         let chrome = f32::from(space::LIST_GAP) * 2.
-            + STATUS_BAR
+            + f32::from(super::STATUS_BAR)
             + 10.
             + if heading.is_some() { 36. } else { 0. };
         let room = f32::from(window.viewport_size().height - bottom) - chrome;
@@ -559,9 +573,15 @@ impl SettingsView {
             .track_scroll(&self.search.scroll)
             .h(px(rows * ROW))
         });
-        let menu = controls::list_panel("search-list", label, &theme)
-            .children(heading)
-            .children(list);
+        let content = div().flex().flex_col().children(heading).children(list);
+        let (step, side) = self.search.step;
+        let content = if step == 0 {
+            content.into_any_element()
+        } else {
+            let arrival = Arrival::new(motion::MICRO).from(motion::MENU_DROP * side, 0.);
+            content.arrive(("step", step), arrival).into_any_element()
+        };
+        let menu = controls::list_panel("search-list", label, &theme).child(content);
         Some(self.hang(menu, false))
     }
 
@@ -588,7 +608,13 @@ impl SettingsView {
         }
         // A problem with the last try, over a list that opened again after it.
         if let Some(problem) = self.problem_at(Field::Add, theme) {
-            return Some(problem.px(px(8.)).py(px(10.)).into_any_element());
+            return Some(
+                div()
+                    .px(px(8.))
+                    .py(px(10.))
+                    .child(problem)
+                    .into_any_element(),
+            );
         }
         let typed_only = matches!(search.rows.as_slice(), [Row::Typed(_)]);
         let text = if search.finds.is_none() && (search.rows.is_empty() || typed_only) {
@@ -606,7 +632,6 @@ impl SettingsView {
     /// Back from a game's files. Keys use Escape, so it takes no focus from
     /// the field.
     fn back_button(theme: &Theme, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
-        let (hover, pressed) = (theme.hover, theme.pressed);
         div()
             .id("search-back")
             .role(gpui::Role::Button)
@@ -619,20 +644,27 @@ impl SettingsView {
             .rounded(space::RADIUS_CHIP)
             .cursor_pointer()
             .text_color(theme.text)
-            .hover(move |s| s.bg(hover))
-            .active(move |s| s.bg(pressed))
+            .child(
+                feel(Look::fill(
+                    gpui::transparent_black(),
+                    theme.hover,
+                    theme.pressed,
+                    space::RADIUS_CHIP,
+                ))
+                .borderless(),
+            )
             .child(controls::icon(glyph::BACK, cx).top_0())
-            .on_click(cx.listener(|this, _, _, cx| this.back_to_search(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.back_to_search(window, cx)))
     }
 
-    fn look(&self, at: usize, theme: &Theme, window: &Window, cx: &App) -> Look {
+    fn look(&self, at: usize, theme: &Theme, window: &Window, cx: &App) -> RowLook {
         let icon = |path: Option<&Path>, fallback| {
             path.map_or(AppIcon::Missing, |path| AppIcons::exe(path, window, cx))
                 .or_glyph(fallback, theme, cx)
         };
         if let Some(game) = &self.search.choosing {
             let Some(exe) = game.exes.get(at) else {
-                return Look {
+                return RowLook {
                     icon: controls::icon(glyph::BROWSE, cx).into_any_element(),
                     title: "Browse its folder…".into(),
                     mono: false,
@@ -645,7 +677,7 @@ impl SettingsView {
                 .and_then(|dir| dir.strip_prefix(&game.folder).ok())
                 .map(|dir| dir.display().to_string())
                 .filter(|dir| !dir.is_empty());
-            return Look {
+            return RowLook {
                 icon: icon(Some(exe), glyph::GAME),
                 title: file_name(exe).to_owned().into(),
                 mono: true,
@@ -657,7 +689,7 @@ impl SettingsView {
         match self.search.rows.get(at) {
             Some(Row::Typed(exe)) => {
                 let listed = self.has_exe(exe);
-                Look {
+                RowLook {
                     icon: match typed_path(&self.search.typed, exe) {
                         Some(path) => icon(Some(&path), glyph::ADD),
                         None => controls::icon(glyph::ADD, cx).into_any_element(),
@@ -682,7 +714,7 @@ impl SettingsView {
                         let in_list = game.exes.iter().find(|exe| self.has_exe(file_name(exe)));
                         let path = in_list.map_or(game.exe(), PathBuf::as_path);
                         let exe = file_name(path);
-                        Look {
+                        RowLook {
                             icon: icon(Some(path), glyph::GAME),
                             title: game.name.clone().into(),
                             mono: false,
@@ -695,7 +727,7 @@ impl SettingsView {
                             note: Some(note),
                         }
                     }
-                    Found::App(app) => Look {
+                    Found::App(app) => RowLook {
                         icon: icon(app.path.as_deref(), glyph::APP),
                         title: app.exe.clone().into(),
                         mono: true,
@@ -704,7 +736,7 @@ impl SettingsView {
                     },
                 }
             }
-            _ => Look {
+            _ => RowLook {
                 icon: controls::nothing(),
                 title: SharedString::default(),
                 mono: false,
@@ -724,7 +756,7 @@ impl SettingsView {
     ) -> AnyElement {
         let theme = *theme;
         let fonts = Fonts::global(cx).clone();
-        let Look {
+        let RowLook {
             icon,
             title,
             mono,
@@ -751,9 +783,10 @@ impl SettingsView {
             .aria_selected(highlighted)
             .aria_position_in_set(at + 1)
             .aria_size_of_set(count)
-            .when(highlighted, |d| {
-                d.aria_active_descendant().bg(theme.selected)
-            })
+            .when(
+                highlighted,
+                gpui::StatefulInteractiveElement::aria_active_descendant,
+            )
             .flex()
             .items_center()
             .gap(px(12.))
@@ -763,8 +796,7 @@ impl SettingsView {
             .rounded(space::RADIUS_CHIP)
             .cursor_pointer()
             .text_color(theme.text)
-            .when(!highlighted, |d| d.hover(move |s| s.bg(theme.hover)))
-            .active(move |s| s.bg(theme.pressed))
+            .child(feel(Look::option(highlighted, &theme)).borderless())
             .child(icon)
             .child(
                 div()

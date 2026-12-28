@@ -10,6 +10,7 @@ use super::{Field, SettingsView, paths, sentence};
 use crate::core::state::UpdateStatus;
 use crate::ui::Live;
 use crate::ui::controls::{self, Tone};
+use crate::ui::motion::MotionExt as _;
 use crate::ui::theme::{Fonts, Theme, glyph, size as type_size, space};
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -52,18 +53,20 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(Self::page_title("About", theme))
-            .child(controls::row(
+            .child(controls::row_with(
                 format!("Latch {}", status.version),
-                (!update_failed).then(|| update_text.clone()),
+                (!update_failed).then(|| {
+                    controls::secondary(update_text.clone(), theme)
+                        .swap("update-status", update_text.clone())
+                }),
                 false,
-                controls::icon_button(
+                controls::busy_button(
                     "check-now",
                     glyph::SYNC,
                     "Check now",
                     Tone::Quiet,
                     busy,
                     theme,
-                    cx,
                 )
                 .when(!busy, |d| {
                     d.on_click(cx.listener(|_, _, _, cx| {
@@ -72,12 +75,18 @@ impl SettingsView {
                 }),
                 theme,
             ))
-            .when(update_failed, |d| {
-                d.child(
-                    div()
-                        .py(px(8.))
-                        .child(controls::attention(update_text, theme)),
-                )
+            .child({
+                let error = if update_failed {
+                    update_text
+                } else {
+                    SharedString::default()
+                };
+                div()
+                    .when(update_failed, |d| {
+                        d.py(px(8.))
+                            .child(controls::attention(error.clone(), theme))
+                    })
+                    .swap("update-failed", error)
             })
             .child(controls::row(
                 "Check for updates daily",

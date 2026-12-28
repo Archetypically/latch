@@ -142,27 +142,42 @@ and never acts as a button or a state.
 
 ## Motion
 
-- The throw: the block drops into the crook from 2 units up and to the right,
-  fading in, over 180 ms, `cubic-bezier(0.2, 0, 0, 1)`. Release lifts it back
-  out over 150 ms, same curve: exits run faster than entrances (Emil
-  Kowalski's rule).
-- Arrivals: the flyout fades in and travels 6 px out of the taskbar edge over
-  160 ms, `cubic-bezier(0.23, 1, 0.32, 1)`. Closing takes no time.
-- Switches: the knob slides on a critically damped spring (0.15 s response,
-  about 150 ms, no bounce), only when the user flips it. While you hold it,
-  the knob follows the pointer 1:1 and widens 4 px; when you let go, it
-  springs to the nearer side.
-- Segmented controls: the selection fill slides to the clicked option on
-  the switch's spring. Keys move it at once.
-- Setup: page content arrives in up to three parts, 240 ms each, 70 ms apart,
-  rising 8 px. People see it once, so it can take longer than settings. The
-  last page drops the block in (install) or lifts it out (uninstall).
-- Grace notes in settings: a new or moved game's row slides in 6 px over
-  200 ms; "Saved" fades in fast and out slowly; Remove's confirm window
-  drains linearly along the button.
-- Everything else: 120 ms opacity or position, never bounce, never animate
-  layout size.
-- Respect reduced motion: state changes still show, without the slide.
+Motion answers the pointer, shows where something came from or marks a change.
+Arrivals ease out on `cubic-bezier(0.23, 1, 0.32, 1)`. Things you move ride a
+spring with no bounce. Every value lives in `src/ui/theme.rs` `motion`.
+
+- **The throw leads.** The block drops into the crook from 2 units up and to
+  the right, fading in, over 180 ms, `cubic-bezier(0.2, 0, 0, 1)`. Release
+  lifts it out over 150 ms, same curve: exits run faster than entrances (Emil
+  Kowalski's rule). A change halfway turns the block around where it stands.
+- **Hover and press:** a control's fill fades in over 80 ms and out over
+  140 ms. A press darkens it and pulls its edges in 1 px within 50 ms, then
+  lets go over 150 ms.
+- **The flyout** rises 12 px out of the taskbar edge as a whole window, over
+  160 ms. It closes at once.
+- **The rail:** the selection glides to the page you click, and the page comes
+  8 px from that side over 160 ms. A new game's row fades in and moves 6 px
+  over 200 ms while the others make room. A dragged row follows the pointer.
+- **Switches** slide on a spring of about 150 ms. While you hold the knob, it
+  follows the pointer and widens 4 px. The segmented fill slides on the same
+  spring.
+- **Actions report back.** A check replaces the icon for 1.2 s after Re-apply
+  and Release all, growing from half size. A ring turns while Latch looks for
+  an update. "Saved" fades in fast and out slowly. Remove's confirm window
+  drains along the button.
+- **Words that change** rise 4 px over 150 ms. An error drops in the same way,
+  and shakes once if you repeat the mistake.
+- **Dropdowns** drop 4 px over 120 ms and close at once.
+- **Setup:** the first page arrives in up to three parts, 240 ms each, 70 ms
+  apart, rising 8 px. Later pages arrive in one piece, and Back brings them
+  from above. The mark stays put. The last page throws the block in (install)
+  or lifts it out (uninstall).
+- **The keyboard never waits.** Pages, menus, focus and the flyout change at
+  once from the keyboard, and so does everything after a config reload. Only a
+  switch slides on Space, and its setting has already changed.
+- **Nothing** bounces, loops while idle, or animates a control's size.
+- **With Windows' animation effects off,** nothing travels or shakes, and the
+  fades stay.
 
 ## Words
 

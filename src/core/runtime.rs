@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::core::config::{Config, ConfigError};
 use crate::core::dimension::{Dimension, DimensionKind, DimensionState, Profile};
-use crate::core::state::{ActiveGame, Command, DimensionStatus, Notice, Snapshot};
+use crate::core::state::{ActiveGame, Command, DimensionStatus, Finished, Notice, Snapshot};
 use crate::core::watcher::{Detector, RunningGame, winner};
 
 /// At most one compatibility restart per game in this window.
@@ -113,6 +113,7 @@ pub struct Runtime {
     active: Option<(String, Profile)>,
     paused: bool,
     hold: Hold,
+    finished: Finished,
     /// A forced reload changed the config; the next tick treats it as changed.
     config_dirty: bool,
     /// Pids seen before, so a compatibility restart only fires on first sight.
@@ -172,6 +173,7 @@ impl Runtime {
             active: None,
             paused: false,
             hold: Hold::None,
+            finished: Finished::default(),
             config_dirty: false,
             seen: HashSet::new(),
             seen_at: HashMap::new(),
@@ -236,6 +238,7 @@ impl Runtime {
                     // No game: undo any manual override by releasing to the desktop.
                     None => self.release_all(),
                 }
+                self.finished.reapply = self.finished.reapply.wrapping_add(1);
             }
             Command::ReleaseAll => {
                 self.release_all();
@@ -245,6 +248,7 @@ impl Runtime {
                 } else {
                     Hold::None
                 };
+                self.finished.release = self.finished.release.wrapping_add(1);
             }
             &Command::SetPaused(paused) => {
                 self.paused = paused;
@@ -563,6 +567,7 @@ impl Runtime {
             config_error: self.config.error.clone(),
             overridden: self.hold != Hold::None,
             detection: self.detector.status(),
+            finished: self.finished,
         }
     }
 
