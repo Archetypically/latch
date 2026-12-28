@@ -50,8 +50,9 @@ const MIN_WORKING: Duration = motion::ms(600);
 /// lands on the mark first (Emil: choreograph, one lead at a time).
 const THROW_DELAY: Duration = motion::ms(260);
 /// Page content arrives in up to three parts: the heading, the text, the
-/// controls. Setup is seen once, so it may take a little longer than the
-/// settings window's motion (Jakub: expressive motion for rare moments).
+/// controls, one after another on the first page. People see setup once, so
+/// it may take a little longer than the settings window's motion (Jakub:
+/// expressive motion for rare moments).
 const ARRIVE: Duration = motion::ms(240);
 const ARRIVE_STAGGER: Duration = motion::ms(70);
 const ARRIVE_RISE: f32 = 8.;
@@ -511,18 +512,20 @@ fn install_dir_in(picked: &Path) -> String {
 // Drawing ------------------------------------------------------------------
 
 impl SetupView {
-    /// One part of a page arriving: it fades in and rises a few px, each
-    /// part a little after the one above it. Going back, it comes from above
-    /// instead. Plays once per page.
+    /// One part of a page arriving: it fades in and rises a few px. Going
+    /// back, it comes from above instead. Plays once per page.
     fn arrive(&self, index: u32, part: Div) -> AnyElement {
         let rise = if self.back { -ARRIVE_RISE } else { ARRIVE_RISE };
-        part.arrive(
-            ("arrive", self.generation * 8 + u64::from(index)),
-            Arrival::new(ARRIVE)
-                .after(ARRIVE_STAGGER * index)
-                .from(0., rise),
-        )
-        .into_any_element()
+        let arrival = Arrival::new(ARRIVE).from(0., rise);
+        // Only the first page staggers. A later one replaces a full page, so
+        // its parts come together and never leave that space empty.
+        let arrival = if self.generation == 0 {
+            arrival.after(ARRIVE_STAGGER * index)
+        } else {
+            arrival.dimmed()
+        };
+        part.arrive(("arrive", self.generation * 8 + u64::from(index)), arrival)
+            .into_any_element()
     }
 
     fn heading(&self, title: &str, theme: &Theme, cx: &App) -> Div {

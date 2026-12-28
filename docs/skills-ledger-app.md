@@ -5,15 +5,34 @@ sentences, commit `26ae82c` on `wip/polish-app`. Nobody has seen these changes
 render: I wrote and linted them on Linux, so Windows has not confirmed any
 visual claim below.
 
+## Third pass: motion and interactions (December 28th, 2026)
+
+Evan asked for "animations and interactions". This pass supersedes the notes
+below wherever they differ; DESIGN.md "Motion" holds the values.
+
+| Skill | What it changed |
+| --- | --- |
+| find-animation-opportunities | Found the gaps: no hover or press motion, pages and rail selection that jumped, a flyout that rose inside a still window, Re-apply and Release all with no answer |
+| better-motion | Interruptible springs for the switch, the segmented fill and the rail; exits faster than entrances; fades that stay under reduced motion; a slow build (`LATCH_SLOW=1`) for checking frames |
+| animate, choreograph | One lead per event: the block throws, and the chip and status words follow 60 ms later |
+| gestures | A dragged rail row follows the pointer and drops into place; a release outside the window drops it too |
+| remove-animations | Kept keys, reloads, closing, search results and list hover free of travel |
+| animation-performance | Nothing asks for frames at rest: 0 to 16 ms of CPU over 8 seconds with settings open |
+| evans-ui-pass | A review by an agent that wrote none of it: 12 findings, all fixed |
+
+Translated: gpui has no transforms on divs, so a press moves the fill's edges
+by 1 px instead of scaling the button to 0.96. gpui has no blur filter, so icon
+swaps fade without one.
+
 ## How web rules translated
 
 | Web rule | In gpui here |
 | --- | --- |
-| `prefers-reduced-motion` | Latch reads Windows "Animation effects" into `cx.set_reduce_motion`; gpui's `with_animation` then draws the end state |
+| `prefers-reduced-motion` | Latch reads Windows "Animation effects" into `cx.set_reduce_motion`; travel stops and fades stay |
 | `:focus-visible` | `.focus_visible(...)` on a border that stays transparent at rest, so the ring never shifts layout |
 | Hit areas 24 to 44 px | Minimum control bounds: controls 32 px tall, rows 36 to 40 px, switch 46 x 26 |
 | Layout shift | Stable element sizes: no weight change on selection, labels that swap keep their row width |
-| CSS transitions | None in gpui; a one-shot `with_animation` with a counter as its key plays once per change |
+| CSS transitions | `with_spring`, and small elements of our own in `src/ui/motion.rs` that keep their state by id |
 | `aria-disabled` | gpui has no disabled role: a disabled control drops its tab stop and click handler and dims |
 | `text-wrap: balance` | Not available; I kept copy to one or two short sentences instead |
 
@@ -37,7 +56,8 @@ What moves now (tokens in `src/ui/theme.rs` `motion`):
 | Dropdown | A click opens it | Fades in and settles 4 px down from its trigger | 120 ms, `cubic-bezier(0.23, 1, 0.32, 1)` |
 | Switch knob, track and edge | A click, Enter or Space on that switch | Knob slides 18 px, track fill and colors follow it | Critically damped spring, 0.15 s response (about 150 ms), no bounce |
 
-Nothing else moves: no hover motion, no exit animations, no animated sizes.
+Nothing else moved in that pass: no hover motion, no exit animations, no
+animated sizes.
 
 ### emil-design-eng, animate
 - Applied: the frequency gate. The flyout opens a few times a day and a dropdown occasionally: standard motion. Rail and menu arrow keys, Tab, and keyboard-opened dropdowns stay instant.
