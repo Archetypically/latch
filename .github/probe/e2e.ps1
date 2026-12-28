@@ -11,6 +11,7 @@ $csc='C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 'class G { static void Main() { System.Threading.Thread.Sleep(2500); } }' | Set-Content $d\g.cs; & $csc /nologo /out:$d\Overwatch.exe $d\g.cs
 'class Q { static void Main() { System.Threading.EventWaitHandle.OpenExisting("Local\\Latch.Quit").Set(); } }' | Set-Content $d\q.cs; & $csc /nologo /out:$d\quit.exe $d\q.cs
 $K='22fb2cd6-0e7b-422b-a0c7-2fad1fd0e716'; $S='6c1e7a52-3f0d-4b8e-9a61-5d2c8e4fb173'
+$null=New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE; Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE DisablePrivacyExperience 1 -Type DWord; Get-Process WWAHost,UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force
 $bytes=[byte[]]::new(18); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
 $pw=ConvertTo-SecureString ('Aa1!'+[Convert]::ToBase64String($bytes)) -AsPlainText -Force
 function New-Person($name,$group) { $u=New-LocalUser -Name $name -Password $pw; Add-LocalGroupMember -SID $group -Member $name; @{ Name=$name; Sid=$u.SID.Value; Cred=[pscredential]::new("$env:COMPUTERNAME\$name",$pw) } }
@@ -27,7 +28,7 @@ function Rounds($p,$n) { for($i=1;$i -le $n;$i++) { $at=[D]::Size((Log $p)); $g=
   $a=[D]::Wait((Log $p),$at,"events: overwatch.exe started (pid $($g.Id))",$g.StartTime.ToFileTimeUtc(),6000); $g.WaitForExit(); $b=[D]::Wait((Log $p),$at,"events: overwatch.exe ended (pid $($g.Id))",$g.ExitTime.ToFileTimeUtc(),6000); "  round ${i}: start seen after $a ms, exit seen after $b ms"; Start-Sleep -Milliseconds (300+(Get-Random -Max 300)) } }
 function Shot($name) { $h=[D]::Find($latch.Id); if ($h -eq [IntPtr]::Zero) { "  no window for $name"; return }; [D]::Raise($h); Start-Sleep -Milliseconds 1200; $f=[D]::Frame($h); $b=[Drawing.Bitmap]::new($f.Rt-$f.L,$f.B-$f.T); $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($f.L,$f.T,0,0,$b.Size); $m=[IO.MemoryStream]::new(); $b.Save($m,[Drawing.Imaging.ImageFormat]::Png); "SHOT $name $([Convert]::ToBase64String($m.ToArray()))" }
 function Press($text) { $h=[D]::Find($latch.Id); [D]::Raise($h); Start-Sleep -Milliseconds 500; $root=[Windows.Automation.AutomationElement]::FromHandle($h)
-  $all=$root.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition); $hit=$all | Where-Object { $_.Current.Name -like "$text*" } | Select-Object -Last 1
+  $all=@($root.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition)); if ($all.Count -lt 3) { Start-Sleep 2; $all=@($root.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition)) }; $hit=$all | Where-Object { $_.Current.Name -like "$text*" } | Select-Object -Last 1
   if (-not $hit) { "  no element named $text among $($all.Count): " + (($all | ForEach-Object { $_.Current.Name }) -join ' | '); return $false }
   $r=$hit.Current.BoundingRectangle; [D]::Click([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)); "  pressed '$($hit.Current.Name)'" }
 function Wait-Log($p,$text,$at) { $ms=[D]::Wait((Log $p),$at,$text,0,15000); "  log '$text': $(if ($ms -ge 0) {'yes'} else {'FAIL, not seen'})" }
