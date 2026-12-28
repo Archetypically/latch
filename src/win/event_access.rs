@@ -1,14 +1,12 @@
 //! Event access: what lets an unelevated Latch start its ETW session.
 //! See SPEC.md, "Event access".
 //!
-//! Two grants, each one UAC prompt:
-//! - **Narrow** (the default): `EventAccessControl` gives the user's SID
-//!   rights on Latch's own session GUID and on the Kernel-Process provider,
-//!   nothing else. Windows checks them when the session starts, so it works
-//!   at once.
-//! - **Group**: membership of Performance Log Users (S-1-5-32-559), offered
-//!   only if Windows still refuses the session after the narrow grant. It
-//!   takes effect at the next sign-in.
+//! One UAC prompt: `EventAccessControl` gives the user's SID rights on
+//! Latch's own session GUID and on the Kernel-Process provider, nothing else.
+//! Windows checks them when the session starts, so it works at once.
+//!
+//! Membership of Performance Log Users does not help: Kernel-Process carries
+//! its own rules, and they leave that group out.
 //!
 //! Latch starts itself elevated with one of the helper flags and the
 //! unelevated user's own SID; that process makes the change and exits
@@ -20,12 +18,7 @@ use std::ffi::c_void;
 use std::process::ExitCode;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_CANCELLED, ERROR_MEMBER_IN_ALIAS, ERROR_MEMBER_NOT_IN_ALIAS, HANDLE, HLOCAL,
-    LocalFree, WAIT_OBJECT_0,
-};
-use windows::Win32::NetworkManagement::NetManagement::{
-    LOCALGROUP_MEMBERS_INFO_0, MAX_PREFERRED_LENGTH, NERR_Success, NetApiBufferFree,
-    NetLocalGroupAddMembers, NetLocalGroupDelMembers, NetLocalGroupGetMembers,
+    CloseHandle, ERROR_CANCELLED, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSidToSidW, GetNamedSecurityInfoW, SE_WMIGUID_OBJECT,
@@ -33,10 +26,9 @@ use windows::Win32::Security::Authorization::{
 };
 use windows::Win32::Security::{
     ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION, AclSizeInformation, AddAce,
-    CheckTokenMembership, CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
-    GetAclInformation, GetLengthSid, GetSecurityDescriptorDacl, GetTokenInformation, InitializeAcl,
-    IsValidSid, LookupAccountSidW, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE, TOKEN_QUERY,
-    TOKEN_USER, TokenUser, WinBuiltinPerfLoggingUsersSid,
+    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetLengthSid, GetSecurityDescriptorDacl,
+    GetTokenInformation, InitializeAcl, IsValidSid, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
 };
 use windows::Win32::System::Diagnostics::Etw::{
     EventAccessControl, EventAccessQuery, EventAccessRemove, EventSecurityAddDACL,
@@ -50,28 +42,31 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR, w};
-use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+use windows_registry::CURRENT_USER;
 
 use crate::core::state::AccessStep;
 use crate::win::events::{PROVIDER, SESSION_GUID};
 
 /// The elevated helper's flags: `latch.exe <flag> <SID>`.
 pub const GRANT_FLAG: &str = "--grant-event-access";
-pub const GROUP_FLAG: &str = "--grant-event-access-group";
 pub const REMOVE_FLAG: &str = "--remove-event-access";
-pub const HELPER_FLAGS: [&str; 3] = [GRANT_FLAG, GROUP_FLAG, REMOVE_FLAG];
+pub const HELPER_FLAGS: [&str; 2] = [GRANT_FLAG, REMOVE_FLAG];
 
-/// Latch's own key: the one-time ask marker and the narrow grant marker.
+/// Latch's own key: the one-time ask marker and the grant marker.
 const LATCH_KEY: &str = r"Software\Latch";
 const ASKED: &str = "EventAccessAsked";
-const NARROW: &str = "EventAccessNarrow";
+const GRANTED: &str = "EventAccessGranted";
 
-/// Where Windows keeps explicit ETW security, one value per GUID.
-const WMI_SECURITY_KEY: &str = r"SYSTEM\CurrentControlSet\Control\WMI\Security";
+/// `DefaultTraceSecurityGuid`: the rules Windows uses for every ETW GUID
+/// with no entry of its own.
+const DEFAULT_RULES: GUID = GUID::from_u128(0x0811_c1af_7a07_4a06_82ed_8694_55cd_f713);
 
-/// Rights the narrow grant gives on Latch's session GUID: start it, read
-/// it in real time, and query it (the lost-event counters).
-const SESSION_RIGHTS: u32 = TRACELOG_CREATE_REALTIME | TRACELOG_ACCESS_REALTIME | WMIGUID_QUERY;
+/// Rights on Latch's session GUID: start it, read it in real time, and query
+/// it (the lost-event counters). `StartTrace` also wants
+/// `TRACELOG_GUID_ENABLE` here, which Microsoft documents for providers only;
+/// without it Windows denies the call.
+const SESSION_RIGHTS: u32 =
+    TRACELOG_CREATE_REALTIME | TRACELOG_GUID_ENABLE | TRACELOG_ACCESS_REALTIME | WMIGUID_QUERY;
 /// And on the Kernel-Process provider: enable it in that session.
 const PROVIDER_RIGHTS: u32 = TRACELOG_GUID_ENABLE;
 
@@ -85,56 +80,15 @@ const HELPER_WAIT_MS: u32 = 60_000;
 const EXIT_OK: u8 = 0;
 const EXIT_BAD_ARGS: u8 = 2;
 const EXIT_FAILED: u8 = 3;
-/// The narrow grant would have replaced Windows' default rules; undone.
+/// The grant would have replaced Windows' default rules; undone.
 const EXIT_ROLLED_BACK: u8 = 4;
 /// Removal could not take everything out; the rest was removed.
 const EXIT_PARTIAL: u8 = 5;
 
-/// What the current sign-in has from the group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// This sign-in's token is in Performance Log Users (or is elevated).
-    Ready,
-    /// The account is in the group, but this sign-in started before it was
-    /// added. Takes effect at the next sign-in.
-    NextSignIn,
-    /// Not in the group. The narrow grant may still be in place.
-    Missing,
-}
-
-/// Where the current sign-in stands with the group. Errors count as
-/// [`Access::Missing`].
-pub fn check() -> Access {
-    let Ok(group) = perf_users_sid() else {
-        return Access::Missing;
-    };
-    let mut member = windows::core::BOOL(0);
-    // SAFETY: `group` is a valid SID buffer that outlives the call; `None`
-    // checks the calling thread's effective token.
-    let in_token = unsafe { CheckTokenMembership(None, group.psid(), &raw mut member) }.is_ok()
-        && member.as_bool();
-    if in_token {
-        return Access::Ready;
-    }
-    let in_account = match (current_user_sid(), group_members(&group)) {
-        (Ok(user), Ok(members)) => members.iter().any(|m| sid_eq(m, &user)),
-        _ => false,
-    };
-    if in_account {
-        Access::NextSignIn
-    } else {
-        Access::Missing
-    }
-}
-
-/// Latch made the narrow grant on this PC (recorded after it succeeded).
-pub fn narrow_granted() -> bool {
-    flag(NARROW)
-}
-
-/// Latch has some event access to offer to remove.
-pub fn granted_any() -> bool {
-    narrow_granted() || check() != Access::Missing
+/// Latch's admin step gave this account event access. Recorded when it
+/// succeeds, because only an administrator can read the rules themselves.
+pub fn granted() -> bool {
+    flag(GRANTED)
 }
 
 /// The one-time ask was already shown.
@@ -179,8 +133,7 @@ pub enum Outcome {
 /// prompt is answered and the helper exits: call it off the UI thread.
 pub fn run_step(step: AccessStep) -> Outcome {
     let flag = match step {
-        AccessStep::Narrow => GRANT_FLAG,
-        AccessStep::Group => GROUP_FLAG,
+        AccessStep::Grant => GRANT_FLAG,
         AccessStep::Remove => REMOVE_FLAG,
     };
     let user = match current_user_sid().and_then(|sid| sid_string(&sid)) {
@@ -232,18 +185,13 @@ pub fn run_step(step: AccessStep) -> Outcome {
         Ok(EXIT_ROLLED_BACK) => Outcome::Failed(
             "The grant would drop Windows' default trace rules, so it rolled back.".to_owned(),
         ),
-        Ok(EXIT_PARTIAL) => Outcome::Failed(
-            "Could not remove everything. The Kernel-Process rule or your Performance Log \
-             Users membership remains."
-                .to_owned(),
-        ),
+        Ok(EXIT_PARTIAL) => {
+            Outcome::Failed("Could not remove all event access. Try again.".to_owned())
+        }
         _ => Outcome::Failed(format!("The admin step failed (code {code}).")),
     };
-    // Record what Latch did, for the next start and for Remove.
-    match (step, &outcome) {
-        (AccessStep::Narrow, Outcome::Done) => set_flag(NARROW, true),
-        (AccessStep::Remove, Outcome::Done) => set_flag(NARROW, false),
-        _ => {}
+    if outcome == Outcome::Done {
+        set_flag(GRANTED, step == AccessStep::Grant);
     }
     outcome
 }
@@ -268,82 +216,99 @@ pub fn run_elevated(args: &[String]) -> ExitCode {
     let Ok(user) = sid_from_string(sid) else {
         return ExitCode::from(EXIT_BAD_ARGS);
     };
-    let code = match flag {
-        GRANT_FLAG => grant_narrow(&user),
-        GROUP_FLAG => {
-            if change_group(&user, true).is_ok() {
-                EXIT_OK
-            } else {
-                EXIT_FAILED
-            }
-        }
-        _ => remove_all(&user),
-    };
-    ExitCode::from(code)
+    ExitCode::from(if flag == GRANT_FLAG {
+        grant(&user)
+    } else {
+        remove(&user)
+    })
 }
 
-/// Add an allow rule for `user` on each GUID, then read it back. The rules
-/// that were there before must all still be there: if adding one replaced
-/// Windows' defaults, put things back as they were.
-fn grant_narrow(user: &Sid) -> u8 {
+/// Give `user` both rules, or leave none behind.
+fn grant(user: &Sid) -> u8 {
     for (guid, rights) in [(SESSION_GUID, SESSION_RIGHTS), (PROVIDER, PROVIDER_RIGHTS)] {
-        let Ok(before) = query_aces(&guid) else {
-            return EXIT_FAILED;
-        };
-        if before.iter().any(|a| a.grants(user, rights)) {
-            continue;
-        }
-        let had_entry = has_explicit_entry(&guid);
-        // SAFETY: valid GUID and SID that outlive the call.
-        let status = unsafe {
-            EventAccessControl(
-                &raw const guid,
-                EventSecurityAddDACL.0.cast_unsigned(),
-                user.psid(),
-                rights,
-                true,
-            )
-        };
-        if status != 0 {
-            return EXIT_FAILED;
-        }
-        let kept = query_aces(&guid).is_ok_and(|after| {
-            after.iter().any(|a| a.grants(user, rights)) && before.iter().all(|a| after.contains(a))
-        });
-        if !kept {
-            if had_entry {
-                let _ = write_aces(&guid, &before);
-            } else {
-                // SAFETY: a valid GUID; drops the explicit entry, back to
-                // Windows' defaults.
-                let _ = unsafe { EventAccessRemove(&raw const guid) };
-            }
-            return EXIT_ROLLED_BACK;
+        let code = add_rule(&guid, user, rights);
+        if code != EXIT_OK {
+            remove(user);
+            return code;
         }
     }
     EXIT_OK
 }
 
-/// Remove the narrow grant and the group membership.
-fn remove_all(user: &Sid) -> u8 {
-    let mut partial = false;
-    // Latch's own session GUID: nothing else uses it, so its whole entry goes.
-    // SAFETY: a valid GUID.
-    let _ = unsafe { EventAccessRemove(&SESSION_GUID) };
-    // The provider is Windows': only Latch's rules come off.
-    match query_aces(&PROVIDER) {
-        Ok(aces) => {
-            let kept: Vec<Ace> = aces.iter().filter(|a| !a.is_for(user)).cloned().collect();
-            if kept.len() != aces.len() && write_aces(&PROVIDER, &kept).is_err() {
-                partial = true;
-            }
-        }
-        Err(_) => partial = true,
+/// Add an allow rule for `user` on `guid`, then read it back. The rules that
+/// were there before must all still be there: if adding one replaced Windows'
+/// defaults, put things back as they were.
+fn add_rule(guid: &GUID, user: &Sid, rights: u32) -> u8 {
+    let Ok(before) = query_aces(guid) else {
+        return EXIT_FAILED;
+    };
+    if before.iter().any(|a| a.grants(user, rights)) {
+        return EXIT_OK;
     }
-    if change_group(user, false).is_err() {
-        partial = true;
+    // SAFETY: valid GUID and SID that outlive the call.
+    let status = unsafe {
+        EventAccessControl(
+            guid,
+            EventSecurityAddDACL.0.cast_unsigned(),
+            user.psid(),
+            rights,
+            true,
+        )
+    };
+    if status != 0 {
+        return EXIT_FAILED;
+    }
+    let kept = query_aces(guid).is_ok_and(|after| {
+        after.iter().any(|a| a.grants(user, rights)) && before.iter().all(|a| after.contains(a))
+    });
+    if kept {
+        EXIT_OK
+    } else {
+        let _ = restore(guid, &before);
+        EXIT_ROLLED_BACK
+    }
+}
+
+/// Take out what [`grant`] added for `user`. Rules for other accounts, and
+/// any other rule on the provider, stay.
+fn remove(user: &Sid) -> u8 {
+    let mut partial = false;
+    for guid in [SESSION_GUID, PROVIDER] {
+        let removed = query_aces(&guid).and_then(|aces| {
+            let kept: Vec<Ace> = aces
+                .iter()
+                .filter(|a| {
+                    let ours = a.kind == ALLOWED
+                        && a.is_for(user)
+                        && (guid == SESSION_GUID || a.mask == PROVIDER_RIGHTS);
+                    !ours
+                })
+                .cloned()
+                .collect();
+            if kept.len() == aces.len() {
+                Ok(())
+            } else {
+                restore(&guid, &kept)
+            }
+        });
+        partial |= removed.is_err();
     }
     if partial { EXIT_PARTIAL } else { EXIT_OK }
+}
+
+/// Give `guid` exactly these rules. When they match Windows' defaults, drop
+/// its entry instead: a GUID without one uses the defaults.
+fn restore(guid: &GUID, aces: &[Ace]) -> Result<(), String> {
+    if query_aces(&DEFAULT_RULES)? != aces {
+        return write_aces(guid, aces);
+    }
+    // SAFETY: a valid GUID that outlives the call.
+    let status = unsafe { EventAccessRemove(guid) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!("EventAccessRemove returned {status}"))
+    }
 }
 
 /// One access control entry, kept whole so a DACL can be rebuilt exactly.
@@ -529,42 +494,6 @@ fn named_aces(name: &HSTRING) -> Result<Vec<Ace>, String> {
     aces
 }
 
-fn has_explicit_entry(guid: &GUID) -> bool {
-    let name = format!("{guid:?}").to_lowercase();
-    LOCAL_MACHINE
-        .open(WMI_SECURITY_KEY)
-        .and_then(|key| key.get_type(&name))
-        .is_ok()
-}
-
-/// Add `user` to Performance Log Users, or take it out.
-fn change_group(user: &Sid, add: bool) -> Result<(), String> {
-    let group = perf_users_sid()?;
-    let name = HSTRING::from(account_name(&group)?);
-    let member = LOCALGROUP_MEMBERS_INFO_0 {
-        lgrmi0_sid: user.psid(),
-    };
-    let buf = (&raw const member).cast::<u8>();
-    // SAFETY: `member` and the SID it points to outlive the call; level 0
-    // takes an array of LOCALGROUP_MEMBERS_INFO_0.
-    let status = unsafe {
-        if add {
-            NetLocalGroupAddMembers(PCWSTR::null(), PCWSTR(name.as_ptr()), 0, buf, 1)
-        } else {
-            NetLocalGroupDelMembers(PCWSTR::null(), PCWSTR(name.as_ptr()), 0, buf, 1)
-        }
-    };
-    // Already a member, or already not: done.
-    if status == NERR_Success
-        || status == ERROR_MEMBER_IN_ALIAS.0
-        || status == ERROR_MEMBER_NOT_IN_ALIAS.0
-    {
-        Ok(())
-    } else {
-        Err(format!("changing Performance Log Users returned {status}"))
-    }
-}
-
 /// A SID in a buffer Latch owns.
 struct Sid(Vec<u8>);
 
@@ -586,29 +515,6 @@ impl Sid {
         let bytes = unsafe { std::slice::from_raw_parts(sid.0.cast::<u8>(), len) };
         Ok(Self(bytes.to_vec()))
     }
-}
-
-fn sid_eq(a: &Sid, b: &Sid) -> bool {
-    // SAFETY: both are valid SID buffers that outlive the call.
-    unsafe { EqualSid(a.psid(), b.psid()) }.is_ok()
-}
-
-fn perf_users_sid() -> Result<Sid, String> {
-    let mut size = 0u32;
-    // SAFETY: a size query: no buffer, `size` receives the length.
-    let _ = unsafe { CreateWellKnownSid(WinBuiltinPerfLoggingUsersSid, None, None, &raw mut size) };
-    let mut buffer = vec![0u8; size as usize];
-    // SAFETY: `buffer` holds `size` bytes.
-    unsafe {
-        CreateWellKnownSid(
-            WinBuiltinPerfLoggingUsersSid,
-            None,
-            Some(PSID(buffer.as_mut_ptr().cast::<c_void>())),
-            &raw mut size,
-        )
-    }
-    .map_err(|e| e.message())?;
-    Ok(Sid(buffer))
 }
 
 fn current_user_sid() -> Result<Sid, String> {
@@ -660,67 +566,6 @@ fn sid_from_string(text: &str) -> Result<Sid, String> {
     // SAFETY: allocated by ConvertStringSidToSidW with LocalAlloc.
     let _ = unsafe { LocalFree(Some(HLOCAL(sid.0))) };
     copy
-}
-
-/// The group's name in this Windows's language ("Performance Log Users").
-fn account_name(sid: &Sid) -> Result<String, String> {
-    let mut name = [0u16; 256];
-    let mut domain = [0u16; 256];
-    let mut name_len = 256u32;
-    let mut domain_len = 256u32;
-    let mut kind = SID_NAME_USE::default();
-    // SAFETY: both buffers hold the lengths passed.
-    unsafe {
-        LookupAccountSidW(
-            PCWSTR::null(),
-            sid.psid(),
-            Some(PWSTR(name.as_mut_ptr())),
-            &raw mut name_len,
-            Some(PWSTR(domain.as_mut_ptr())),
-            &raw mut domain_len,
-            &raw mut kind,
-        )
-    }
-    .map_err(|e| e.message())?;
-    Ok(String::from_utf16_lossy(&name[..name_len as usize]))
-}
-
-/// The group's members, as SIDs. Readable without admin.
-fn group_members(group: &Sid) -> Result<Vec<Sid>, String> {
-    let name = HSTRING::from(account_name(group)?);
-    let mut buffer: *mut u8 = std::ptr::null_mut();
-    let mut read = 0u32;
-    let mut total = 0u32;
-    // SAFETY: Windows allocates `buffer`, freed below.
-    let status = unsafe {
-        NetLocalGroupGetMembers(
-            PCWSTR::null(),
-            PCWSTR(name.as_ptr()),
-            0,
-            &raw mut buffer,
-            MAX_PREFERRED_LENGTH,
-            &raw mut read,
-            &raw mut total,
-            None,
-        )
-    };
-    let mut members = Vec::new();
-    if status == NERR_Success && !buffer.is_null() {
-        // SAFETY: level 0 returns `read` LOCALGROUP_MEMBERS_INFO_0 entries.
-        let entries = unsafe {
-            std::slice::from_raw_parts(buffer.cast::<LOCALGROUP_MEMBERS_INFO_0>(), read as usize)
-        };
-        members.extend(entries.iter().filter_map(|e| Sid::copy(e.lgrmi0_sid).ok()));
-    }
-    if !buffer.is_null() {
-        // SAFETY: allocated by NetLocalGroupGetMembers; the SIDs were copied.
-        let _ = unsafe { NetApiBufferFree(Some(buffer.cast_const().cast::<c_void>())) };
-    }
-    if status == NERR_Success {
-        Ok(members)
-    } else {
-        Err(format!("NetLocalGroupGetMembers returned {status}"))
-    }
 }
 
 /// Closes the handle when dropped.

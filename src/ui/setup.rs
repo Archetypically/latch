@@ -223,7 +223,7 @@ impl SetupView {
             }
             true
         });
-        let access_granted = mode == Mode::Uninstall && event_access::granted_any();
+        let access_granted = mode == Mode::Uninstall && event_access::granted();
         let refused = mode == Mode::Uninstall && !win_setup::is_installed_copy();
         Self {
             mode,

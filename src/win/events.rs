@@ -44,7 +44,7 @@ use windows::core::{GUID, PCWSTR, PWSTR, w};
 use crate::core::config::DetectionMode;
 use crate::core::state::{Detection, Fallback};
 use crate::core::watcher::{Detector, RunningGame, Watcher, polling_fresh_window};
-use crate::win::event_access::{self, Access};
+use crate::win::event_access;
 
 /// Microsoft-Windows-Kernel-Process.
 pub(crate) const PROVIDER: GUID = GUID::from_u128(0x22fb_2cd6_0e7b_422b_a0c7_2fad_1fd0_e716);
@@ -213,9 +213,9 @@ impl Detector for WinDetector {
 /// Why the session could not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StartError {
-    /// Windows refused at this call: `StartTrace`, `EnableTraceEx2` or
-    /// `OpenTrace`.
-    AccessDenied(&'static str),
+    /// Windows denied `StartTrace`, `EnableTraceEx2` or `OpenTrace`; the log
+    /// says which.
+    AccessDenied,
     /// Latch is shutting down.
     Stopping,
     Other(String),
@@ -225,7 +225,7 @@ impl StartError {
     fn from_status(status: WIN32_ERROR, call: &'static str) -> Self {
         if status == ERROR_ACCESS_DENIED {
             log::warn!("events: Windows denied {call}");
-            Self::AccessDenied(call)
+            Self::AccessDenied
         } else if status == ERROR_NO_SYSTEM_RESOURCES {
             Self::Other("Windows has no free event sessions right now.".to_owned())
         } else {
@@ -238,15 +238,8 @@ impl StartError {
 
     fn fallback(&self) -> Fallback {
         match self {
-            Self::AccessDenied(call) => match event_access::check() {
-                Access::Missing if event_access::narrow_granted() => {
-                    Fallback::NeedsGroup((*call).to_owned())
-                }
-                Access::Missing => Fallback::NeedsAccess,
-                Access::NextSignIn => Fallback::SignOutPending,
-                Access::Ready => Fallback::Unavailable(format!(
-                    "Windows refused {call} although your account belongs to Performance Log Users."
-                )),
+            Self::AccessDenied => Fallback::NeedsAccess {
+                granted: event_access::granted(),
             },
             Self::Stopping => Fallback::Unavailable("Quitting.".to_owned()),
             Self::Other(message) => Fallback::Unavailable(message.clone()),
@@ -774,7 +767,7 @@ fn consume(shared: &Arc<Shared>, first: PROCESSTRACE_HANDLE) {
             match connect(shared) {
                 Ok(trace) => break trace,
                 Err(StartError::Stopping) => return,
-                Err(denied @ StartError::AccessDenied(_)) => {
+                Err(denied @ StartError::AccessDenied) => {
                     log::warn!("events: Windows now refuses the session; giving up");
                     shared.lock().gave_up = Some(denied);
                     (shared.waker)();
