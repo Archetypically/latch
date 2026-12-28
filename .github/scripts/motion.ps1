@@ -177,7 +177,7 @@ $add, $desktop, $generalY, $about = 298, 355, 393, 431   # four games
 $add -= 1
 
 try {
-if ($Part -eq 'windows') {
+if ($Part -eq 'first') {
     Start-Latch $four
     Scene 'flyout' {
         $i = Tray; $x = [int](($i.Left + $i.Right) / 2); $y = [int](($i.Top + $i.Bottom) / 2)
@@ -210,6 +210,10 @@ if ($Part -eq 'windows') {
         RecWin 'engage'; Rest 200; $script:g = Start-Process 'C:\fake\bnet\Overwatch\_retail_\Overwatch.exe' -PassThru; Rest 1500
         $g | Stop-Process -Force; Rest 1200
     }
+    CloseWin; Stop-Latch
+}
+if ($Part -eq 'second') {
+    Start-Latch $four; Settings
     Scene 'controls' {
         To 480 16; Start-Sleep 1; RecWin 'controls'; Rest 200
         Click 697 232; Click 570 232; Click 649 232 700
@@ -223,6 +227,10 @@ if ($Part -eq 'windows') {
         Click 598 170 200; Keys '^a' 50; Keys 'Hades2.exe' 100; Keys '{ENTER}' 900
         WinShot "problem-$Slow"
     }
+    CloseWin; Stop-Latch
+}
+if ($Part -eq 'third') {
+    Start-Latch $four; Settings
     Scene 'reorder' {
         To 480 16; Start-Sleep 1; RecWin 'reorder'; Rest 200
         To 110 (GameY 0); Rest 100; [Mouse]::Down(); Rest 100; To 114 (GameY 1) 300; To 116 ((GameY 2) + 6) 400; Rest 350; [Mouse]::Up(); Rest 800
@@ -240,6 +248,8 @@ if ($Part -eq 'windows') {
         Click 110 (GameY 1) 500; Click 325 510 600; Press; Rest 900
     }
     CloseWin; Stop-Latch
+}
+if ($Part -eq 'fourth') {
     Scene 'long-list' {
         Start-Latch $many; Settings 700 470; RecWin 'long-list'; Rest 200
         Click 110 (GameY 2) 500; Click 110 385 700; Click 110 (GameY 1) 700

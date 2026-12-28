@@ -52,7 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         speed: [normal, slow]
-        part: [windows, setup, still]
+        part: [first, second, third, fourth, setup, still]
         exclude:
           - { speed: slow, part: still }
     runs-on: windows-latest
