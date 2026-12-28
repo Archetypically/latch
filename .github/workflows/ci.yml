@@ -1,25 +1,18 @@
+# TEMPORARY (wip branch only).
 name: CI
-
 on:
   push:
-    branches: [develop]
-  pull_request:
-  workflow_dispatch:
-
+    branches: [wip/dropdowns-tour]
 permissions:
   contents: read
-
+  actions: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
-  check:
-    name: style, test, build
+  build:
     runs-on: windows-latest
     steps:
-      # actions/checkout cannot fetch SHA-256 repositories yet
-      # (actions/checkout#1843), and this repository is SHA-256.
       - &checkout
         name: Check out
         shell: bash
@@ -31,58 +24,42 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-      # The same entry points as on a dev machine: see Taskfile.yml.
-      - &task
-        name: Install Task
-        run: npm install --global --no-fund --no-audit @go-task/cli@3.55.0
-      # rust-toolchain.toml pins the version, components and target.
-      - name: Install toolchain
-        run: task deps:rust
       - uses: Swatinem/rust-cache@v2
-      - name: Style
-        run: task style
-      - name: Test
-        run: task test
-      - name: Build release
-        run: task build
-      - name: Smoke test --version and --help
-        shell: pwsh
-        run: |
-          $v = & target/release/latch.exe --version | Out-String
-          if (-not $v.StartsWith("latch ")) { throw "unexpected --version output: $v" }
-          & target/release/latch.exe --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "--help exited with $LASTEXITCODE" }
-      - name: Package the portable zip
-        shell: pwsh
-        run: ./.github/scripts/portable.ps1 -Exe target/release/latch.exe -Out latch-portable.zip
+      - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with:
-          name: latch-${{ github.sha }}
-          path: |
-            target/release/latch.exe
-            latch-portable.zip
-          retention-days: 14
-
-  # Runs the exe the job above built on the runner's desktop: setup, the tray
-  # icon, event detection of a dummy Overwatch.exe, settings and the flyout.
-  # Not covered, because a runner has no HDR display, no SteelSeries GG and
-  # is already admin: HDR, Sonar, the admin prompt and the event access grant.
+          name: tour-exe
+          path: target/release/latch.exe
+          retention-days: 1
   smoke:
-    name: smoke
-    needs: check
+    needs: build
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - *checkout
-      - *task
+      - uses: actions/download-artifact@v4
+        with: { name: tour-exe, path: target/release }
+      - run: pwsh -NoProfile -File .github/scripts/smoke.ps1 -Exe target/release/latch.exe
+  tour:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with: { name: tour-exe, path: new }
       - uses: actions/download-artifact@v4
         with:
-          name: latch-${{ github.sha }}
-      - name: Run Latch
-        run: task smoke
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: smoke-${{ github.sha }}
-          path: target/smoke
-          retention-days: 14
+          name: latch-76f9c8df7ddf15110a86b2f90a4959bb7e7fb62b12cf9457d42893be42726dde
+          path: old
+          run-id: 51849152881
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          $old = (Get-ChildItem old -Recurse -Filter latch.exe | Select-Object -First 1).FullName
+          ./.github/scripts/tour.ps1 -Exe (Resolve-Path new/latch.exe) -Old $old -Out tour
+          Get-ChildItem tour -Filter *.png | ForEach-Object {
+            Write-Host "BEGIN $($_.Name)"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Host "END $($_.Name)"
+          }
