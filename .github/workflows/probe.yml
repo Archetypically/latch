@@ -3,7 +3,7 @@ on: { push: { branches: ['wip/event-access-probe'] } }
 permissions: { contents: read }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022, windows-11-arm] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-11-arm] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

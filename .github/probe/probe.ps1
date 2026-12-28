@@ -20,6 +20,6 @@ function State($t) { "--- $t"; AsUser whoami; AsUser trace $K @others }
 & $d\probe.exe list
 & $d\probe.exe query $D0 default; & $d\probe.exe query $K kernel-process; & $d\probe.exe query $S session; & $d\probe.exe query $others[1] kernel-file
 & $d\probe.exe grant $K $sid 80
-foreach ($m in '421','423','425','429','431','461','621','c21','1421','20421','100421','60','20','40','461','661','fff','bdf','fbf') { & $d\probe.exe grant $S $sid $m; AsUser trace $K; & $d\probe.exe remove $S }
+foreach ($m in 'ee5','ea5','6a5','ca5','e25','ea1','aa5','ea4','e85','4a1','6a1','c21','ca1','621','a0','4a0') { & $d\probe.exe grant $S $sid $m; AsUser trace $K; & $d\probe.exe remove $S }
 & $d\probe.exe remove $K
 Remove-LocalUser latchprobe
