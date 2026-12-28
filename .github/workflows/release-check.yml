@@ -1,0 +1,95 @@
+name: Release check
+
+# TEMPORARY, for this branch only: never land it on develop. Downloads the
+# public release with no sign-in and tests those exact files.
+on:
+  push:
+    branches: ["wip/release-check-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  VERSION: 0.1.0
+
+jobs:
+  files:
+    name: public files and smoke
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - name: Download without signing in
+        id: files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = "https://github.com/$env:GITHUB_REPOSITORY"
+          New-Item -ItemType Directory -Force target/release | Out-Null
+          curl.exe -sSfL -o target/release/latch.exe "$base/releases/latest/download/latch.exe"
+          curl.exe -sSfL -o latch-portable.zip "$base/releases/latest/download/latch-portable.zip"
+          $h = (Get-FileHash target/release/latch.exe).Hash.ToLower()
+          Write-Host "exe $h"
+          Write-Host "zip $((Get-FileHash latch-portable.zip).Hash.ToLower())"
+          $v = (& target/release/latch.exe --version | Out-String).Trim()
+          Write-Host $v
+          if ($v -ne "latch $env:VERSION") { throw 'wrong version' }
+          Expand-Archive latch-portable.zip -DestinationPath unzipped
+          Write-Host "zip holds $((Get-ChildItem unzipped -Name) -join ', ')"
+          if ((Get-FileHash unzipped/latch.exe).Hash.ToLower() -ne $h) { throw 'the zip holds a different exe' }
+          if (-not (Test-Path unzipped/latch.portable)) { throw 'no marker' }
+          Write-Host "signature $((Get-AuthenticodeSignature target/release/latch.exe).Status)"
+          foreach ($u in "$base/releases/latest", "$base/releases", "$base/blob/main/SPEC.md", "$base/issues", $base) {
+            Write-Host "$(curl.exe -sSL -o NUL -w '%{http_code} %{url_effective}' $u)"
+          }
+      - name: Defender
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Select-Object -Last 1
+          foreach ($f in 'target/release/latch.exe', 'latch-portable.zip') {
+            & $mp -Scan -ScanType 3 -File (Resolve-Path $f).Path -DisableRemediation
+            Write-Host "scan exit code for ${f}: $LASTEXITCODE"
+          }
+          exit 0
+      - name: Smoke
+        shell: pwsh
+        run: ./.github/scripts/smoke.ps1 -Exe target/release/latch.exe
+
+  update:
+    name: beta.3 updates itself (${{ matrix.kind }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: installed, portable: '$false' }
+          - { kind: portable, portable: '$true' }
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with:
+          name: latch-eeaf597536131dc23180bfb725a59972ea5eabb1161f50d998d09d56e4264bcb
+          path: old
+          run-id: 52384582571
+          github-token: ${{ github.token }}
+      - name: Update
+        shell: pwsh
+        run: |
+          curl.exe -sSfL -o new.exe "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/latch.exe"
+          $h = (Get-FileHash new.exe).Hash.ToLower()
+          ./.github/scripts/update.ps1 -Old old/target/release/latch.exe -Expected $h -Version $env:VERSION -Portable:${{ matrix.portable }}
