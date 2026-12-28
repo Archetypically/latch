@@ -1,0 +1,19 @@
+name: probe
+on: { push: { branches: ['wip/event-access-probe'] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - shell: bash
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - shell: powershell
+        run: ./.github/probe/probe.ps1
