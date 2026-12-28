@@ -525,7 +525,7 @@ impl SetupView {
         .into_any_element()
     }
 
-    fn heading(&self, title: &str, theme: &Theme, cx: &App) -> AnyElement {
+    fn heading(&self, title: &str, theme: &Theme, cx: &App) -> Div {
         // Installed reads as engaged. Until the last page's throw, the block
         // stays where the flow started: out for setup, in for uninstall.
         let state = MarkState {
@@ -540,22 +540,25 @@ impl SetupView {
             at: None,
             from: 0.,
         });
-        self.arrive(
-            0,
-            div()
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .child(mark_with("setup-mark", state, throw, 0, 40., theme, cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(type_size::TITLE)
-                        .line_height(px(28.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(title.to_owned()),
-                ),
+        // The mark stands on every page, so only the first brings it in.
+        let mark = mark_with("setup-mark", state, throw, 0, 40., theme, cx);
+        let mark = if self.generation == 0 {
+            let arrival = Arrival::new(ARRIVE).from(0., ARRIVE_RISE);
+            div().child(mark).arrive("mark", arrival).into_any_element()
+        } else {
+            mark
+        };
+        div().flex().items_center().gap(px(16.)).child(mark).child(
+            self.arrive(
+                0,
+                div()
+                    .min_w_0()
+                    .text_size(type_size::TITLE)
+                    .line_height(px(28.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(title.to_owned()),
+            ),
         )
     }
 

@@ -30,6 +30,8 @@ public static class Mouse {
     public static void Down() { mouse_event(2, 0, 0, 0, IntPtr.Zero); }
     public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
     public static void Wheel(int by) { mouse_event(0x800, 0, 0, by, IntPtr.Zero); }
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfo")] static extern bool GetParameter(uint action, uint n, out int value, uint flags);
+    public static bool Get() { int on; GetParameter(0x1042, 0, out on, 0); return on != 0; }
     public static bool Animations(bool on) { return SystemParametersInfo(0x1043, 0, (IntPtr)(on ? 1 : 0), 3); }
 }
 '@)
@@ -38,7 +40,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null; $Out = (Resolve-Path $Out).
 $start = Join-Path ([IO.Path]::GetTempPath()) 'motion'; New-Item -ItemType Directory -Force "$start/app" | Out-Null
 
 # --- Helpers ---------------------------------------------------------------
-function Rest([int] $Ms) { Start-Sleep -Milliseconds ($Ms * $Slow) }
+function Rest([int] $Ms) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds ($Ms * $Slow) }
 function Win([int] $Seconds = 15) {
     $end = [DateTime]::UtcNow.AddSeconds($Seconds)
     do {
@@ -140,6 +142,12 @@ function CloseWin { [Desk]::Close($script:h); Start-Sleep 1 }
 function Tray { $p = Get-Process latch | Select-Object -First 1; $t = [Desk]::Find($p.Id, 'Latch.Tray'); [Desk]::Icon($t, 1) }
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 Theme 0
+# A server has "Animation effects" off.
+Write-Host "animations were on: $([Windows.Forms.SystemInformation]::IsMenuAnimationEnabled) client area: $([Mouse]::Get())"
+[void] [Mouse]::Animations($true); Write-Host "client area now: $([Mouse]::Get())"
+# Nothing but a plain desktop behind the windows.
+$form = [Windows.Forms.Form]::new(); $form.FormBorderStyle = 'None'; $form.BackColor = [Drawing.Color]::FromArgb(58, 62, 72); $form.StartPosition = 'Manual'; $form.Bounds = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $form.ShowInTaskbar = $false
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; $form.Show(); [Windows.Forms.Application]::DoEvents()
 
 # The rail's rows, by how many games are above them.
 function GameY([int] $N) { 91 + 52 * $N }
@@ -269,7 +277,7 @@ if ($Part -eq 'still') {
     CloseWin
     $i = Tray; $x = [int](($i.Left + $i.Right) / 2); $y = [int](($i.Top + $i.Bottom) / 2)
     [Desk]::Click($x, $y); $script:h = Win; Cpu 'flyout open'; WinShot 'dark-flyout'; [Desk]::Close($h); Start-Sleep 1
-    Theme 1; Start-Sleep 1; [Desk]::Click($x, $y); $script:h = Win; Start-Sleep 1; [Mouse]::Glide(1, 1, 1); Start-Sleep 1; WinShot 'light-flyout'; [Desk]::Close($h); Start-Sleep 1
+    Theme 1; Start-Sleep 4; [Desk]::Click($x, $y); $script:h = Win; Start-Sleep 1; [Mouse]::Glide(1, 1, 1); Start-Sleep 1; WinShot 'light-flyout'; [Desk]::Close($h); Start-Sleep 1
     Settings; Click 110 (GameY 1); To 110 (GameY 2); Start-Sleep 1; WinShot 'light-hover'; Click 110 $add; Start-Sleep 1; WinShot 'light-add'
     Theme 0; CloseWin; Write-Host "animations off: $([Mouse]::Animations($false))"
     Scene 'reduced' {
