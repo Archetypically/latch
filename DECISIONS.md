@@ -700,8 +700,13 @@ DESIGN.md "Motion" lists what moves now.
   and the caption buttons and tray menu, which Windows draws.
 - **What ran.** Windows runners recorded each animation at a tenth of its
   speed, at 100% and 125% scale, with Windows' animation effects on and off. I
-  checked the frames, then an agent that wrote none of this reviewed the code:
-  12 findings, all fixed.
+  checked the frames, and two agents that wrote none of this reviewed the code:
+  18 findings, 16 fixed.
+- **Two small flaws stay.** Flick the pointer out of the window from a segment,
+  and its label stays bright until the pointer returns. Press a row about a
+  second after dropping it, and that drag can miss its start. Both cost more
+  code than they deserve. If you disagree: gate the segment's hover on the
+  window, and keep a settled row under one element id.
 - **What did not run.** The runners have no graphics card, so nobody has judged
   smoothness on a real screen.
 

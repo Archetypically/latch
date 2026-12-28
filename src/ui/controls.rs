@@ -307,8 +307,9 @@ pub fn switch(
             let (ink, swell) = (at.interpolate(knob_off, knob_on), swell.clone());
             let knob = canvas(
                 |_, _, _| (),
-                move |slot, (), window, _| {
-                    let knob = slot.inset(px(-KNOB_SWELL / 2. * swell.get()));
+                move |slot, (), window, cx| {
+                    let swell = if cx.reduce_motion() { 0. } else { swell.get() };
+                    let knob = slot.inset(px(-KNOB_SWELL / 2. * swell));
                     window.paint_quad(fill(knob, ink).corner_radii(knob.size.height / 2.));
                 },
             )

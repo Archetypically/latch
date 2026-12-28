@@ -250,6 +250,9 @@ pub struct SettingsView {
     rail_focus: FocusHandle,
     /// The games list's scroll position.
     games_scroll: ScrollHandle,
+    /// Whether the games overflow their list. The handle keeps its last limits
+    /// once they fit again.
+    games_overflow: Cell<bool>,
     /// Scrolls the games list while a dragged game is held near its top or
     /// bottom, by this much a frame.
     drag_pull: Pixels,
@@ -652,6 +655,7 @@ impl SettingsView {
             root_focus,
             rail_focus,
             games_scroll: ScrollHandle::new(),
+            games_overflow: Cell::new(false),
             drag_pull: px(0.),
             drag_pull_task: None,
             name_input,
@@ -1014,7 +1018,9 @@ impl SettingsView {
                 AppIcons::learn(cx, &key, path);
             }
             self.clear_search(cx);
-            self.arrive(&key);
+            if !window.last_input_was_keyboard() {
+                self.arrive(&key);
+            }
             self.select(Page::Game(key), window, cx);
         } else {
             // The problem shows where the list is.
@@ -1175,7 +1181,11 @@ impl SettingsView {
                     if !cx.has_active_drag() {
                         this.drag_pull = px(0.);
                     }
-                    let end = this.games_scroll.max_offset().y;
+                    let end = if this.games_overflow.get() {
+                        this.games_scroll.max_offset().y
+                    } else {
+                        px(0.)
+                    };
                     let was = this.games_scroll.offset();
                     let y = (was.y - this.drag_pull).clamp(-end, px(0.));
                     if y != was.y {
@@ -1734,7 +1744,10 @@ impl SettingsView {
         } else {
             0.
         };
-        let scrolls = hidden >= 1.;
+        // Less than a pixel over still fits.
+        let hidden = if hidden < 1. { 0. } else { hidden };
+        let scrolls = hidden > 0.;
+        self.games_overflow.set(scrolls);
         if !scrolls {
             self.games_scroll.set_offset(point(px(0.), px(0.)));
         }

@@ -18,7 +18,7 @@ below wherever they differ; DESIGN.md "Motion" holds the values.
 | gestures | A dragged rail row follows the pointer and drops into place; a release outside the window drops it too |
 | remove-animations | Kept keys, reloads, closing, search results and list hover free of travel |
 | animation-performance | Nothing asks for frames at rest: under 80 ms of CPU over 8 seconds with a window open, drawn without a graphics card |
-| evans-ui-pass | A review by an agent that wrote none of it: 12 findings, all fixed |
+| evans-ui-pass | Two reviews by agents that wrote none of it: 18 findings, 16 fixed |
 
 Translated: gpui has no transforms on divs, so a press moves the fill's edges
 by 1 px instead of scaling the button to 0.96. gpui has no blur filter, so icon
