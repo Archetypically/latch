@@ -64,7 +64,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
     "Wdk_System_SystemServices",
 ] }
-windows-registry = "0.6.1"
+windows-registry = "0.101.0"
 
 # Embeds assets/latch.ico in latch.exe (see build.rs). Only compiles a
 # resource when building for Windows on Windows.
