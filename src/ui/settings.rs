@@ -9,6 +9,7 @@
 mod about;
 mod add;
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -16,23 +17,24 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId,
-    Entity, ExternalPaths, FocusHandle, Focusable as _, FontWeight, KeyDownEvent, Pixels,
-    ScrollHandle, SharedString, Subscription, Task, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions,
-    anchored, canvas, deferred, div, fill, point, prelude::*, px, relative, size,
+    Entity, ExternalPaths, FocusHandle, Focusable as _, FontWeight, KeyDownEvent, MouseButton,
+    Pixels, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task, TitlebarOptions,
+    UniformListScrollHandle, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    WindowKind, WindowOptions, canvas, deferred, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::app_icon::{AppIcon, AppIcons};
 use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
 use super::platform;
-use super::text_input::{TextInput, TextInputEvent};
+use super::text_input::{Dropdown, Revert, TextInput, TextInputEvent};
 use super::theme::{
     Fonts, RAIL_WIDTH, TITLEBAR, Theme, enter_curve, glyph, motion, size as type_size, space,
 };
 use super::{FocusNext, FocusPrevious, Live, Windows};
 use crate::core::config::DetectionMode;
 use crate::core::config::{self, Config, Game};
+use crate::core::search::{self, Query};
 use crate::core::state::{
     AccessStep, Command, Detection, Fallback, GrantStatus, IconState, Snapshot,
 };
@@ -41,9 +43,12 @@ use crate::win::{file_dialog, paths, setup as win_setup};
 
 /// How long "Click again" waits for the second click on Remove.
 const CONFIRM_FOR: Duration = Duration::from_secs(4);
-/// A dropdown closed by a click outside ignores a reopen this soon, since
-/// that click was on its own trigger.
-const REOPEN_GUARD: Duration = Duration::from_millis(250);
+/// The most rows a dropdown shows at once. The half row says there are more.
+const PICKER_ROWS: f32 = 7.5;
+/// An open dropdown stays this far from the window's edge.
+const PICKER_EDGE: Pixels = px(8.);
+/// Page Up and Page Down move this many rows in a dropdown.
+const PICKER_PAGE: usize = 7;
 /// Width of text fields and dropdowns on the right of a row.
 const FIELD_WIDTH: f32 = 248.;
 /// Width of a caption button (minimize, maximize, close), as Windows draws them.
@@ -142,6 +147,15 @@ impl Picker {
             Self::DesktopSonar => 2,
         }
     }
+
+    /// Its name for screen readers.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Monitor => "Monitor",
+            Self::Sonar => "Sonar Game preset",
+            Self::DesktopSonar => "Desktop Sonar preset",
+        }
+    }
 }
 
 /// A slow list fetched on a background thread.
@@ -200,10 +214,16 @@ pub struct SettingsView {
     search: add::Search,
 
     picker: Option<Picker>,
+    /// The search field that covers the open dropdown's trigger, and what it
+    /// holds.
+    picker_input: Entity<TextInput>,
+    picker_typed: String,
+    /// The highlighted row, among those that fit what someone typed.
     highlight: usize,
-    menu_focus: FocusHandle,
+    picker_scroll: UniformListScrollHandle,
     triggers: [FocusHandle; 3],
-    picker_closed: Option<(Picker, Instant)>,
+    /// Where each trigger sat in the last frame.
+    trigger_bounds: [Rc<Cell<Bounds<Pixels>>>; 3],
     /// Counts dropdown openings, so each one fades in once.
     picker_generation: u64,
     /// The open dropdown came from the pointer; one opened from the keyboard
@@ -399,6 +419,12 @@ impl SettingsView {
             )
             .with_dropdown(glyph::SEARCH, dropdown)
         });
+        let dropdown = Self::picker_dropdown(cx);
+        let picker_input = cx.new(|cx| {
+            TextInput::new("Search", "Search", false, window, cx)
+                .with_dropdown(glyph::SEARCH, dropdown)
+                .without_tab_stop()
+        });
         let sonar_input =
             cx.new(|cx| TextInput::new("Sonar Game preset", "Don't change", false, window, cx));
         let desktop_sonar_input = cx.new(|cx| {
@@ -446,6 +472,19 @@ impl SettingsView {
                         this.search_typed(text, cx);
                     }
                     TextInputEvent::Submit(_) => this.search_entered(window, cx),
+                    TextInputEvent::Commit(_) => {}
+                },
+            ),
+            cx.subscribe_in(
+                &picker_input,
+                window,
+                |this, _, event, window, cx| match event {
+                    TextInputEvent::Changed(text) => {
+                        text.clone_into(&mut this.picker_typed);
+                        this.aim_picker();
+                        cx.notify();
+                    }
+                    TextInputEvent::Submit(_) => this.pick(this.highlight, window, cx),
                     TextInputEvent::Commit(_) => {}
                 },
             ),
@@ -501,6 +540,17 @@ impl SettingsView {
                 }
             });
         }));
+        let picker_focus = picker_input.focus_handle(cx);
+        let focus = picker_focus.clone();
+        subscriptions.push(cx.on_blur(&picker_focus, window, move |_, window, cx| {
+            let focus = focus.clone();
+            cx.defer_in(window, move |this, window, cx| {
+                if !focus.is_focused(window) {
+                    this.picker = None;
+                    cx.notify();
+                }
+            });
+        }));
         let mut this = Self {
             path,
             config,
@@ -523,13 +573,15 @@ impl SettingsView {
             search: add::Search::default(),
             picker: None,
             highlight: 0,
-            menu_focus: cx.focus_handle(),
+            picker_input,
+            picker_typed: String::new(),
+            picker_scroll: UniformListScrollHandle::new(),
             triggers: [
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
-            picker_closed: None,
+            trigger_bounds: Default::default(),
             picker_generation: 0,
             picker_fade: false,
             opened_throw: Live::get(cx).throw.generation,
@@ -543,7 +595,7 @@ impl SettingsView {
         };
         this.sync_inputs(window, cx);
         this.load_displays(cx);
-        this.load_presets(cx);
+        this.load_presets(window, cx);
         if this.page == Page::Add {
             this.scan_games(cx);
             window.focus(&this.search_focus(cx), cx);
@@ -571,21 +623,24 @@ impl SettingsView {
                         Load::Failed(sentence(&e))
                     }
                 };
+                if this.picker == Some(Picker::Monitor) {
+                    this.aim_picker();
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn load_presets(&mut self, cx: &mut Context<Self>) {
+    fn load_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.presets = Load::Loading;
         let services = Live::get(cx).services.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { services.sonar_presets() })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.presets = match result {
                     Ok(list) => Load::Ready(list),
                     Err(e) => {
@@ -593,6 +648,15 @@ impl SettingsView {
                         Load::Failed(sentence(&e))
                     }
                 };
+                if let Some(picker @ (Picker::Sonar | Picker::DesktopSonar)) = this.picker {
+                    if matches!(this.presets, Load::Failed(_)) {
+                        // A text field takes the dropdown's place.
+                        this.picker = None;
+                        window.focus(&this.preset_input(picker).focus_handle(cx), cx);
+                    } else {
+                        this.aim_picker();
+                    }
+                }
                 cx.notify();
             });
         })
@@ -1487,33 +1551,50 @@ impl SettingsView {
         with_current(items, current, "Not in GG")
     }
 
-    fn toggle_picker(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker == Some(picker) {
-            self.close_picker(window, cx);
-            return;
-        }
-        if self
-            .picker_closed
-            .take()
-            .is_some_and(|(p, at)| p == picker && at.elapsed() < REOPEN_GUARD)
-        {
-            return;
-        }
+    /// The rows of an open dropdown: what fits the search, by index in
+    /// `items`, best first.
+    fn picker_rows(&self, items: &[PickerItem]) -> Vec<usize> {
+        search::matches(&Query::new(&self.picker_typed), items, |query, item| {
+            query.fit(&item.label)
+        })
+        .into_iter()
+        .map(|(_, index)| index)
+        .collect()
+    }
+
+    fn open_picker(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
         // A list that failed may work now: GG started, a display woke up.
         match picker {
             Picker::Monitor if matches!(self.displays, Load::Failed(_)) => self.load_displays(cx),
             Picker::Sonar | Picker::DesktopSonar if matches!(self.presets, Load::Failed(_)) => {
-                self.load_presets(cx);
+                self.load_presets(window, cx);
             }
             _ => {}
         }
-        let (_, selected) = self.picker_items(picker);
         self.picker = Some(picker);
         self.picker_generation = self.picker_generation.wrapping_add(1);
         self.picker_fade = !window.last_input_was_keyboard();
-        self.highlight = selected.unwrap_or(0);
-        window.focus(&self.menu_focus, cx);
+        self.picker_typed.clear();
+        self.picker_input.update(cx, |input, cx| {
+            input.set_label(picker.label());
+            input.set_text("", cx);
+        });
+        self.aim_picker();
+        window.focus(&self.picker_input.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Highlight the open dropdown's current choice, or the best match for
+    /// what someone typed, and bring it into view.
+    fn aim_picker(&mut self) {
+        let Some(picker) = self.picker else { return };
+        self.highlight = if self.picker_typed.trim().is_empty() {
+            self.picker_items(picker).1.unwrap_or(0)
+        } else {
+            0
+        };
+        self.picker_scroll
+            .scroll_to_item(self.highlight, ScrollStrategy::Center);
     }
 
     fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1523,13 +1604,14 @@ impl SettingsView {
         }
     }
 
-    fn pick(&mut self, picker: Picker, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Take a row of the open dropdown.
+    fn pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.picker else { return };
         let (items, _) = self.picker_items(picker);
-        let value = if index == 0 {
-            None
-        } else {
-            items.get(index).map(|item| item.label.to_string())
+        let Some(&index) = self.picker_rows(&items).get(row) else {
+            return;
         };
+        let value = (index > 0).then(|| items[index].label.to_string());
         self.close_picker(window, cx);
         match picker {
             Picker::Monitor => {
@@ -1540,22 +1622,23 @@ impl SettingsView {
         }
     }
 
-    fn on_menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_picker_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
         let Some(picker) = self.picker else { return };
-        let last = self.picker_items(picker).0.len().saturating_sub(1);
-        match event.keystroke.key.as_str() {
-            "down" => self.highlight = (self.highlight + 1).min(last),
-            "up" => self.highlight = self.highlight.saturating_sub(1),
-            "home" => self.highlight = 0,
-            "end" => self.highlight = last,
-            "enter" | "space" => {
-                cx.stop_propagation();
-                self.pick(picker, self.highlight, window, cx);
-                return;
-            }
-            "escape" | "tab" => self.close_picker(window, cx),
-            _ => return,
+        if keys.modifiers.modified() {
+            return;
         }
+        let rows = self.picker_rows(&self.picker_items(picker).0).len();
+        let to = match keys.key.as_str() {
+            "down" => self.highlight + 1,
+            "up" => self.highlight.saturating_sub(1),
+            "pagedown" => self.highlight + PICKER_PAGE,
+            "pageup" => self.highlight.saturating_sub(PICKER_PAGE),
+            _ => return,
+        };
+        self.highlight = to.min(rows.saturating_sub(1));
+        self.picker_scroll
+            .scroll_to_item(self.highlight, ScrollStrategy::Nearest);
         cx.stop_propagation();
         cx.notify();
     }
@@ -1563,7 +1646,6 @@ impl SettingsView {
     fn render_picker(
         &self,
         picker: Picker,
-        label: &'static str,
         disabled: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -1577,7 +1659,7 @@ impl SettingsView {
         let trigger = controls::picker_trigger(
             ("picker", picker.index()),
             text,
-            label,
+            picker.label(),
             open,
             disabled,
             &self.triggers[picker.index()],
@@ -1586,71 +1668,164 @@ impl SettingsView {
         )
         .when(!disabled, |d| {
             d.on_click(cx.listener(move |this, _, window, cx| {
-                this.toggle_picker(picker, window, cx);
+                this.open_picker(picker, window, cx);
             }))
         });
-        let view = cx.entity().downgrade();
-        let on_pick: OnSelect = Rc::new(move |index, window, cx| {
-            let _ = view.update(cx, |this, cx| this.pick(picker, index, window, cx));
-        });
+        let bounds = self.trigger_bounds[picker.index()].clone();
         div()
             .relative()
             .w(px(FIELD_WIDTH))
             .flex_shrink_0()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(trigger) = children.first() {
+                    bounds.set(*trigger);
+                }
+            })
             .child(trigger)
             .when(open, |d| {
+                // The search field takes the trigger's place. Deferred, so
+                // that its list draws over the rows below.
                 d.child(
                     deferred(
-                        anchored()
-                            .position_mode(gpui::AnchoredPositionMode::Local)
-                            .position(point(px(0.), space::CONTROL + px(4.)))
-                            .snap_to_window_with_margin(px(8.))
-                            .child(
-                                div()
-                                    .w(px(FIELD_WIDTH))
-                                    .track_focus(&self.menu_focus)
-                                    .on_key_down(cx.listener(Self::on_menu_key))
-                                    .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
-                                        if this.picker == Some(picker) {
-                                            this.picker = None;
-                                            this.picker_closed = Some((picker, Instant::now()));
-                                            cx.notify();
-                                        }
-                                    }))
-                                    .child(self.fade_in(controls::picker_menu(
-                                        "picker-menu",
-                                        &items,
-                                        selected,
-                                        self.highlight,
-                                        theme,
-                                        cx,
-                                        &on_pick,
-                                    ))),
-                            ),
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w_full()
+                            .occlude()
+                            .rounded(space::RADIUS_CONTROL)
+                            .bg(theme.surface)
+                            .capture_action(cx.listener(|this, _: &Revert, window, cx| {
+                                this.close_picker(window, cx);
+                                cx.stop_propagation();
+                            }))
+                            // Tab goes on from the dropdown's place in the page.
+                            .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                                this.close_picker(window, cx);
+                                window.focus_next(cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| {
+                                this.close_picker(window, cx);
+                                window.focus_prev(cx);
+                            }))
+                            .on_key_down(cx.listener(Self::on_picker_key))
+                            .child(self.picker_input.clone()),
                     )
                     .with_priority(1),
                 )
             })
     }
 
+    /// The open dropdown's list, as its search field asks for it while it
+    /// draws.
+    fn picker_dropdown(cx: &Context<Self>) -> Dropdown {
+        let view = cx.weak_entity();
+        Rc::new(move |_, window, cx| {
+            view.update(cx, |this, cx| this.render_picker_list(window, cx))
+                .ok()
+                .flatten()
+        })
+    }
+
+    fn render_picker_list(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picker = self.picker?;
+        let theme = super::theme(window, cx);
+        let (items, selected) = self.picker_items(picker);
+        let rows = self.picker_rows(&items);
+
+        // Under the field, or above it where that has more room. Goes by the
+        // whole list, so that it stays put while someone types.
+        let field = self.trigger_bounds[picker.index()].get();
+        let chrome = space::LIST_GAP + space::LIST_PAD * 2. + px(2.) + PICKER_EDGE;
+        let below = window.viewport_size().height - field.bottom() - chrome;
+        let over = field.top() - TITLEBAR - chrome;
+        #[allow(clippy::cast_precision_loss)] // hundreds of rows at most
+        let height = |rows: usize| space::CONTROL * (rows as f32).min(PICKER_ROWS);
+        let above = below < height(items.len()) && over > below;
+        let room = if above { over } else { below }.max(space::CONTROL * 1.5);
+
+        let menu = controls::list_panel("picker-menu", picker.label(), &theme);
+        let menu = if rows.is_empty() {
+            let loading = match picker {
+                Picker::Monitor => matches!(self.displays, Load::Loading),
+                Picker::Sonar | Picker::DesktopSonar => matches!(self.presets, Load::Loading),
+            };
+            menu.child(Self::list_message(
+                if loading { "Loading…" } else { "No match." },
+                &theme,
+            ))
+        } else {
+            let view = cx.weak_entity();
+            let on_pick: OnSelect = Rc::new(move |row, window, cx| {
+                let _ = view.update(cx, |this, cx| this.pick(row, window, cx));
+            });
+            menu.child(
+                controls::picker_rows(
+                    rows.iter().map(|&index| items[index].clone()).collect(),
+                    rows.iter().position(|&index| Some(index) == selected),
+                    self.highlight,
+                    &theme,
+                    cx,
+                    &on_pick,
+                )
+                .track_scroll(&self.picker_scroll)
+                .h(height(rows.len()).min(room)),
+            )
+        };
+        Some(self.hang(menu, above))
+    }
+
+    /// A line in an open list, in place of its rows or above them.
+    fn list_message(text: &'static str, theme: &Theme) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .h(px(36.))
+            .px(px(8.))
+            .child(controls::secondary(text, theme).min_w_0().truncate())
+    }
+
+    /// Hang an open list on its field, as wide and just under it, or just
+    /// `above`. The list keeps the wheel, also at its ends, so the page behind
+    /// stays still.
+    fn hang(&self, list: gpui::Stateful<Div>, above: bool) -> AnyElement {
+        // From inside the field's 1 px border to outside it.
+        let off = space::CONTROL - px(1.) + space::LIST_GAP;
+        div()
+            .absolute()
+            .map(|d| if above { d.bottom(off) } else { d.top(off) })
+            .left(px(-1.))
+            .right(px(-1.))
+            .occlude()
+            .cursor_default()
+            // The field keeps the focus and its caret through a click.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .child(self.fade_in(list, above))
+            .into_any_element()
+    }
+
     /// The open dropdown, arriving over 120 ms when the pointer opened it:
-    /// it fades in while settling 4 px down from its trigger, so it reads as
-    /// coming out of the field above it (gpui cannot scale a div, which is
-    /// how Emil anchors a popover to its trigger). Ease-out, so it moves on
-    /// the first frame. Closing is instant: the user has already moved on.
-    /// With "Animation effects" off, gpui draws the end state at once.
-    fn fade_in(&self, menu: gpui::Stateful<Div>) -> AnyElement {
+    /// it fades in while settling 4 px away from its field, so it reads as
+    /// coming out of it (gpui cannot scale a div, which is how Emil anchors a
+    /// popover to its trigger). Ease-out, so it moves on the first frame.
+    /// Closing is instant: the user has already moved on. With "Animation
+    /// effects" off, gpui draws the end state at once.
+    fn fade_in(&self, menu: gpui::Stateful<Div>, above: bool) -> AnyElement {
         if !self.picker_fade {
             return menu.into_any_element();
         }
+        let from = if above {
+            motion::MENU_DROP
+        } else {
+            -motion::MENU_DROP
+        };
         menu.with_animation(
             ElementId::NamedInteger("picker-fade".into(), self.picker_generation),
             Animation::new(motion::MICRO).with_easing(enter_curve()),
-            |menu, t| {
-                menu.opacity(t)
-                    .relative()
-                    .top(px(-motion::MENU_DROP * (1. - t)))
-            },
+            move |menu, t| menu.opacity(t).relative().top(px(from * (1. - t))),
         )
         .into_any_element()
     }
@@ -1709,6 +1884,13 @@ impl SettingsView {
             .map(|p| div().pt(px(12.)).child(p))
     }
 
+    const fn preset_input(&self, picker: Picker) -> &Entity<TextInput> {
+        match picker {
+            Picker::DesktopSonar => &self.desktop_sonar_input,
+            _ => &self.sonar_input,
+        }
+    }
+
     /// A preset field: a dropdown while GG answers, a text field when it
     /// doesn't, so a name can still be typed.
     fn preset_control(
@@ -1718,10 +1900,7 @@ impl SettingsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (input, label) = match picker {
-            Picker::DesktopSonar => (&self.desktop_sonar_input, "Desktop Sonar preset"),
-            _ => (&self.sonar_input, "Sonar Game preset"),
-        };
+        let input = self.preset_input(picker);
         match &self.presets {
             Load::Failed(error) => self.stack(
                 field,
@@ -1734,13 +1913,13 @@ impl SettingsView {
             ),
             Load::Loading => self.stack(
                 field,
-                self.render_picker(picker, label, false, theme, cx),
+                self.render_picker(picker, false, theme, cx),
                 vec![controls::secondary("Loading presets from GG…", theme)],
                 theme,
             ),
             Load::Ready(_) => self.stack(
                 field,
-                self.render_picker(picker, label, false, theme, cx),
+                self.render_picker(picker, false, theme, cx),
                 Vec::new(),
                 theme,
             ),
@@ -1816,7 +1995,7 @@ impl SettingsView {
                 hdr_unset,
                 self.stack(
                     Field::Page,
-                    self.render_picker(Picker::Monitor, "Monitor", hdr_unset, theme, cx),
+                    self.render_picker(Picker::Monitor, hdr_unset, theme, cx),
                     monitor_notes,
                     theme,
                 ),
@@ -2599,6 +2778,11 @@ impl Render for SettingsView {
                             .h_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            // An open dropdown would ride along past the title
+                            // bar. Its own list keeps the wheel to itself.
+                            .on_scroll(cx.listener(|this, _, window, cx| {
+                                this.close_picker(window, cx);
+                            }))
                             .child(
                                 div()
                                     .max_w(px(640.))

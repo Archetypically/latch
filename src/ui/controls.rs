@@ -12,7 +12,8 @@ use std::time::Instant;
 use gpui::{
     AnimationExt as _, AnimationPhase, AnyElement, App, Bounds, DispatchPhase, Div, ElementId,
     FocusHandle, FontWeight, Global, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    SharedString, SpringAnimation, SpringPlayback, Stateful, Window, div, prelude::*, px,
+    SharedString, SpringAnimation, SpringPlayback, Stateful, UniformList, Window, div, prelude::*,
+    px, uniform_list,
 };
 
 use super::theme::{Fonts, Theme, glyph, motion, size, space};
@@ -572,8 +573,8 @@ pub fn picker_trigger(
     let base = div()
         .id(id)
         .aria_label(label.into())
-        .role(gpui::Role::ComboBox)
-        .aria_expanded(open)
+        // Open, the search field on top of it speaks for the dropdown.
+        .when(!open, |d| d.role(gpui::Role::ComboBox).aria_expanded(false))
         .flex()
         .items_center()
         .justify_between()
@@ -638,28 +639,20 @@ impl PickerItem {
     }
 }
 
-/// The open list of a dropdown. Keyboard handling stays with the owner,
-/// which knows the highlighted row.
-pub fn picker_menu(
+/// The raised panel that every open list sits in.
+pub fn list_panel(
     id: &'static str,
-    items: &[PickerItem],
-    selected: Option<usize>,
-    highlight: usize,
+    label: impl Into<SharedString>,
     theme: &Theme,
-    cx: &App,
-    on_pick: &OnSelect,
 ) -> Stateful<Div> {
-    let theme = *theme;
-    let icons = Fonts::global(cx).icons.clone();
     div()
         .id(id)
         .role(gpui::Role::ListBox)
+        .aria_label(label.into())
         .flex()
         .flex_col()
         .w_full()
-        .max_h(px(264.))
-        .overflow_y_scroll()
-        .p(px(4.))
+        .p(space::LIST_PAD)
         .rounded(space::RADIUS_CONTROL)
         .border_1()
         .border_color(theme.hairline)
@@ -671,56 +664,73 @@ pub fn picker_menu(
             spread_radius: px(0.),
             inset: false,
         }])
-        .text_size(size::BODY)
-        .children(items.iter().enumerate().map(|(index, item)| {
-            let on_pick = on_pick.clone();
-            let is_selected = selected == Some(index);
-            div()
-                .id((id, index))
-                .role(gpui::Role::ListBoxOption)
-                .aria_label(item.label.clone())
-                .aria_selected(is_selected)
-                .when(index == highlight, |d| {
-                    d.aria_active_descendant().bg(theme.hover)
-                })
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(8.))
-                .h(space::CONTROL)
-                .px(px(8.))
-                .rounded(space::RADIUS_CHIP)
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.hover))
-                .active(move |s| s.bg(theme.pressed))
-                .child(
-                    div()
-                        .w(px(16.))
-                        .flex_shrink_0()
-                        .font_family(icons.clone())
-                        .text_size(size::ICON)
-                        .text_color(theme.text)
-                        .when(is_selected, |d| d.child(glyph::CHECK)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .text_color(theme.text)
-                        .child(item.label.clone()),
-                )
-                .when_some(item.note.clone(), |d, note| {
-                    d.child(
+}
+
+/// The rows of an open dropdown. Keyboard handling stays with the owner,
+/// which knows the highlighted row.
+pub fn picker_rows(
+    items: Vec<PickerItem>,
+    selected: Option<usize>,
+    highlight: usize,
+    theme: &Theme,
+    cx: &App,
+    on_pick: &OnSelect,
+) -> UniformList {
+    let theme = *theme;
+    let icons = Fonts::global(cx).icons.clone();
+    let on_pick = on_pick.clone();
+    let count = items.len();
+    uniform_list("picker-rows", count, move |range, _, _| {
+        range
+            .map(|index| {
+                let item = &items[index];
+                let on_pick = on_pick.clone();
+                let is_selected = selected == Some(index);
+                let highlighted = index == highlight;
+                div()
+                    .id(("picker-row", index))
+                    .role(gpui::Role::ListBoxOption)
+                    .aria_label(item.label.clone())
+                    .aria_selected(is_selected)
+                    .aria_position_in_set(index + 1)
+                    .aria_size_of_set(count)
+                    .when(highlighted, |d| {
+                        d.aria_active_descendant().bg(theme.selected)
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .w_full()
+                    .h(space::CONTROL)
+                    .px(px(8.))
+                    .rounded(space::RADIUS_CHIP)
+                    .cursor_pointer()
+                    .when(!highlighted, |d| d.hover(move |s| s.bg(theme.hover)))
+                    .active(move |s| s.bg(theme.pressed))
+                    .child(
                         div()
+                            .w(px(16.))
                             .flex_shrink_0()
-                            .text_size(size::SECONDARY)
-                            .text_color(theme.text_secondary)
-                            .child(note),
+                            .font_family(icons.clone())
+                            .text_size(size::ICON)
+                            .text_color(theme.text)
+                            .when(is_selected, |d| d.child(glyph::CHECK)),
                     )
-                })
-                .on_click(move |_, window, cx| on_pick(index, window, cx))
-        }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_color(theme.text)
+                            .child(item.label.clone()),
+                    )
+                    .when_some(item.note.clone(), |d, note| {
+                        d.child(secondary(note, &theme).flex_shrink_0())
+                    })
+                    .on_click(move |_, window, cx| on_pick(index, window, cx))
+            })
+            .collect()
+    })
 }
 
 /// A settings row: label and description on the left, control on the right.

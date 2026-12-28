@@ -12,6 +12,7 @@ pub mod instance;
 pub mod paths;
 pub mod process;
 pub mod setup;
+pub mod shell;
 pub mod sonar;
 pub mod stores;
 pub mod tray;

@@ -6,6 +6,7 @@ pub mod game_paths;
 pub mod game_search;
 pub mod logger;
 pub mod runtime;
+pub mod search;
 pub mod setup;
 pub mod state;
 pub mod stores;

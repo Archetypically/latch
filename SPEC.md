@@ -269,6 +269,8 @@ Most use of Latch happens in the tray, so design it with care.
   config can turn toasts off.
 - **Settings window:** only if config editing proves painful. If you build it,
   hold the same design bar. Do not build it in v1.
+- **Dropdowns:** each has a search field that forgives left-out letters and
+  slips, on the same matcher as Add a game (`src/core/search.rs`).
 - **Add a game:** one search field with a list of installed games and running
   apps. See "Finding installed games".
 - **About:** the version, updates, source, license, config file and log.
