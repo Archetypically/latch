@@ -1,0 +1,39 @@
+name: e2e
+on: { push: { branches: ['wip/event-access-e2e'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: e2e, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - &checkout
+        shell: bash
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/cache@v4
+        id: exe
+        with: { path: target/release/latch.exe, key: "exe-${{ hashFiles('src/**', 'assets/**', 'Cargo.lock', 'Cargo.toml', 'build.rs') }}" }
+      - if: steps.exe.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+      - if: steps.exe.outputs.cache-hit != 'true'
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with: { name: new, path: target/release/latch.exe, retention-days: 1 }
+  e2e:
+    needs: build
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with: { name: new, path: new }
+      - uses: actions/download-artifact@v4
+        with: { name: latch-76f9c8df7ddf15110a86b2f90a4959bb7e7fb62b12cf9457d42893be42726dde, path: old, run-id: 51849152881, github-token: '${{ github.token }}' }
+      - shell: powershell
+        run: ./.github/probe/e2e.ps1
