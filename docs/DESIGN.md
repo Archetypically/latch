@@ -128,6 +128,15 @@ and never acts as a button or a state.
   edge one short note in secondary text. Six and a half rows show at most, and
   the half one hints at the rest. Neither the pointer nor a click takes the
   focus from the field.
+- Every dropdown searches. Open, a search field takes its place, with the list
+  4 px below it, or above it where that side has more room. Rows stand 32 px
+  tall, seven and a half at most, with a check beside the current choice. The
+  list stays on its side while someone types.
+- Search forgives left-out letters and slips, and lists good matches first.
+  Enter takes the highlighted row; on Add a game a loose match gets no
+  highlight, so Enter alone adds nothing by mistake.
+- An open list keeps the mouse wheel, also at its ends, so the page behind it
+  stays still.
 - Windows 11: Mica behind the settings window and flyout, real dark mode,
   follow the system theme.
 

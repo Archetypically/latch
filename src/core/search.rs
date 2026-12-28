@@ -71,8 +71,11 @@ impl Query {
             .collect();
         let cost = |typed: &str| {
             let typed: Vec<char> = typed.chars().collect();
+            // Hardly anyone gets the first letter wrong, and without it too
+            // much fits.
             tails
                 .iter()
+                .filter(|tail| tail.first() == typed.first())
                 .flat_map(|tail| [left_out(&typed, tail), slips(&typed, tail)])
                 .flatten()
                 .min()
@@ -116,13 +119,9 @@ fn starts_word(typed: &str, words: &[String]) -> bool {
     })
 }
 
-/// How many letters `typed` leaves out of the start of `name`. The first
-/// letter has to match, and no more may be missing than typed, plus two:
-/// beyond that nearly every long name fits.
+/// How many letters `typed` leaves out of the start of `name`. No more may be
+/// missing than typed, plus two: beyond that nearly every long name fits.
 fn left_out(typed: &[char], name: &[char]) -> Option<usize> {
-    if typed.first() != name.first() {
-        return None;
-    }
     let mut end = 0;
     for letter in typed {
         end += name[end..].iter().position(|c| c == letter)? + 1;

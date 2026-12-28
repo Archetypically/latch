@@ -53,8 +53,8 @@ pub(super) struct Search {
     typed: String,
     open: bool,
     rows: Vec<Row>,
-    /// The highlighted row. None until someone types or moves, so a stray
-    /// Enter adds nothing.
+    /// The highlighted row. None until someone types a good match or moves, so
+    /// a stray Enter adds nothing.
     at: Option<usize>,
     /// The game whose exe is being chosen; the list then shows its files.
     choosing: Option<FoundGame>,
@@ -182,7 +182,10 @@ impl SettingsView {
             let at = if self.typed_a_file() { 0 } else { rows.len() };
             rows.insert(at, Row::Typed(exe));
         }
-        self.search.at = (!blank && !rows.is_empty()).then_some(0);
+        // A loose match may not be the game someone meant, so Enter alone
+        // never adds one.
+        let sure = !matches!(rows.first(), Some(Row::Found(_)) if only_loose);
+        self.search.at = (!blank && sure && !rows.is_empty()).then_some(0);
         self.search.rows = rows;
     }
 

@@ -151,6 +151,13 @@ impl TextInput {
         self
     }
 
+    /// Keep Tab from stopping here, for a field that covers a control Tab
+    /// already stops at.
+    pub fn without_tab_stop(mut self) -> Self {
+        self.focus = self.focus.tab_stop(false);
+        self
+    }
+
     /// Name the field for screen readers, for one that serves several places.
     pub fn set_label(&mut self, label: impl Into<SharedString>) {
         self.label = label.into();

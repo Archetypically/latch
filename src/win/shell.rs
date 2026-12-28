@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::thread;
 
-use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -33,8 +35,9 @@ fn execute(target: &Path) -> Result<()> {
     let target = HSTRING::from(target.as_os_str());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
-        // Finish before returning, since this thread ends right after.
-        fMask: SEE_MASK_NOASYNC,
+        // Finish before returning, since this thread ends right after, and
+        // leave errors to the log.
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpVerb: w!("open"),
         lpFile: PCWSTR(target.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
