@@ -159,6 +159,10 @@ pub mod space {
     pub const SECTION_GAP: Pixels = px(24.);
     pub const ROW: Pixels = px(40.);
     pub const CONTROL: Pixels = px(32.);
+    /// Between a field and its open list.
+    pub const LIST_GAP: Pixels = px(4.);
+    /// Around an open list's rows.
+    pub const LIST_PAD: Pixels = px(4.);
     pub const RADIUS_CONTROL: Pixels = px(6.);
     pub const RADIUS_CHIP: Pixels = px(4.);
 }
@@ -176,7 +180,7 @@ pub mod motion {
     pub const THROW: Duration = Duration::from_millis(180);
     /// The block lifting back out: faster than the throw, since it is the exit.
     pub const RELEASE: Duration = Duration::from_millis(150);
-    /// Everything else: a dropdown fading in under its trigger.
+    /// Everything else: a dropdown fading in at its field.
     pub const MICRO: Duration = Duration::from_millis(120);
     /// The flyout arriving from the taskbar: a small popover, so 125 to
     /// 200 ms (Emil), and a touch longer than a dropdown because the whole
@@ -184,7 +188,7 @@ pub mod motion {
     pub const ENTER: Duration = Duration::from_millis(160);
     /// How far the flyout travels as it arrives, in logical px.
     pub const ENTER_RISE: f32 = 6.;
-    /// How far a dropdown travels down from its trigger as it arrives.
+    /// How far a dropdown travels out of its field as it arrives.
     pub const MENU_DROP: f32 = 4.;
     /// A click on a switch counts as the cause of its next change for this
     /// long; a change with no click behind it (a config reload, another

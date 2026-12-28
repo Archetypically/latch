@@ -151,6 +151,11 @@ impl TextInput {
         self
     }
 
+    /// Name the field for screen readers, for one that serves several places.
+    pub fn set_label(&mut self, label: impl Into<SharedString>) {
+        self.label = label.into();
+    }
+
     /// Replace the text and forget any pending edit.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();

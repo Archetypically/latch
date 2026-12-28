@@ -37,7 +37,9 @@ use crate::win::setup as win_setup;
 use crate::win::sonar::{self, Sonar};
 use crate::win::stores as win_stores;
 use crate::win::tray::{Tray, TrayAction};
-use crate::win::{autostart, event_access, instance, paths, process::WinProcessControl, update};
+use crate::win::{
+    autostart, event_access, instance, paths, process::WinProcessControl, shell, update,
+};
 
 /// The app identity toasts are posted under.
 const APP_ID: &str = "Archetypically.Latch";
@@ -145,11 +147,11 @@ impl Services for AppServices {
     }
 
     fn open_path(&self, path: &Path) {
-        open_path(path);
+        shell::open(path);
     }
 
     fn open_link(&self, url: &'static str) {
-        open_path(Path::new(url));
+        shell::open(Path::new(url));
     }
 
     fn quit(&self) {
@@ -450,8 +452,8 @@ impl Hub {
             }
             TrayAction::ToggleFlyout { anchor } => ui::toggle_flyout(cx, anchor),
             TrayAction::OpenSettings => ui::open_settings(cx),
-            TrayAction::OpenConfigFile => open_path(&paths::config_path()),
-            TrayAction::OpenLog => open_path(&paths::log_path()),
+            TrayAction::OpenConfigFile => shell::open(&paths::config_path()),
+            TrayAction::OpenLog => shell::open(&paths::log_path()),
             TrayAction::CheckForUpdates => self.check_updates_now(),
             TrayAction::SetAutostart(enabled) => {
                 if let Err(e) = autostart::set_enabled(enabled) {
@@ -644,20 +646,4 @@ fn spawn_update_check(events: EventTx, engaged: Arc<AtomicBool>) -> bool {
         })
         .map_err(|e| log::warn!("could not start the update check: {e}"))
         .is_ok()
-}
-
-/// Open a file, a folder or a web address with its default app.
-fn open_path(path: &Path) {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{HSTRING, w};
-
-    let target = HSTRING::from(path.as_os_str());
-    // SAFETY: every pointer is a valid null-terminated wide string that
-    // outlives the call.
-    let result = unsafe { ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL) };
-    // ShellExecuteW returns a value greater than 32 on success.
-    if result.0 as usize <= 32 {
-        log::warn!("could not open {}", path.display());
-    }
 }

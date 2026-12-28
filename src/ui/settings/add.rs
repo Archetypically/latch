@@ -28,8 +28,6 @@ use crate::ui::theme::{Fonts, TITLEBAR, Theme, glyph, size as type_size, space};
 const ROW: f32 = 48.;
 /// The most rows shown at once. The half row says there are more.
 const ROWS: f32 = 6.5;
-/// Between the field and its list, and between the list and the status bar.
-const GAP: f32 = 4.;
 const STATUS_BAR: f32 = 36.;
 /// A game's files take the place of its row, so the second half of a double
 /// click, or a held Enter, would land on one unread. This long passes first.
@@ -163,7 +161,9 @@ impl SettingsView {
         let search = &self.search;
         let blank = search.typed.trim().is_empty();
         let finds = search.finds.as_deref().unwrap_or_default();
-        let mut fits = game_search::matches(finds, &search.typed);
+        let fits = game_search::matches(finds, &search.typed);
+        let only_loose = fits.iter().all(|(fit, _)| fit.is_loose());
+        let mut fits: Vec<usize> = fits.into_iter().map(|(_, i)| i).collect();
         if blank {
             // Games to add, then those added, then running apps.
             fits.sort_by_key(|&i| (matches!(finds[i], Found::App(_)), self.listed(&finds[i])));
@@ -173,14 +173,15 @@ impl SettingsView {
                 .iter()
                 .any(|&i| finds[i].exe().eq_ignore_ascii_case(exe));
             // Someone who types a title is not naming a file, unless
-            // nothing else fits.
-            !found && (self.typed_a_file() || (fits.is_empty() && search.finds.is_some()))
+            // nothing else fits well.
+            !found && (self.typed_a_file() || (only_loose && search.finds.is_some()))
         });
-        let rows: Vec<Row> = by_name
-            .into_iter()
-            .map(Row::Typed)
-            .chain(fits.into_iter().map(Row::Found))
-            .collect();
+        let mut rows: Vec<Row> = fits.into_iter().map(Row::Found).collect();
+        if let Some(exe) = by_name {
+            // A title typed with a slip more likely means the game.
+            let at = if self.typed_a_file() { 0 } else { rows.len() };
+            rows.insert(at, Row::Typed(exe));
+        }
         self.search.at = (!blank && !rows.is_empty()).then_some(0);
         self.search.rows = rows;
     }
@@ -531,7 +532,10 @@ impl SettingsView {
         let heading = self.search_heading(&theme, cx);
         // As tall as its rows, as long as that fits above the status bar.
         let bottom = field.map_or(TITLEBAR * 5., |field| field.bottom() + px(6.));
-        let chrome = GAP * 2. + STATUS_BAR + 10. + if heading.is_some() { 36. } else { 0. };
+        let chrome = f32::from(space::LIST_GAP) * 2.
+            + STATUS_BAR
+            + 10.
+            + if heading.is_some() { 36. } else { 0. };
         let room = f32::from(window.viewport_size().height - bottom) - chrome;
         #[allow(clippy::cast_precision_loss)] // hundreds of rows at most
         let rows = (count as f32).min(ROWS).min((room / ROW).max(1.5));
@@ -552,44 +556,10 @@ impl SettingsView {
             .track_scroll(&self.search.scroll)
             .h(px(rows * ROW))
         });
-        let menu = div()
-            .id("search-list")
-            .role(gpui::Role::ListBox)
-            .aria_label(label)
-            .flex()
-            .flex_col()
-            .w_full()
-            .p(px(4.))
-            .rounded(space::RADIUS_CONTROL)
-            .border_1()
-            .border_color(theme.hairline)
-            .bg(theme.surface)
-            .shadow(vec![gpui::BoxShadow {
-                color: theme.shadow,
-                offset: gpui::point(px(0.), px(8.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+        let menu = controls::list_panel("search-list", label, &theme)
             .children(heading)
             .children(list);
-        Some(
-            div()
-                .absolute()
-                // From inside the field's 1 px border to outside it.
-                .top(space::CONTROL - px(1.) + px(GAP))
-                .left(px(-1.))
-                .right(px(-1.))
-                .occlude()
-                .cursor_default()
-                // The field keeps the focus and its caret through a click.
-                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .child(self.fade_in(menu))
-                .into_any_element(),
-        )
+        Some(self.hang(menu, false))
     }
 
     /// What stands above the rows: a question, or why there are none.
@@ -627,15 +597,7 @@ impl SettingsView {
         } else {
             return None;
         };
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .h(px(36.))
-                .px(px(8.))
-                .child(controls::secondary(text, theme).min_w_0().truncate())
-                .into_any_element(),
-        )
+        Some(Self::list_message(text, theme).into_any_element())
     }
 
     /// Back from a game's files. Keys use Escape, so it takes no focus from
