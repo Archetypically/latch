@@ -366,7 +366,11 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<Option<Pa
     CURRENT_USER
         .remove_tree(UNINSTALL_KEY)
         .or_else(|e| {
-            if e.code() == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.to_hresult() {
+            if e.code().0
+                == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND
+                    .to_hresult()
+                    .0
+            {
                 Ok(())
             } else {
                 Err(e)
