@@ -163,6 +163,9 @@ pub mod space {
     pub const LIST_GAP: Pixels = px(4.);
     /// Around an open list's rows.
     pub const LIST_PAD: Pixels = px(4.);
+    /// What the wheel counts as a line in an open list. Windows sends three
+    /// lines a notch unless its settings say otherwise.
+    pub const WHEEL_LINE: Pixels = px(20.);
     pub const RADIUS_CONTROL: Pixels = px(6.);
     pub const RADIUS_CHIP: Pixels = px(4.);
 }

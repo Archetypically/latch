@@ -61,7 +61,8 @@
   --container: 1152px;
   --gutter: 64px;
 
-  /* Motion: the throw, the release, everything else */
+  /* Motion: the throw, the release, everything else. The app now runs about a
+     quarter slower (DECISIONS.md). */
   --ease-latch: cubic-bezier(0.2, 0, 0, 1);
   --dur-throw: 180ms;
   --dur-release: 150ms;
