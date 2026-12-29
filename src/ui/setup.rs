@@ -46,20 +46,20 @@ pub enum Mode {
 const QUIT_WAIT: Duration = Duration::from_secs(10);
 /// The progress page stays at least this long, so a fast install reads as
 /// a step that happened rather than a flash.
-const MIN_WORKING: Duration = motion::ms(600);
+const MIN_WORKING: Duration = motion::ms(750);
 /// A beat between the last page arriving and the block moving, so the eye
 /// lands on the mark first (Emil: choreograph, one lead at a time).
-const THROW_DELAY: Duration = motion::ms(260);
+const THROW_DELAY: Duration = motion::ms(330);
 /// Page content arrives in up to three parts: the heading, the text, the
 /// controls, one after another on the first page. People see setup once, so
 /// it may take a little longer than the settings window's motion (Jakub:
 /// expressive motion for rare moments).
-const ARRIVE: Duration = motion::ms(240);
-const ARRIVE_STAGGER: Duration = motion::ms(70);
+const ARRIVE: Duration = motion::ms(300);
+const ARRIVE_STAGGER: Duration = motion::ms(90);
 const ARRIVE_RISE: f32 = 8.;
 /// The working page's bar sweeps once per this long, linearly: it shows
 /// time passing, not progress, so no easing.
-const SWEEP: Duration = motion::ms(1100);
+const SWEEP: Duration = motion::ms(1400);
 
 /// What to do once the window has closed and gpui has returned.
 #[derive(Debug, Default)]

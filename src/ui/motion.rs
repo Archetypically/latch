@@ -10,6 +10,7 @@
 //! - [`Swap`] does the same for content that changes in place, only when it
 //!   changes.
 //! - [`SwapIcon`] cross-fades one icon into another.
+//! - [`ListScroll`] glides an open list under the mouse wheel.
 //!
 //! With "Animation effects" off, all of them keep the fade and drop the
 //! movement. None asks for frames once it has settled.
@@ -19,11 +20,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Corners, DispatchPhase, Edges, Element, ElementId,
+    AnyElement, App, BorderStyle, Bounds, Corners, DispatchPhase, Div, Edges, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Position, SharedString,
-    SpringAnimation, SpringPlayback, SpringTarget, Style, Styled, TimedTransformation,
-    Transformation, Window, div, prelude::*, px, svg,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Position, ScrollDelta,
+    ScrollEvent, ScrollStrategy, SharedString, SpringAnimation, SpringPlayback, SpringState,
+    SpringTarget, Style, Styled, TimedTransformation, Transformation, UniformList,
+    UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, svg,
 };
 
 use super::controls;
@@ -117,11 +119,11 @@ fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 /// first child, and give the control a 1 px border (its focus ring): the fill
 /// covers the control border to border.
 ///
-/// The pointer coming in shows fast and leaving fades a little slower, both
-/// within the 150 ms Jakub allows a hover, on color alone. Pressing darkens the
-/// fill and sinks it 1 px on every side, which on a button comes to Emil's
-/// `scale(0.97)`; the label can't shrink with it in gpui. Dragging off a
-/// pressed control lifts it again, since letting go there does nothing.
+/// The pointer coming in shows fast and leaving fades a little slower, both on
+/// color alone. Pressing darkens the fill and sinks it 1 px on every side,
+/// which on a button comes to Emil's `scale(0.97)`; the label can't shrink with
+/// it in gpui. Dragging off a pressed control lifts it again, since letting go
+/// there does nothing.
 pub fn feel(look: Look) -> Feel {
     Feel {
         look,
@@ -613,6 +615,139 @@ impl<E: Styled + IntoElement + 'static> Shake<E> {
             .relative()
             .left(px(motion::SHAKE_REACH * swing))
             .into_any_element()
+    }
+}
+
+// The wheel ----------------------------------------------------------------
+
+/// An open list's scroll position. gpui moves a list by a whole wheel notch at
+/// once, about two rows. Here a notch glides, and quick notches add up. A
+/// touchpad, which already sends small steps, moves the list directly.
+#[derive(Clone, Default)]
+pub struct ListScroll {
+    handle: UniformListScrollHandle,
+    glide: Rc<Cell<Option<Glide>>>,
+}
+
+/// Offsets run from 0 at the top down to minus what the list hides.
+#[derive(Clone, Copy)]
+struct Glide {
+    y: SpringState,
+    to: f32,
+    at: Instant,
+}
+
+const fn at_rest(y: f32) -> SpringState {
+    SpringState {
+        position: y,
+        velocity: 0.,
+    }
+}
+
+impl ListScroll {
+    /// Bring `row` into view at once, for keys, typing and a list that opens.
+    pub fn show(&self, row: usize, strategy: ScrollStrategy) {
+        self.glide.set(None);
+        self.handle.scroll_to_item(row, strategy);
+    }
+
+    /// `list` at this position, with the wheel over it.
+    pub fn scroll(&self, list: UniformList, window: &Window) -> Div {
+        self.step(window);
+        let scroll = self.clone();
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(list.track_scroll(&self.handle))
+            // It paints after the list, so it hears the wheel first, and the
+            // list never jumps.
+            .child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |_, hitbox, window, _| {
+                        let (line, view) = (window.line_height(), window.current_view());
+                        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window)
+                            {
+                                scroll.turn(event.delta, line, cx);
+                                cx.stop_propagation();
+                                cx.notify(view);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+
+    /// The wheel turned, or fingers moved on a touchpad.
+    fn turn(&self, delta: ScrollDelta, line: Pixels, cx: &App) {
+        let by = delta.pixel_delta(line);
+        // Shift turns the wheel sideways, which moves these lists too.
+        let by = f32::from(if by.y == px(0.) { by.x } else { by.y });
+        let mut glide = self.glide.get().unwrap_or_else(|| {
+            let y = f32::from(self.handle.0.borrow().base_handle.offset().y);
+            Glide {
+                y: at_rest(y),
+                to: y,
+                at: Instant::now(),
+            }
+        });
+        // Free-spinning wheels and older touchpads send fractions of a line.
+        let notch = !delta.precise() && by.abs() >= f32::from(line);
+        if notch && !cx.reduce_motion() {
+            // Turning back starts from here, not from where the last notches
+            // were heading.
+            let y = glide.y.position;
+            let from = if (glide.to - y) * by < 0. {
+                y
+            } else {
+                glide.to
+            };
+            glide.to = self.within(from + by);
+        } else {
+            glide.y.position = self.within(glide.y.position + by);
+            glide.to = self.within(glide.to + by);
+            self.place(px(glide.y.position));
+        }
+        self.glide.set(Some(glide));
+    }
+
+    /// Move the glide on to this frame, and ask for another until it settles.
+    fn step(&self, window: &Window) {
+        let Some(mut glide) = self.glide.take() else {
+            return;
+        };
+        let now = Instant::now();
+        let elapsed = (now - glide.at).as_secs_f32();
+        glide.at = now;
+        glide.y = motion::WHEEL.step(glide.y, glide.to, elapsed);
+        if motion::WHEEL.is_settled(glide.y, glide.to, 0.5) {
+            self.place(px(glide.to));
+            return;
+        }
+        // At either end the list stops, whatever speed quick notches gave it.
+        let y = self.within(glide.y.position);
+        if (y - glide.y.position).abs() > f32::EPSILON {
+            glide.y = at_rest(y);
+        }
+        // Whole device pixels keep the rows' text and fills in step.
+        self.place(window.pixel_snap(px(y)));
+        self.glide.set(Some(glide));
+        window.request_animation_frame();
+    }
+
+    /// `y`, or the nearest end of the list.
+    fn within(&self, y: f32) -> f32 {
+        let hidden = self.handle.0.borrow().base_handle.max_offset().y;
+        y.clamp(-f32::from(hidden), 0.)
+    }
+
+    fn place(&self, y: Pixels) {
+        let handle = &self.handle.0.borrow().base_handle;
+        handle.set_offset(point(handle.offset().x, y));
     }
 }
 

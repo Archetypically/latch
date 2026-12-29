@@ -1,8 +1,8 @@
 //! Latch's mark, drawn on its 16-unit pixel grid: an L (the frame) and a square
 //! (the block) that seats in its crook when a game engages. The geometry
 //! matches the tray icon in `src/win/icon.rs`, the source of truth. The throw
-//! drops the block into the crook from up and to the right (DESIGN.md: 180 ms
-//! in, 150 ms back out, one curve); see [`super::Throw`] for how an interrupted
+//! drops the block into the crook from up and to the right (DESIGN.md: 230 ms
+//! in, 190 ms back out, one curve); see [`super::Throw`] for how an interrupted
 //! drop turns around.
 
 use std::time::Instant;

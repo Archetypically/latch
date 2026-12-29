@@ -681,7 +681,7 @@ DESIGN.md "Motion" lists what moves now.
 
 - **Hover and press move, as fills.** gpui cannot scale a div, so a pressed
   fill pulls its edges in 1 px instead of shrinking the button to 0.96.
-- **Settings pages arrive in 160 ms.** Jakub keeps tab content instant. The
+- **Settings pages arrive in 160 ms** (200 ms since December 29th). Jakub keeps tab content instant. The
   rail's selection already travels, and a page that comes from the same side
   ties the two together. Arrow keys still switch at once. If you disagree: set
   `motion::PAGE` to 1 ms.
@@ -709,6 +709,29 @@ DESIGN.md "Motion" lists what moves now.
   window, and keep a settled row under one element id.
 - **What did not run.** The runners have no graphics card, so nobody has judged
   smoothness on a real screen.
+
+## Slower motion and the wheel (Tuesday, December 29th, 2026)
+
+You tried 0.1.1-beta.1: "Everything animates in a _bit_ too quickly. Also, the
+dropdowns should have smooth scrolling on them".
+
+- **Every timing grew by about a quarter,** so the proportions stay: exits still
+  beat entrances, and a switch still beats a page. Holds kept their length: the
+  check after Re-apply, "Saved", and the wait on Remove. To tune the whole set,
+  change `motion` in `src/ui/theme.rs` and the constants at the top of
+  `src/ui/setup.rs`.
+- **Hover now fades out in 180 ms,** past the 150 ms Jakub allows. Your eye wins
+  over the rule.
+- **A list takes the wheel before gpui does.** gpui moves a list by the whole
+  notch at once and offers no way to animate that. `ListScroll` in
+  `src/ui/motion.rs` moves it on a spring instead.
+- **Small steps skip the spring.** A touchpad sends pixels, and a free-spinning
+  wheel or an older touchpad sends fractions of a line. Both already move
+  smoothly, and a spring on top would lag behind the fingers.
+- **Keys still jump.** The arrows, Page Up, Page Down and typing move the list at
+  once. With Windows' animation effects off, the wheel does too.
+- **Only open lists glide.** The settings pages and the games list keep gpui's
+  scrolling. If you disagree: they need the same treatment for a plain div.
 
 ## Review findings I left alone
 

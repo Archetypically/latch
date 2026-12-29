@@ -5,6 +5,19 @@ sentences, commit `26ae82c` on `wip/polish-app`. Nobody has seen these changes
 render: I wrote and linted them on Linux, so Windows has not confirmed any
 visual claim below.
 
+## Fourth pass: slower motion, and the wheel (December 29th, 2026)
+
+Evan's feel check on his own PC overrules the numbers in the passes below.
+`src/ui/theme.rs` `motion` and DESIGN.md "Motion" hold the current ones.
+
+- better-motion, emil-design-eng: every duration and spring grew by about a
+  quarter. The dropdown now takes 150 ms, inside Emil's 150 to 250 ms band. Every
+  settings and flyout animation but the error shake stays under his 300 ms.
+- better-motion: a wheel notch rides a spring with no bounce, so quick notches
+  keep their speed instead of starting over. Keys still move the list at once.
+- evans-ui-pass: hover fades out in 180 ms against Jakub's 150 ms, waived for
+  Evan's word.
+
 ## Third pass: motion and interactions (December 28th, 2026)
 
 Evan asked for "animations and interactions". This pass supersedes the notes

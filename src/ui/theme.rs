@@ -198,67 +198,70 @@ pub mod motion {
     }
 
     /// The block dropping into the L's crook.
-    pub const THROW: Duration = ms(180);
+    pub const THROW: Duration = ms(230);
     /// The block lifting back out: faster than the throw, as an exit.
-    pub const RELEASE: Duration = ms(150);
+    pub const RELEASE: Duration = ms(190);
 
     /// The pointer over a control: quick in, a little slower out, so a sweep
     /// down a list leaves a short trail instead of a flicker.
-    pub const HOVER_IN: Duration = ms(80);
-    pub const HOVER_OUT: Duration = ms(140);
+    pub const HOVER_IN: Duration = ms(100);
+    pub const HOVER_OUT: Duration = ms(180);
     /// A press answers within a few frames and lets go more slowly.
-    pub const PRESS_IN: Duration = ms(50);
-    pub const PRESS_OUT: Duration = ms(150);
+    pub const PRESS_IN: Duration = ms(60);
+    pub const PRESS_OUT: Duration = ms(190);
     /// How far a pressed control's fill sinks on every side, in logical px.
     pub const SINK: f32 = 1.;
 
     /// A dropdown out of its trigger, the drop overlay, an error message.
-    pub const MICRO: Duration = ms(120);
+    pub const MICRO: Duration = ms(150);
     /// How far a dropdown travels down from its trigger as it arrives.
     pub const MENU_DROP: f32 = 4.;
     /// The flyout rising out of the taskbar: a small popover, so 125 to
     /// 200 ms (Emil), and a touch longer than a dropdown because the whole
     /// window moves.
-    pub const ENTER: Duration = ms(160);
+    pub const ENTER: Duration = ms(200);
     /// How far the flyout's window travels, in logical px: the gap it keeps
     /// from the taskbar, so it starts touching it.
     pub const ENTER_RISE: f32 = 12.;
     /// The opacity of a page and the flyout's content on their first frame.
     pub const DIM: f32 = 0.4;
     /// A settings page chosen with the pointer.
-    pub const PAGE: Duration = ms(160);
+    pub const PAGE: Duration = ms(200);
     /// How far a page travels, from the side of the rail it sits on.
     pub const PAGE_TRAVEL: f32 = 8.;
     /// A row new in the rail.
-    pub const ROW: Duration = ms(200);
+    pub const ROW: Duration = ms(250);
     pub const ROW_TRAVEL: f32 = 6.;
     /// Words that change in place, and how far the new ones rise.
-    pub const SWAP: Duration = ms(150);
+    pub const SWAP: Duration = ms(190);
     pub const SWAP_RISE: f32 = 4.;
     /// One icon turning into another.
-    pub const ICON: Duration = ms(200);
+    pub const ICON: Duration = ms(250);
     /// How long the check stays on an action that has finished.
     pub const DONE: Duration = ms(1200);
     /// The engaged chip and dot appear as the block lands, not before it.
-    pub const WITH_THROW: Duration = ms(60);
+    pub const WITH_THROW: Duration = ms(75);
     /// One turn of the busy ring. Fast: a quick spinner makes the same wait
     /// feel shorter (Emil).
-    pub const TURN: Duration = ms(800);
+    pub const TURN: Duration = ms(1000);
     /// An error repeated: how long it shakes and how far it reaches.
-    pub const SHAKE: Duration = ms(280);
+    pub const SHAKE: Duration = ms(350);
     pub const SHAKE_REACH: f32 = 4.;
 
     /// A click on a switch counts as the cause of its next change for this
     /// long; a change with no click behind it (a config reload, another
     /// game's page) snaps instead of sliding.
     pub const INTENT: Duration = ms(1000);
-    /// The switch knob and the segmented fill: it reads as about 150 ms.
-    pub const SWITCH: SpringConfig = spring(0.15);
+    /// The switch knob and the segmented fill: it reads as about 190 ms.
+    pub const SWITCH: SpringConfig = spring(0.19);
     /// Settled once within half a percent of the travel (under 0.1 px).
     pub const SWITCH_EPSILON: f32 = 0.005;
     /// The rail: its selection travelling to a page, and its rows making
     /// room. Longer distances than a switch, so a longer response.
-    pub const GLIDE: SpringConfig = spring(0.22);
+    pub const GLIDE: SpringConfig = spring(0.28);
+    /// An open list under the mouse wheel. Two thirds of a notch pass in the
+    /// first 90 ms, so the list answers at once and still glides to a stop.
+    pub const WHEEL: SpringConfig = spring(0.25);
 }
 
 /// `cubic-bezier(x1, y1, x2, y2)` as an easing function of normalized time.

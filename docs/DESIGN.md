@@ -147,28 +147,31 @@ Arrivals ease out on `cubic-bezier(0.23, 1, 0.32, 1)`. Things you move ride a
 spring with no bounce. Every value lives in `src/ui/theme.rs` `motion`.
 
 - **The throw leads.** The block drops into the crook from 2 units up and to
-  the right, fading in, over 180 ms, `cubic-bezier(0.2, 0, 0, 1)`. Release
-  lifts it out over 150 ms, same curve: exits run faster than entrances (Emil
+  the right, fading in, over 230 ms, `cubic-bezier(0.2, 0, 0, 1)`. Release
+  lifts it out over 190 ms, same curve: exits run faster than entrances (Emil
   Kowalski's rule). A change halfway turns the block around where it stands.
-- **Hover and press:** a control's fill fades in over 80 ms and out over
-  140 ms. A press darkens it and pulls its edges in 1 px within 50 ms, then
-  lets go over 150 ms.
+- **Hover and press:** a control's fill fades in over 100 ms and out over
+  180 ms. A press darkens it and pulls its edges in 1 px within 60 ms, then
+  lets go over 190 ms.
 - **The flyout** rises 12 px out of the taskbar edge as a whole window, over
-  160 ms. It closes at once.
+  200 ms. It closes at once.
 - **The rail:** the selection glides to the page you click, and the page comes
-  8 px from that side over 160 ms. A new game's row fades in and moves 6 px
-  over 200 ms while the others make room. A dragged row follows the pointer.
-- **Switches** slide on a spring of about 150 ms. While you hold the knob, it
+  8 px from that side over 200 ms. A new game's row fades in and moves 6 px
+  over 250 ms while the others make room. A dragged row follows the pointer.
+- **Switches** slide on a spring of about 190 ms. While you hold the knob, it
   follows the pointer and widens 4 px. The segmented fill slides on the same
   spring.
 - **Actions report back.** A check replaces the icon for 1.2 s after Re-apply
   and Release all, growing from half size. A ring turns while Latch looks for
   an update. "Saved" fades in fast and out slowly. Remove's confirm window
   drains along the button.
-- **Words that change** rise 4 px over 150 ms. An error drops in the same way,
+- **Words that change** rise 4 px over 190 ms. An error drops in the same way,
   and shakes once if you repeat the mistake.
-- **Dropdowns** drop 4 px over 120 ms and close at once.
-- **Setup:** the first page arrives in up to three parts, 240 ms each, 70 ms
+- **Dropdowns** drop 4 px over 150 ms and close at once.
+- **The wheel over an open list** glides a notch on a spring of about 250 ms.
+  Quick notches add up, and a turn back starts from the spot on screen. A
+  touchpad moves the list directly.
+- **Setup:** the first page arrives in up to three parts, 300 ms each, 90 ms
   apart, rising 8 px. Later pages arrive in one piece, and Back brings them
   from above. The mark stays put. The last page throws the block in (install)
   or lifts it out (uninstall).
