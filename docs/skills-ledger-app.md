@@ -12,7 +12,8 @@ Evan's feel check on his own PC overrules the numbers in the passes below.
 
 - better-motion, emil-design-eng: every duration and spring grew by about a
   quarter. The dropdown now takes 150 ms, inside Emil's 150 to 250 ms band. Every
-  settings and flyout animation but the error shake stays under his 300 ms.
+  timed settings and flyout animation but the error shake stays under his
+  300 ms.
 - better-motion: a wheel notch rides a spring with no bounce, so quick notches
   keep their speed instead of starting over. Keys still move the list at once.
 - evans-ui-pass: hover fades out in 180 ms against Jakub's 150 ms, waived for

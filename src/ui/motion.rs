@@ -20,12 +20,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Corners, DispatchPhase, Div, Edges, Element, ElementId,
+    AnyElement, App, BorderStyle, Bounds, Corners, DispatchPhase, Edges, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Position, ScrollDelta,
-    ScrollEvent, ScrollStrategy, SharedString, SpringAnimation, SpringPlayback, SpringState,
-    SpringTarget, Style, Styled, TimedTransformation, Transformation, UniformList,
-    UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, svg,
+    ScrollStrategy, SharedString, SpringAnimation, SpringPlayback, SpringState, SpringTarget,
+    Style, Styled, TimedTransformation, Transformation, UniformList, UniformListScrollHandle,
+    Window, div, point, prelude::*, px, svg,
 };
 
 use super::controls;
@@ -651,40 +651,24 @@ impl ListScroll {
         self.handle.scroll_to_item(row, strategy);
     }
 
-    /// `list` at this position, with the wheel over it.
-    pub fn scroll(&self, list: UniformList, window: &Window) -> Div {
+    /// `list` at this position, with the wheel in charge of it.
+    pub fn scroll(&self, list: UniformList, window: &Window) -> UniformList {
         self.step(window);
-        let scroll = self.clone();
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .child(list.track_scroll(&self.handle))
-            // It paints after the list, so it hears the wheel first, and the
-            // list never jumps.
-            .child(
-                canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |_, hitbox, window, _| {
-                        let (line, view) = (window.line_height(), window.current_view());
-                        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window)
-                            {
-                                scroll.turn(event.delta, line, cx);
-                                cx.stop_propagation();
-                                cx.notify(view);
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
+        let (scroll, view) = (self.clone(), window.current_view());
+        list.track_scroll(&self.handle)
+            // gpui would move the list by the whole notch. Hidden overflow
+            // stops that, and the list still keeps its offset and its ends.
+            .overflow_hidden()
+            .on_scroll(move |event, _, cx| {
+                scroll.turn(event.delta, cx);
+                cx.stop_propagation();
+                cx.notify(view);
+            })
     }
 
     /// The wheel turned, or fingers moved on a touchpad.
-    fn turn(&self, delta: ScrollDelta, line: Pixels, cx: &App) {
-        let by = delta.pixel_delta(line);
+    fn turn(&self, delta: ScrollDelta, cx: &App) {
+        let by = delta.pixel_delta(space::WHEEL_LINE);
         // Shift turns the wheel sideways, which moves these lists too.
         let by = f32::from(if by.y == px(0.) { by.x } else { by.y });
         let mut glide = self.glide.get().unwrap_or_else(|| {
@@ -696,10 +680,9 @@ impl ListScroll {
             }
         });
         // Free-spinning wheels and older touchpads send fractions of a line.
-        let notch = !delta.precise() && by.abs() >= f32::from(line);
+        let notch = !delta.precise() && by.abs() >= f32::from(space::WHEEL_LINE);
         if notch && !cx.reduce_motion() {
-            // Turning back starts from here, not from where the last notches
-            // were heading.
+            // Turning back starts from here, not from the last notches' goal.
             let y = glide.y.position;
             let from = if (glide.to - y) * by < 0. {
                 y
@@ -723,6 +706,8 @@ impl ListScroll {
         let now = Instant::now();
         let elapsed = (now - glide.at).as_secs_f32();
         glide.at = now;
+        // The list may have lost rows since the wheel turned.
+        glide.to = self.within(glide.to);
         glide.y = motion::WHEEL.step(glide.y, glide.to, elapsed);
         if motion::WHEEL.is_settled(glide.y, glide.to, 0.5) {
             self.place(px(glide.to));
@@ -733,8 +718,7 @@ impl ListScroll {
         if (y - glide.y.position).abs() > f32::EPSILON {
             glide.y = at_rest(y);
         }
-        // Whole device pixels keep the rows' text and fills in step.
-        self.place(window.pixel_snap(px(y)));
+        self.place(px(y));
         self.glide.set(Some(glide));
         window.request_animation_frame();
     }

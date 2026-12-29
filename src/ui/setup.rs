@@ -46,7 +46,7 @@ pub enum Mode {
 const QUIT_WAIT: Duration = Duration::from_secs(10);
 /// The progress page stays at least this long, so a fast install reads as
 /// a step that happened rather than a flash.
-const MIN_WORKING: Duration = motion::ms(750);
+const MIN_WORKING: Duration = motion::ms(600);
 /// A beat between the last page arriving and the block moving, so the eye
 /// lands on the mark first (Emil: choreograph, one lead at a time).
 const THROW_DELAY: Duration = motion::ms(330);

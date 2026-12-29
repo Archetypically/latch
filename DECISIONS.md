@@ -716,8 +716,9 @@ You tried 0.1.1-beta.1: "Everything animates in a _bit_ too quickly. Also, the
 dropdowns should have smooth scrolling on them".
 
 - **Every timing grew by about a quarter,** so the proportions stay: exits still
-  beat entrances, and a switch still beats a page. Holds kept their length: the
-  check after Re-apply, "Saved", and the wait on Remove. To tune the whole set,
+  beat entrances, and a switch still beats a page. Waits kept their length: the
+  check after Re-apply, "Saved", Remove's confirm window and setup's progress
+  page. To tune the whole set,
   change `motion` in `src/ui/theme.rs` and the constants at the top of
   `src/ui/setup.rs`.
 - **Hover now fades out in 180 ms,** past the 150 ms Jakub allows. Your eye wins
@@ -730,6 +731,8 @@ dropdowns should have smooth scrolling on them".
   smoothly, and a spring on top would lag behind the fingers.
 - **Keys still jump.** The arrows, Page Up, Page Down and typing move the list at
   once. With Windows' animation effects off, the wheel does too.
+- **The website keeps its own speed** (`site/public/tokens.css`): you spoke of
+  the app. If you disagree: 230, 190 and 150 ms there.
 - **Only open lists glide.** The settings pages and the games list keep gpui's
   scrolling. If you disagree: they need the same treatment for a plain div.
 
