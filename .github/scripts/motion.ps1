@@ -288,7 +288,7 @@ if ($Part -eq 'scroll') {
         Keys '^a{BACKSPACE}' 300; Wheel -120 2 40; Press; Rest 500; WinShot "wheel-then-click-$Slow"; Write-Host "picked: $((Get-Content $cfg) -match 'sonar_preset')"
     }
     Scene 'add-wheel' {
-        Click 110 $add 1000; [Mouse]::Place($script:h, 80, 60, 700, 420); Rest 500; Click 420 170 600; To 420 270; $page = Area 240 50 110 100; RecWin 'add-wheel'; Rest 300
+        Click 110 $add 1000; [Mouse]::Place($script:h, 80, 60, 700, 420); Rest 500; To 420 270; $page = Area 240 50 110 100; RecWin 'add-wheel'; Rest 300
         Wheel -120 1 700; Wheel -120 4 50; Rest 700; Wheel 120 6 50; Rest 700
         Write-Host "PAGE after add: $(Changed $page (Area 240 50 110 100)) px"
     }
