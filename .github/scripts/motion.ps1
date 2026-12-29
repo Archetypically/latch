@@ -269,7 +269,7 @@ function Wheel([int] $By, [int] $Times = 1, [int] $Gap = 40) { for ($n = 0; $n -
 if ($Part -eq 'scroll') {
     Start-Latch $four; Settings
     Scene 'wheel' {
-        To 480 16; Start-Sleep 1; Click 598 359 600; To 560 460; Rest 200; $page = Area 240 50 110 340
+        To 480 16; Start-Sleep 1; Click 598 359 600; To 560 250; Rest 200; $page = Area 240 50 110 340
         RecWin 'wheel'; Rest 300
         Wheel -120 1 700                 # one notch
         Wheel -120 4 50; Rest 700        # four quick ones
@@ -295,7 +295,7 @@ if ($Part -eq 'scroll') {
     if ($Slow -eq 1) {
         $p = Get-Process latch; Start-Sleep 3; $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 8; $p.Refresh(); Write-Host "IDLE after the wheel: $([int]($p.TotalProcessorTime.TotalMilliseconds - $c)) ms of CPU in 8 s"
         CloseWin; [void] [Mouse]::Animations($false); Settings
-        Scene 'wheel-reduced' { To 480 16; Start-Sleep 1; Click 598 359 600; To 560 460; Rest 200; RecWin 'wheel-reduced'; Rest 300; Wheel -120 1 600; Wheel -120 3 50; Rest 600 }
+        Scene 'wheel-reduced' { To 480 16; Start-Sleep 1; Click 598 359 600; To 560 250; Rest 200; RecWin 'wheel-reduced'; Rest 300; Wheel -120 1 600; Wheel -120 3 50; Rest 600 }
     }
     CloseWin; Stop-Latch
 }
