@@ -654,7 +654,7 @@ impl ListScroll {
     /// `list` at this position, with the wheel in charge of it.
     pub fn scroll(&self, list: UniformList, window: &Window) -> UniformList {
         self.step(window);
-        let (scroll, view) = (self.clone(), window.current_view());
+        let (scroll, pressed, view) = (self.clone(), self.clone(), window.current_view());
         list.track_scroll(&self.handle)
             // gpui would move the list by the whole notch. Hidden overflow
             // stops that, and the list still keeps its offset and its ends.
@@ -664,6 +664,8 @@ impl ListScroll {
                 cx.stop_propagation();
                 cx.notify(view);
             })
+            // A press stops the glide, so the row under the pointer stays there.
+            .on_mouse_down(MouseButton::Left, move |_, _, _| pressed.glide.set(None))
     }
 
     /// The wheel turned, or fingers moved on a touchpad.
