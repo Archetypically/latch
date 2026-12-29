@@ -171,8 +171,10 @@ impl Watcher {
             ProcessesToUpdate::Some(&[pid]),
             true,
             ProcessRefreshKind::nothing()
-                .with_exe(UpdateKind::OnlyIfNotSet)
-                .with_cmd(UpdateKind::OnlyIfNotSet),
+                // sysinfo 0.40 dropped its PID-reuse start-time check, so
+                // re-read exe/cmd instead of risking stale data from a prior resync.
+                .with_exe(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always),
         );
         let process = self.system.process(pid)?;
         Some(Details {
