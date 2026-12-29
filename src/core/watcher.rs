@@ -105,15 +105,19 @@ impl Default for Watcher {
 impl Watcher {
     pub fn new() -> Self {
         Self {
-            system: System::new_with_specifics(RefreshKind::new()),
+            system: System::new_with_specifics(RefreshKind::nothing())
+                .expect("sysinfo System initialization failed"),
         }
     }
 
     /// Names (and the start times sysinfo reads for new processes) only:
     /// cheap enough for every poll.
     fn refresh_names(&mut self) {
-        self.system
-            .refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing(),
+        );
     }
 
     /// Every running process whose exe name `keys` (lowercased) holds, oldest
@@ -139,7 +143,8 @@ impl Watcher {
         let pids: Vec<Pid> = matched.iter().map(|(pid, _)| *pid).collect();
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&pids),
-            ProcessRefreshKind::new()
+            true,
+            ProcessRefreshKind::nothing()
                 .with_exe(UpdateKind::OnlyIfNotSet)
                 .with_cmd(UpdateKind::OnlyIfNotSet),
         );
@@ -166,9 +171,12 @@ impl Watcher {
         let pid = Pid::from_u32(pid);
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[pid]),
-            ProcessRefreshKind::new()
-                .with_exe(UpdateKind::OnlyIfNotSet)
-                .with_cmd(UpdateKind::OnlyIfNotSet),
+            true,
+            ProcessRefreshKind::nothing()
+                // sysinfo 0.40 dropped its PID-reuse start-time check, so
+                // re-read exe/cmd instead of risking stale data from a prior resync.
+                .with_exe(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always),
         );
         let process = self.system.process(pid)?;
         Some(Details {

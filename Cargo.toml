@@ -25,10 +25,10 @@ log = { version = "0.4.35", features = ["std"] }
 roxmltree = "0.21.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 thiserror = "2.0.21"
 toml = "0.8.23"
-toml_edit = "0.22.27"
+toml_edit = "0.25.22"
 
 # Windows-only: the tray, the gpui windows, and the hardware dimensions.
 [target.'cfg(windows)'.dependencies]
@@ -39,7 +39,7 @@ gpui_platform = "=0.3.0"
 # Only its pixel buffer, which gpui draws images from.
 image = { version = "0.25.10", default-features = false }
 raw-window-handle = "0.6.2"
-resvg = { version = "0.49.0", default-features = false }
+resvg = { version = "0.51.0", default-features = false }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "json"] }
 windows = { version = "0.62.2", features = [
     "Win32_Devices_Display",
@@ -64,7 +64,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
     "Wdk_System_SystemServices",
 ] }
-windows-registry = "0.6.1"
+windows-registry = "0.101.0"
 
 # Embeds assets/latch.ico in latch.exe (see build.rs). Only compiles a
 # resource when building for Windows on Windows.

@@ -733,6 +733,13 @@ dropdowns should have smooth scrolling on them".
   once. With Windows' animation effects off, the wheel does too.
 - **The website keeps its own speed** (`site/public/tokens.css`): you spoke of
   the app. If you disagree: 230, 190 and 150 ms there.
+- **A press stops the glide.** The first build missed a click that came right
+  after a notch, because its row had moved on before the button came up.
+- **What ran.** Windows runners recorded the lists at full and at a tenth of the
+  speed: one notch covers 60 px in about a quarter second, four quick ones keep a
+  steady speed, and the page behind stayed still at both ends. An agent that
+  wrote none of this reviewed the code: 8 findings, 6 fixed, 2 left alone.
+- **What did not run.** Smoothness on a real screen, and a real touchpad.
 - **Only open lists glide.** The settings pages and the games list keep gpui's
   scrolling. If you disagree: they need the same treatment for a plain div.
 

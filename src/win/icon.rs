@@ -215,13 +215,14 @@ fn push_mark(svg: &mut String, s: Snap, block: Option<Block>, ink: &str) {
 /// in this file could cause.
 fn rasterize(svg: &str, size: u32) -> Vec<u8> {
     let blank = || vec![0; (size as usize).pow(2) * 4];
-    let tree = match usvg::Tree::from_str(svg, &usvg::Options::default()) {
-        Ok(tree) => tree,
-        Err(e) => {
-            log::warn!("icon SVG did not parse: {e}");
-            return blank();
-        }
-    };
+    let tree =
+        match usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()) {
+            Ok(tree) => tree,
+            Err(e) => {
+                log::warn!("icon SVG did not parse: {e}");
+                return blank();
+            }
+        };
     let Some(mut pixmap) = tiny_skia::Pixmap::new(size, size) else {
         return blank();
     };

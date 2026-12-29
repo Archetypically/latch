@@ -381,7 +381,7 @@ pub fn render(existing: &str, config: &Config) -> Result<String, SaveError> {
     // toml_edit writes tables by position, not by their order in the array:
     // hand the places games had to the games in their new order. More games
     // than places share the last one, where they keep their order.
-    let mut places: Vec<usize> = old.iter().filter_map(Table::position).collect();
+    let mut places: Vec<isize> = old.iter().filter_map(Table::position).collect();
     places.sort_unstable();
     let last = places.last().copied();
     let mut places = places.into_iter();
@@ -396,7 +396,7 @@ pub fn render(existing: &str, config: &Config) -> Result<String, SaveError> {
         let mut entry = position.map_or_else(Table::new, |i| old.remove(i));
         write_game(&mut entry, game);
         if let Some(place) = places.next().or(last) {
-            entry.set_position(place);
+            entry.set_position(Some(place));
         }
         games.push(entry);
     }

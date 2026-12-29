@@ -55,7 +55,7 @@ jobs:
       - name: Package the portable zip
         shell: pwsh
         run: ./.github/scripts/portable.ps1 -Exe target/release/latch.exe -Out latch-portable.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: latch-${{ github.sha }}
           path: |
@@ -76,12 +76,12 @@ jobs:
     steps:
       - *checkout
       - *task
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: latch-${{ github.sha }}
       - name: Run Latch
         run: task smoke
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: smoke-${{ github.sha }}
