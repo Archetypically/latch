@@ -21,7 +21,7 @@ use crate::core::stores::FoundGame;
 use crate::ui::Live;
 use crate::ui::app_icon::{AppIcon, AppIcons};
 use crate::ui::controls::{self, Tone};
-use crate::ui::motion::{Arrival, Look, MotionExt as _, feel};
+use crate::ui::motion::{Arrival, ListScroll, Look, MotionExt as _, feel};
 use crate::ui::text_input::{Dropdown, Revert};
 use crate::ui::theme::{Fonts, TITLEBAR, Theme, glyph, motion, size as type_size, space};
 
@@ -63,7 +63,7 @@ pub(super) struct Search {
     step: (u64, f32),
     /// When the question appeared, or someone last answered it too soon.
     asked: Option<Instant>,
-    scroll: gpui::UniformListScrollHandle,
+    scroll: ListScroll,
 }
 
 /// What a row shows.
@@ -121,7 +121,7 @@ impl SettingsView {
         self.search.choosing = None;
         self.search.open = true;
         self.list_rows();
-        self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.search.scroll.show(0, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -136,7 +136,7 @@ impl SettingsView {
         self.picker_generation = self.picker_generation.wrapping_add(1);
         self.picker_fade = !window.last_input_was_keyboard();
         self.list_rows();
-        self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.search.scroll.show(0, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -272,9 +272,7 @@ impl SettingsView {
         self.picker_fade = false;
         self.search.at = to;
         if let Some(to) = to {
-            self.search
-                .scroll
-                .scroll_to_item(to, ScrollStrategy::Nearest);
+            self.search.scroll.show(to, ScrollStrategy::Nearest);
         }
         cx.notify();
     }
@@ -301,9 +299,7 @@ impl SettingsView {
         // Back on the game it came from.
         self.search.at = game.and_then(|game| self.row_of(&Found::Game(game)));
         if let Some(at) = self.search.at {
-            self.search
-                .scroll
-                .scroll_to_item(at, ScrollStrategy::Center);
+            self.search.scroll.show(at, ScrollStrategy::Center);
         }
         cx.notify();
     }
@@ -364,7 +360,7 @@ impl SettingsView {
                         self.search.asked = Some(Instant::now());
                         // The best guess, so a second Enter takes it.
                         self.search.at = Some(0);
-                        self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        self.search.scroll.show(0, ScrollStrategy::Top);
                         cx.notify();
                     }
                 }
@@ -570,9 +566,9 @@ impl SettingsView {
                         .collect::<Vec<_>>()
                 }),
             )
-            .track_scroll(&self.search.scroll)
             .h(px(rows * ROW))
         });
+        let list = list.map(|list| self.search.scroll.scroll(list, window));
         let content = div().flex().flex_col().children(heading).children(list);
         let (step, side) = self.search.step;
         let content = if step == 0 {

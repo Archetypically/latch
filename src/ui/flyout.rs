@@ -428,7 +428,7 @@ impl FlyoutView {
     }
 
     /// The flyout's one entrance: the window itself rises 12 px out of the
-    /// taskbar's edge, backdrop and all, while its content fades in, 160 ms on
+    /// taskbar's edge, backdrop and all, while its content fades in, 200 ms on
     /// a strong ease-out, like the Windows 11 tray flyouts it sits beside. The
     /// panel carries its rows, so nothing inside staggers. It closes at once: a
     /// dismissed popup should get out of the way. With "Animation effects" off

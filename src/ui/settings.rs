@@ -19,14 +19,14 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId,
     Entity, ExternalPaths, FocusHandle, Focusable as _, FontWeight, KeyDownEvent, MouseButton,
     Pixels, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task, TitlebarOptions,
-    UniformListScrollHandle, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
-    WindowKind, WindowOptions, canvas, deferred, div, fill, point, prelude::*, px, relative, size,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions,
+    canvas, deferred, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::app_icon::{AppIcon, AppIcons};
 use super::controls::{self, OnSelect, PickerItem, Tone};
 use super::mark::{MarkState, mark};
-use super::motion::{Arrival, Look, MotionExt as _, feel, fresh, glide, shake};
+use super::motion::{Arrival, ListScroll, Look, MotionExt as _, feel, fresh, glide, shake};
 use super::platform;
 use super::text_input::{Dropdown, Revert, TextInput, TextInputEvent};
 use super::theme::{Fonts, RAIL_WIDTH, TITLEBAR, Theme, glyph, motion, size as type_size, space};
@@ -276,7 +276,7 @@ pub struct SettingsView {
     picker_typed: String,
     /// The highlighted row, among those that fit what someone typed.
     highlight: usize,
-    picker_scroll: UniformListScrollHandle,
+    picker_scroll: ListScroll,
     triggers: [FocusHandle; 3],
     /// Where each trigger sat in the last frame.
     trigger_bounds: [Rc<Cell<Bounds<Pixels>>>; 3],
@@ -671,7 +671,7 @@ impl SettingsView {
             highlight: 0,
             picker_input,
             picker_typed: String::new(),
-            picker_scroll: UniformListScrollHandle::new(),
+            picker_scroll: ListScroll::default(),
             triggers: [
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
@@ -2037,7 +2037,7 @@ impl SettingsView {
             0
         };
         self.picker_scroll
-            .scroll_to_item(self.highlight, ScrollStrategy::Center);
+            .show(self.highlight, ScrollStrategy::Center);
     }
 
     fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2081,7 +2081,7 @@ impl SettingsView {
         };
         self.highlight = to.min(rows.saturating_sub(1));
         self.picker_scroll
-            .scroll_to_item(self.highlight, ScrollStrategy::Nearest);
+            .show(self.highlight, ScrollStrategy::Nearest);
         cx.stop_propagation();
         cx.notify();
     }
@@ -2202,18 +2202,16 @@ impl SettingsView {
             let on_pick: OnSelect = Rc::new(move |row, window, cx| {
                 let _ = view.update(cx, |this, cx| this.pick(row, window, cx));
             });
-            menu.child(
-                controls::picker_rows(
-                    rows.iter().map(|&index| items[index].clone()).collect(),
-                    rows.iter().position(|&index| Some(index) == selected),
-                    self.highlight,
-                    &theme,
-                    cx,
-                    &on_pick,
-                )
-                .track_scroll(&self.picker_scroll)
-                .h(height(rows.len()).min(room)),
+            let list = controls::picker_rows(
+                rows.iter().map(|&index| items[index].clone()).collect(),
+                rows.iter().position(|&index| Some(index) == selected),
+                self.highlight,
+                &theme,
+                cx,
+                &on_pick,
             )
+            .h(height(rows.len()).min(room));
+            menu.child(self.picker_scroll.scroll(list, window))
         };
         Some(self.hang(menu, above))
     }
@@ -2250,7 +2248,7 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The open dropdown, arriving over 120 ms when the pointer opened it:
+    /// The open dropdown, arriving over 150 ms when the pointer opened it:
     /// it fades in while settling 4 px away from its field, so it reads as
     /// coming out of it (Emil anchors a popover to its trigger by scaling it,
     /// but gpui cannot scale a div). Ease-out, so it moves on the first frame.
@@ -3099,8 +3097,8 @@ impl SettingsView {
             ElementId::NamedInteger("saved".into(), generation),
             Animation::new(SAVED_FOR),
             |note, t| {
-                let opacity = if t < 0.06 {
-                    t / 0.06
+                let opacity = if t < 0.075 {
+                    t / 0.075
                 } else if t < 0.7 {
                     1.
                 } else {
